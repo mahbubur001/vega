@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-11-21, end of day (upstream merged, background fetch, Check TODO before commit). Branch `vega`, everything committed and pushed; the next session starts on a new computer._
+_Last updated: 2026-12-03 (state checked: nothing uncommitted; 219 upstream commits to merge). Work last done 2026-11-21, end of day (upstream merged, background fetch, Check TODO before commit). Branch `vega`, everything committed and pushed; the next session starts on a new computer._
 
 ## How the owner wants to work
 
@@ -89,6 +89,8 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 **Start here next session (new computer):**
 1. Set up with the steps at the top, then `script/vega-dev-app --build ~/some/php/project`.
+   - On the old Mac `target/` was emptied with `cargo clean` (2026-11-21), so the first build there takes 20–40 minutes too.
+   - As of 2026-12-03 `vega` is 219 commits behind `upstream/main`: merge upstream before starting new features (P14 checklist in `ROADMAP.md`; last merge had 4 small conflicts, mostly `.vega` paths and APIs upstream removed that VEGA code used).
 2. Owner checks of everything built on 2026-11-21 (all compile and pass tests; none seen in the app yet):
    - Check TODO before commit: add `// TODO: test` to a file, commit from the Git panel; expect "1 TODO item found in the changed lines" with Commit / Review / Cancel. Review opens the TODO panel on "Changed Lines".
    - Background fetch: after about 5 minutes the branch button's ↓N updates without a manual fetch.
