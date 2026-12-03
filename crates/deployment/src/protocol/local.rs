@@ -222,11 +222,7 @@ impl RemoteClient for LocalClient {
 
     async fn set_mtime(&mut self, path: &str, mtime_ms: i64) -> Result<()> {
         let p = self.path(path);
-        let t = filetime::FileTime::from_unix_time(
-            mtime_ms.div_euclid(1000),
-            (mtime_ms.rem_euclid(1000) * 1_000_000) as u32,
-        );
-        tokio::task::spawn_blocking(move || filetime::set_file_mtime(&p, t))
+        tokio::task::spawn_blocking(move || set_file_mtime_ms(&p, mtime_ms))
             .await
             .map_err(|e| RemoteError::new(ErrorCode::Unknown, e.to_string()))?
             .map_err(|e| map_err(e, path))
@@ -254,4 +250,15 @@ mod tests {
         };
         crate::protocol::testing::contract(&mut LocalClient::new(), &root).await;
     }
+}
+
+/// Sets a file's modification time, given in milliseconds since the Unix epoch.
+pub(crate) fn set_file_mtime_ms(path: &std::path::Path, mtime_ms: i64) -> std::io::Result<()> {
+    let offset = std::time::Duration::from_millis(mtime_ms.unsigned_abs());
+    let modified = if mtime_ms >= 0 {
+        std::time::UNIX_EPOCH + offset
+    } else {
+        std::time::UNIX_EPOCH - offset
+    };
+    std::fs::set_times(path, std::fs::FileTimes::new().set_modified(modified))
 }

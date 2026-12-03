@@ -127,8 +127,9 @@ fn write(p: &Path, text: &str) {
 }
 
 fn bump_mtime(p: &Path, secs: i64) {
-    let ft = filetime::FileTime::from_unix_time(1_700_000_000 + secs, 0);
-    filetime::set_file_mtime(p, ft).unwrap();
+    let modified =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs((1_700_000_000 + secs) as u64);
+    std::fs::set_times(p, std::fs::FileTimes::new().set_modified(modified)).unwrap();
 }
 
 #[tokio::test]

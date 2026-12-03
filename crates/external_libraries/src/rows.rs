@@ -775,7 +775,7 @@ impl ProjectPanelExtraRows for LibraryRows {
                 .unwrap_or_else(|| Icon::new(IconName::File))
         };
         let icon = match row.kind {
-            RowKind::Root => Icon::new(IconName::BookCopy),
+            RowKind::Root => Icon::new(IconName::Book),
             RowKind::Php => file_icon("index.php"),
             RowKind::IncludePath => Icon::new(IconName::FolderInclude),
             RowKind::Types => file_icon("index.d.ts"),

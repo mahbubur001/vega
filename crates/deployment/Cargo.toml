@@ -21,7 +21,6 @@ async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
 dirs.workspace = true
-filetime.workspace = true
 futures.workspace = true
 globset.workspace = true
 hex.workspace = true

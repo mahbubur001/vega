@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-03 (state checked: nothing uncommitted; 219 upstream commits to merge). Work last done 2026-11-21, end of day (upstream merged, background fetch, Check TODO before commit). Branch `vega`, everything committed and pushed; the next session starts on a new computer._
+_Last updated: 2026-12-04 (upstream merged, 219 commits). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -21,6 +21,8 @@ _Last updated: 2026-12-03 (state checked: nothing uncommitted; 219 upstream comm
 7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, so run `cargo fmt --all` before every push.
 
 ## Where things stand
+
+**Upstream sync (2026-12-04):** merged upstream `f685a8b364` (219 commits, 7 conflicts). Upstream deleted the WSL sandbox (`windows_wsl.rs`, which VEGA had cleaned of zed.dev) for a native Windows one, and the unused `BookCopy` icon (External Libraries root now uses `Book`). Xdebug's `TcpArguments` got the new `stdio_proxy` field. `filetime::set_file_mtime` is deprecated: `deployment` now uses `std::fs::set_times` and the workspace no longer depends on `filetime`. New visible "Zed" strings (agent panel, Bedrock, database version warning, Windows sandbox) say VEGA; new `.zed` test fixtures renamed to `.vega`. Built on a Mac without full Xcode (runtime shaders).
 
 **Upstream sync, background fetch, Check TODO (2026-11-21, evening):** merged upstream `2f808b3c2d` (39 commits). Background fetch is upstream's `git.auto_fetch`, now on by default every 300 s, so the branch popup's ↓/↑ counts stay current. Check TODO before commit: the git panel runs registered before-commit checks (`git_ui::vega_commit_check`, a small seam in `GitPanel::commit_changes`); `vega_todo::commit_check` diffs the commit with `git diff -U0` (`--cached` when something is staged, else `HEAD`), scans the changed files and, when TODO items are on added lines, asks Commit / Review / Cancel. Review opens the TODO panel on a "Changed Lines" tab. Setting `todo.check_before_commit` (default true). Not checked in the app.
 
@@ -90,7 +92,7 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 **Start here next session (new computer):**
 1. Set up with the steps at the top, then `script/vega-dev-app --build ~/some/php/project`.
    - On the old Mac `target/` was emptied with `cargo clean` (2026-11-21), so the first build there takes 20–40 minutes too.
-   - As of 2026-12-03 `vega` is 219 commits behind `upstream/main`: merge upstream before starting new features (P14 checklist in `ROADMAP.md`; last merge had 4 small conflicts, mostly `.vega` paths and APIs upstream removed that VEGA code used).
+   - Upstream merged 2026-12-04; check the app still starts and the VEGA features in the table below still work after it.
 2. Owner checks of everything built on 2026-11-21 (all compile and pass tests; none seen in the app yet):
    - Check TODO before commit: add `// TODO: test` to a file, commit from the Git panel; expect "1 TODO item found in the changed lines" with Commit / Review / Cancel. Review opens the TODO panel on "Changed Lines".
    - Background fetch: after about 5 minutes the branch button's ↓N updates without a manual fetch.

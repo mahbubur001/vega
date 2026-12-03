@@ -322,11 +322,7 @@ pub async fn download_to(
     if t.options.preserve_timestamps
         && let Some(r) = c.stat(remote).await?.filter(|r| r.mtime > 0)
     {
-        let ft = filetime::FileTime::from_unix_time(
-            r.mtime.div_euclid(1000),
-            (r.mtime.rem_euclid(1000) * 1_000_000) as u32,
-        );
-        let _ = filetime::set_file_mtime(local, ft);
+        crate::protocol::local::set_file_mtime_ms(local, r.mtime).ok();
     }
     remember(c, cache, t, local, remote, None).await
 }
