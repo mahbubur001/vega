@@ -1,6 +1,6 @@
-//! The "Scratches" node at the bottom of the project panel (PhpStorm calls
-//! it "Scratches and Consoles"; VEGA has no database consoles, so just
-//! "Scratches").
+//! The Scratches panel in the left dock (PhpStorm calls its node "Scratches
+//! and Consoles"; VEGA has no database consoles, so just "Scratches"): every
+//! scratch file, most recently changed first.
 //!
 //! The scratches folder is loaded as a hidden worktree of the project, so
 //! scratch files get the project's language servers and renames carry their
@@ -9,97 +9,99 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use db::kvp::KeyValueStore;
+use editor::{Editor, EditorEvent};
 use file_icons::FileIcons;
 use fs::{RemoveOptions, RenameOptions};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EntityId,
-    Focusable as _, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, Subscription, Task,
-    WeakEntity, Window, anchored, deferred,
+    Action, AnyElement, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel,
+    Render, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, anchored, deferred,
+    px, uniform_list,
 };
 use project::{Project, ProjectPath, Worktree};
-use project_panel::{ExtraRowState, ProjectPanel, ProjectPanelExtraRows};
-use ui::{ContextMenu, prelude::*};
+use ui::{ContextMenu, ListItem, ListItemSpacing, Tooltip, prelude::*};
 use util::ResultExt as _;
 use util::paths::PathStyle;
 use util::rel_path::RelPath;
 use vega_dialog::NameModal;
+use workspace::dock::{DockPosition, Panel, PanelEvent};
 use workspace::{ItemHandle, SaveIntent, Workspace};
-use zed_actions::scratches::{NewScratchBuffer, NewScratchFile};
+use zed_actions::scratches::{NewScratchFile, ToggleFocus};
 
 use crate::naming::{extension_of, free_name, run_command, stem_of, with_extension};
 use crate::{
-    language_for_file, notify, open_scratch, run_scratch, save_if_dirty, scratch_file_for,
-    scratches_dir,
+    language_for_file, new_scratch_file, notify, open_scratch, run_scratch, save_if_dirty,
+    scratch_file_for, scratches_dir,
 };
 use language_selector::LanguageSelector;
 
-const EXPANDED_KEY: &str = "vega_scratches_node_expanded";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RowId {
-    /// A path in the scratches folder; the empty path is the "Scratches" node.
-    Path(Arc<RelPath>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowKind {
-    /// The "Scratches" node: the scratches folder itself.
-    Scratches,
-    Dir,
-    File,
-}
+const DOCK_POSITION_KEY: &str = "vega_scratches_dock_position";
 
 #[derive(Clone, Debug)]
 struct Row {
-    id: RowId,
-    kind: RowKind,
+    /// The file's path in the scratches folder.
+    path: Arc<RelPath>,
+    /// The file name, without its folders.
     name: SharedString,
-    depth: usize,
+    /// What the row shows: the path, so files in folders can be told apart.
+    label: SharedString,
+    modified: Option<SystemTime>,
 }
 
-impl Row {
-    fn rel_path(&self) -> Option<&Arc<RelPath>> {
-        match &self.id {
-            RowId::Path(path) => Some(path),
-        }
-    }
-}
-
-pub(crate) struct ScratchRows {
+pub struct ScratchesPanel {
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
-    panel: WeakEntity<ProjectPanel>,
+    focus_handle: FocusHandle,
+    position: DockPosition,
     /// The scratches folder as a hidden worktree (held so it stays loaded).
     worktree: Option<Entity<Worktree>>,
-    root_expanded: bool,
-    expanded: HashSet<Arc<RelPath>>,
+    search: Entity<Editor>,
+    /// The scratch files matching the search, most recently changed first.
     rows: Vec<Row>,
-    selected: Option<RowId>,
-    context_menu: Option<(Entity<ContextMenu>, Point<Pixels>, RowId, Subscription)>,
+    has_scratches: bool,
+    selected: Option<Arc<RelPath>>,
+    context_menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
     /// Open scratch tabs, to delete scratches that are empty when closed.
     open_scratches: HashMap<EntityId, PathBuf>,
+    scroll_handle: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
     _load: Task<()>,
 }
 
-impl ScratchRows {
+impl ScratchesPanel {
     pub(crate) fn new(
-        workspace: WeakEntity<Workspace>,
-        project: Entity<Project>,
-        panel: WeakEntity<ProjectPanel>,
+        workspace: &Workspace,
+        workspace_entity: Entity<Workspace>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let root_expanded = KeyValueStore::global(cx)
-            .read_kvp(EXPANDED_KEY)
+        let project = workspace.project().clone();
+        let position = KeyValueStore::global(cx)
+            .read_kvp(DOCK_POSITION_KEY)
             .log_err()
             .flatten()
-            .is_some_and(|value| value == "1");
-        let mut subscriptions = Vec::new();
-        if let Some(workspace) = workspace.upgrade() {
-            subscriptions.push(cx.subscribe(&workspace, Self::on_workspace_event));
-        }
+            .and_then(|value| match value.as_str() {
+                "left" => Some(DockPosition::Left),
+                "right" => Some(DockPosition::Right),
+                _ => None,
+            })
+            .unwrap_or(DockPosition::Left);
+        let search = cx.new(|cx| {
+            let mut editor = Editor::single_line(window, cx);
+            editor.set_placeholder_text("Search scratches…", window, cx);
+            editor
+        });
+        let subscriptions = vec![
+            cx.subscribe(&workspace_entity, Self::on_workspace_event),
+            cx.subscribe(&search, |this, _, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::BufferEdited) {
+                    this.rebuild(cx);
+                }
+            }),
+        ];
         let fs = project.read(cx).fs().clone();
         let load_project = project.clone();
         let load =
@@ -127,37 +129,54 @@ impl ScratchRows {
                 })
                 .ok();
             });
-        let mut this = Self {
-            workspace,
+        Self {
+            workspace: workspace.weak_handle(),
             project,
-            panel,
+            focus_handle: cx.focus_handle(),
+            position,
             worktree: None,
-            root_expanded,
-            expanded: HashSet::from_iter([RelPath::empty_arc()]),
+            search,
             rows: Vec::new(),
+            has_scratches: false,
             selected: None,
             context_menu: None,
             open_scratches: HashMap::default(),
+            scroll_handle: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
             _load: load,
-        };
-        this.rebuild(cx);
-        this
+        }
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let root = RelPath::empty_arc();
-        let mut rows = vec![Row {
-            id: RowId::Path(root.clone()),
-            kind: RowKind::Scratches,
-            name: "Scratches".into(),
-            depth: 0,
-        }];
-        if self.root_expanded
-            && let Some(worktree) = &self.worktree
-        {
-            push_children(worktree.read(cx), &root, 1, &self.expanded, &mut rows);
+        let mut rows: Vec<Row> = self
+            .worktree
+            .as_ref()
+            .map(|worktree| {
+                worktree
+                    .read(cx)
+                    .files(true, 0)
+                    .filter_map(|entry| {
+                        let name = entry.path.file_name()?;
+                        (name != ".DS_Store").then(|| Row {
+                            path: entry.path.clone(),
+                            name: name.to_string().into(),
+                            label: entry.path.as_unix_str().to_string().into(),
+                            modified: entry.mtime.map(|mtime| mtime.timestamp_for_user()),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.has_scratches = !rows.is_empty();
+        let query = self.search.read(cx).text(cx).trim().to_lowercase();
+        if !query.is_empty() {
+            rows.retain(|row| row.label.to_lowercase().contains(&query));
         }
+        rows.sort_by(|a, b| {
+            b.modified
+                .cmp(&a.modified)
+                .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
         self.rows = rows;
         cx.notify();
     }
@@ -168,10 +187,7 @@ impl ScratchRows {
             .as_ref()
             .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
             .unwrap_or_else(scratches_dir);
-        match row.rel_path() {
-            Some(path) if !path.is_empty() => root.join(path.as_std_path()),
-            _ => root,
-        }
+        root.join(row.path.as_std_path())
     }
 
     /// Names of the entries in `folder`.
@@ -188,15 +204,6 @@ impl ScratchRows {
             .unwrap_or_default()
     }
 
-    fn select(&mut self, id: RowId, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = Some(id);
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.clear_selection(cx));
-            window.focus(&panel.focus_handle(cx), cx);
-        }
-        cx.notify();
-    }
-
     fn click(
         &mut self,
         row: &Row,
@@ -204,39 +211,16 @@ impl ScratchRows {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select(row.id.clone(), window, cx);
-        match row.kind {
-            RowKind::Scratches => {
-                self.root_expanded = !self.root_expanded;
-                let kvp = KeyValueStore::global(cx);
-                let value = if self.root_expanded { "1" } else { "0" };
-                cx.background_spawn(async move {
-                    kvp.write_kvp(EXPANDED_KEY.into(), value.into())
-                        .await
-                        .log_err();
-                })
-                .detach();
-                self.rebuild(cx);
-            }
-            RowKind::Dir => {
-                if let Some(path) = row.rel_path()
-                    && !self.expanded.remove(path)
-                {
-                    self.expanded.insert(path.clone());
-                }
-                self.rebuild(cx);
-            }
-            RowKind::File => {
-                let path = self.abs_path(row, cx);
-                let focus = event.click_count() > 1;
-                let workspace = self.workspace.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        open_scratch(&workspace, path, focus, cx).await
-                    })
-                    .detach();
-            }
-        }
+        self.selected = Some(row.path.clone());
+        cx.notify();
+        let path = self.abs_path(row, cx);
+        let focus = event.click_count() > 1;
+        let workspace = self.workspace.clone();
+        window
+            .spawn(cx, async move |cx| {
+                open_scratch(&workspace, path, focus, cx).await
+            })
+            .detach();
     }
 
     fn deploy_menu(
@@ -246,13 +230,10 @@ impl ScratchRows {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select(row.id.clone(), window, cx);
+        self.selected = Some(row.path.clone());
         let this = cx.entity().downgrade();
-        let runnable =
-            row.kind == RowKind::File && run_command(extension_of(&row.name), "php").is_some();
-        let menu_row = row.clone();
+        let runnable = run_command(extension_of(&row.name), "php").is_some();
         let menu = ContextMenu::build(window, cx, move |menu, _, _| {
-            let row = menu_row;
             let act = |operation: fn(&mut Self, &Row, &mut Window, &mut Context<Self>)| {
                 let this = this.clone();
                 let row = row.clone();
@@ -261,40 +242,25 @@ impl ScratchRows {
                         .ok();
                 }
             };
-            let menu = match row.kind {
-                RowKind::Scratches => menu
-                    .action("New Scratch File…", Box::new(NewScratchFile))
-                    .action("New Scratch Buffer", Box::new(NewScratchBuffer))
+            menu.when(runnable, |menu| {
+                menu.entry(format!("Run '{}'", row.name), None, act(Self::run))
                     .separator()
-                    .entry("New File…", None, act(Self::new_file))
-                    .entry("New Directory…", None, act(Self::new_directory)),
-                RowKind::Dir => menu
-                    .entry("New File…", None, act(Self::new_file))
-                    .entry("New Directory…", None, act(Self::new_directory))
-                    .separator()
-                    .entry("Rename…", None, act(Self::rename))
-                    .entry("Delete", None, act(Self::delete)),
-                RowKind::File => menu
-                    .when(runnable, |menu| {
-                        menu.entry(format!("Run '{}'", row.name), None, act(Self::run))
-                            .separator()
-                    })
-                    .entry("Change Language…", None, act(Self::change_language))
-                    .entry("Rename…", None, act(Self::rename))
-                    .entry("Copy…", None, act(Self::copy))
-                    .entry("Move to Project…", None, act(Self::move_to_project))
-                    .entry("Delete", None, act(Self::delete)),
-            };
-            menu.separator()
-                .entry("Reveal in Finder", None, act(Self::reveal))
-                .entry("Copy Path", None, act(Self::copy_path))
+            })
+            .entry("Change Language…", None, act(Self::change_language))
+            .entry("Rename…", None, act(Self::rename))
+            .entry("Copy…", None, act(Self::copy))
+            .entry("Move to Project…", None, act(Self::move_to_project))
+            .entry("Delete", None, act(Self::delete))
+            .separator()
+            .entry("Reveal in Finder", None, act(Self::reveal))
+            .entry("Copy Path", None, act(Self::copy_path))
         });
         window.focus(&menu.focus_handle(cx), cx);
         let subscription = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.context_menu = None;
             cx.notify();
         });
-        self.context_menu = Some((menu, position, row.id, subscription));
+        self.context_menu = Some((menu, position, subscription));
         cx.notify();
     }
 
@@ -343,9 +309,7 @@ impl ScratchRows {
     }
 
     fn rename(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = row.rel_path().cloned() else {
-            return;
-        };
+        let path = row.path.clone();
         self.ask_name(
             "Rename",
             row.name.to_string(),
@@ -379,7 +343,7 @@ impl ScratchRows {
                 cx,
             )
         });
-        self.selected = Some(RowId::Path(new_path));
+        self.selected = Some(new_path);
         self.report_failure(task, "Couldn't rename", cx);
     }
 
@@ -403,10 +367,8 @@ impl ScratchRows {
     }
 
     fn change_language(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(path), Some(parent)) = (
-            row.rel_path().cloned(),
-            row.rel_path().and_then(|path| path.parent()),
-        ) else {
+        let path = row.path.clone();
+        let Some(parent) = path.parent() else {
             return;
         };
         let siblings = self.sibling_names(parent, cx);
@@ -448,12 +410,8 @@ impl ScratchRows {
     }
 
     fn copy(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(path), Some(parent)) = (
-            row.rel_path().cloned(),
-            row.rel_path()
-                .and_then(|path| path.parent())
-                .map(RelPath::into_arc),
-        ) else {
+        let path = row.path.clone();
+        let Some(parent) = path.parent().map(RelPath::into_arc) else {
             return;
         };
         let initial = free_name(
@@ -491,7 +449,7 @@ impl ScratchRows {
                         cx,
                     )
                 });
-                this.selected = Some(RowId::Path(new_path));
+                this.selected = Some(new_path);
                 let workspace = this.workspace.clone();
                 window
                     .spawn(cx, async move |cx| match task.await {
@@ -592,7 +550,6 @@ impl ScratchRows {
 
     fn delete(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.abs_path(row, cx);
-        let is_dir = row.kind == RowKind::Dir;
         let fs = self.project.read(cx).fs().clone();
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -607,7 +564,7 @@ impl ScratchRows {
                 return;
             }
             let options = RemoveOptions {
-                recursive: is_dir,
+                recursive: false,
                 ignore_if_not_exists: true,
             };
             if let Err(error) = fs.trash(&path, options).await {
@@ -646,68 +603,6 @@ impl ScratchRows {
                 }
             })
             .ok();
-    }
-
-    fn folder_of(row: &Row) -> Option<Arc<RelPath>> {
-        match row.kind {
-            RowKind::Scratches | RowKind::Dir => row.rel_path().cloned(),
-            _ => None,
-        }
-    }
-
-    fn new_file(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        self.create_in(row, false, window, cx);
-    }
-
-    fn new_directory(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        self.create_in(row, true, window, cx);
-    }
-
-    fn create_in(&mut self, row: &Row, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(folder) = Self::folder_of(row) else {
-            return;
-        };
-        let title = if is_dir { "New Directory" } else { "New File" };
-        self.ask_name(
-            title,
-            String::new(),
-            move |this, name, window, cx| {
-                let (Some(worktree), Ok(name_path)) = (
-                    this.worktree.clone(),
-                    RelPath::new(Path::new(&name), PathStyle::local()),
-                ) else {
-                    return;
-                };
-                let path = folder.join(&name_path).as_rel_path().into_arc();
-                let worktree_id = worktree.read(cx).id();
-                let target = worktree.read(cx).abs_path().join(path.as_std_path());
-                let task = this.project.update(cx, |project, cx| {
-                    project.create_entry(
-                        ProjectPath {
-                            worktree_id,
-                            path: path.clone(),
-                        },
-                        is_dir,
-                        cx,
-                    )
-                });
-                this.expanded.insert(folder.clone());
-                this.selected = Some(RowId::Path(path));
-                this.rebuild(cx);
-                let workspace = this.workspace.clone();
-                window
-                    .spawn(cx, async move |cx| match task.await {
-                        Ok(_) if !is_dir => open_scratch(&workspace, target, true, cx).await,
-                        Ok(_) => {}
-                        Err(error) => {
-                            crate::report(&workspace, format!("Couldn't create: {error}"), cx)
-                        }
-                    })
-                    .detach();
-            },
-            window,
-            cx,
-        );
     }
 
     fn on_workspace_event(
@@ -779,17 +674,125 @@ impl ScratchRows {
         else {
             return;
         };
-        self.root_expanded = true;
-        let mut ancestor = relative.parent();
-        while let Some(folder) = ancestor {
-            self.expanded.insert(folder.into_arc());
-            ancestor = folder.parent();
+        if let Some(index) = self.rows.iter().position(|row| row.path == relative) {
+            self.scroll_handle
+                .scroll_to_item(index, gpui::ScrollStrategy::Center);
         }
-        self.selected = Some(RowId::Path(relative));
-        if let Some(panel) = self.panel.upgrade() {
-            panel.update(cx, |panel, cx| panel.clear_selection(cx));
-        }
-        self.rebuild(cx);
+        self.selected = Some(relative);
+        cx.notify();
+    }
+
+    fn new_scratch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| new_scratch_file(workspace, window, cx))
+            .ok();
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows.iter().position(|row| &row.path == selected)
+    }
+
+    fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        self.selected = Some(row.path.clone());
+        self.scroll_handle
+            .scroll_to_item(index, gpui::ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        let next = self.selected_index().map_or(0, |index| index + 1);
+        self.select_index(next.min(self.rows.len().saturating_sub(1)), cx);
+    }
+
+    fn select_previous(
+        &mut self,
+        _: &menu::SelectPrevious,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self
+            .selected_index()
+            .map_or(0, |index| index.saturating_sub(1));
+        self.select_index(previous, cx);
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_index().and_then(|index| self.rows.get(index)) else {
+            return;
+        };
+        let path = self.abs_path(row, cx);
+        let workspace = self.workspace.clone();
+        window
+            .spawn(cx, async move |cx| {
+                open_scratch(&workspace, path, true, cx).await
+            })
+            .detach();
+    }
+
+    fn render_row(&self, index: usize, now: SystemTime, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let selected = self.selected.as_ref() == Some(&row.path);
+        let icon = FileIcons::get_icon(Path::new(row.name.as_ref()), cx)
+            .map(Icon::from_path)
+            .unwrap_or_else(|| Icon::new(IconName::File))
+            .color(Color::Muted);
+        let age = row.modified.map(|modified| age_label(now, modified));
+        let click_row = row.clone();
+        let menu_row = row.clone();
+        ListItem::new(("scratch-row", index))
+            .toggle_state(selected)
+            .spacing(ListItemSpacing::Dense)
+            .start_slot(icon)
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(Label::new(row.label).single_line().truncate()),
+            )
+            .when_some(age, |item, age| {
+                item.end_slot(
+                    Label::new(age)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .single_line(),
+                )
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.click(&click_row, event, window, cx)
+            }))
+            .on_secondary_mouse_down(cx.listener(
+                move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.deploy_menu(menu_row.clone(), event.position, window, cx)
+                },
+            ))
+            .into_any_element()
+    }
+}
+
+/// How long ago `modified` was, for the right edge of a row.
+fn age_label(now: SystemTime, modified: SystemTime) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    let seconds = now
+        .duration_since(modified)
+        .unwrap_or(Duration::ZERO)
+        .as_secs();
+    match seconds {
+        seconds if seconds < MINUTE => "just now".to_string(),
+        seconds if seconds < HOUR => format!("{} min ago", seconds / MINUTE),
+        seconds if seconds < DAY => format!("{} h ago", seconds / HOUR),
+        seconds if seconds < 2 * DAY => "yesterday".to_string(),
+        seconds if seconds < 60 * DAY => format!("{} days ago", seconds / DAY),
+        seconds if seconds < 730 * DAY => format!("{} months ago", seconds / (30 * DAY)),
+        seconds => format!("{} years ago", seconds / (365 * DAY)),
     }
 }
 
@@ -798,144 +801,180 @@ fn item_path(item: &dyn ItemHandle, project: &Entity<Project>, cx: &App) -> Opti
     project.read(cx).absolute_path(&project_path, cx)
 }
 
-/// Adds the entries of `folder` (folders first, then by name) and, for
-/// expanded folders, their entries.
-fn push_children(
-    worktree: &Worktree,
-    folder: &RelPath,
-    depth: usize,
-    expanded: &HashSet<Arc<RelPath>>,
-    rows: &mut Vec<Row>,
-) {
-    let mut children: Vec<(Arc<RelPath>, String, bool)> = worktree
-        .child_entries(folder)
-        .filter_map(|entry| {
-            let name = entry.path.file_name()?.to_string();
-            (name != ".DS_Store").then(|| (entry.path.clone(), name, entry.is_dir()))
-        })
-        .collect();
-    children.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
-    });
-    for (path, name, is_dir) in children {
-        rows.push(Row {
-            id: RowId::Path(path.clone()),
-            kind: if is_dir { RowKind::Dir } else { RowKind::File },
-            name: name.into(),
-            depth,
-        });
-        if is_dir && expanded.contains(&path) {
-            push_children(worktree, &path, depth + 1, expanded, rows);
-        }
+impl Focusable for ScratchesPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
-impl ProjectPanelExtraRows for ScratchRows {
-    fn row_count(&self, _: &App) -> usize {
-        self.rows.len()
-    }
+impl EventEmitter<PanelEvent> for ScratchesPanel {}
 
-    fn row_depth(&self, index: usize, _: &App) -> usize {
-        self.rows.get(index).map_or(0, |row| row.depth)
-    }
-
-    fn render_row(
-        &mut self,
-        index: usize,
-        state: ExtraRowState,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(row) = self.rows.get(index).cloned() else {
-            return div().into_any_element();
-        };
-        let selected = !state.panel_has_selection && self.selected.as_ref() == Some(&row.id);
-        let expanded = match (&row.kind, row.rel_path()) {
-            (RowKind::Scratches, _) => self.root_expanded,
-            (RowKind::Dir, Some(path)) => self.expanded.contains(path),
-            _ => false,
-        };
-        let chevron = (row.kind != RowKind::File).then(|| {
-            FileIcons::get_chevron_icon(expanded, cx)
-                .map(|chevron| Icon::from_path(chevron).color(Color::Muted))
-                .unwrap_or_else(|| {
-                    Icon::new(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .color(Color::Muted)
-                })
-        });
-        let icon = match row.kind {
-            RowKind::Scratches => Icon::new(IconName::Notepad).color(Color::Muted),
-            RowKind::Dir => FileIcons::get_folder_icon(expanded, Path::new(row.name.as_ref()), cx)
-                .map(Icon::from_path)
-                .unwrap_or_else(|| Icon::new(IconName::Folder))
-                .color(Color::Muted),
-            RowKind::File => FileIcons::get_icon(Path::new(row.name.as_ref()), cx)
-                .map(Icon::from_path)
-                .unwrap_or_else(|| Icon::new(IconName::File))
-                .color(Color::Muted),
-        };
-        let menu = self
-            .context_menu
-            .as_ref()
-            .filter(|(_, _, id, _)| *id == row.id)
-            .map(|(menu, position, _, _)| (menu.clone(), *position));
-        let click_row = row.clone();
-        let menu_row = row.clone();
-        project_panel::extra_row_container(
-            SharedString::from(format!("scratch-row-{index}")),
-            selected,
-            state.panel_focused,
-            cx,
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.click(&click_row, event, window, cx)
-        }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.deploy_menu(menu_row.clone(), event.position, window, cx)
-            }),
-        )
-        .child(
-            project_panel::extra_row_item(
-                SharedString::from(format!("scratch-item-{index}")),
-                row.depth,
-                cx,
-            )
+impl Render for ScratchesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = h_flex()
+            .pl_3()
+            .pr_1()
+            .py_1()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().colors().border_variant)
             .child(
-                h_flex()
-                    .gap_0p5()
-                    .child(match chevron {
-                        Some(chevron) => chevron.into_any_element(),
-                        None => h_flex()
-                            .size(IconSize::default().rems())
-                            .flex_none()
-                            .into_any_element(),
-                    })
-                    .child(icon),
-            )
-            .child(
-                h_flex()
-                    .h_6()
+                div()
+                    .flex_1()
                     .min_w_0()
-                    .child(Label::new(row.name).single_line().truncate()),
-            ),
-        )
-        .children(menu.map(|(menu, position)| {
-            deferred(
-                anchored()
-                    .position(position)
-                    .anchor(gpui::Anchor::TopLeft)
-                    .child(menu),
+                    .child(Label::new("Scratches").size(LabelSize::Small).truncate()),
             )
-            .with_priority(1)
-        }))
-        .into_any_element()
+            .child(
+                IconButton::new("scratches-new", IconName::Plus)
+                    .icon_size(IconSize::Small)
+                    .tooltip(|_, cx| Tooltip::for_action("New Scratch File", &NewScratchFile, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.new_scratch(window, cx))),
+            );
+        let search = div().p_2().child(
+            h_flex()
+                .h_7()
+                .px_2()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().colors().border_variant)
+                .bg(cx.theme().colors().editor_background)
+                .child(self.search.clone()),
+        );
+        let body = if self.rows.is_empty() {
+            let message = if self.has_scratches {
+                "No scratch file matches the search."
+            } else {
+                "No scratch files yet."
+            };
+            v_flex()
+                .flex_1()
+                .p_3()
+                .gap_2()
+                .items_start()
+                .child(Label::new(message).color(Color::Muted))
+                .when(!self.has_scratches, |body| {
+                    body.child(
+                        Button::new("scratches-empty-new", "New Scratch File")
+                            .style(ButtonStyle::Outlined)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.new_scratch(window, cx)),
+                            ),
+                    )
+                })
+                .into_any_element()
+        } else {
+            let now = SystemTime::now();
+            uniform_list(
+                "scratch-rows",
+                self.rows.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    range.map(|index| this.render_row(index, now, cx)).collect()
+                }),
+            )
+            .flex_1()
+            .size_full()
+            .track_scroll(&self.scroll_handle)
+            .into_any_element()
+        };
+        v_flex()
+            .id("scratches-panel")
+            .key_context("ScratchesPanel")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::confirm))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if !this.search.focus_handle(cx).is_focused(window) {
+                        window.focus(&this.focus_handle, cx);
+                    }
+                }),
+            )
+            .size_full()
+            .bg(cx.theme().colors().panel_background)
+            .child(header)
+            .child(search)
+            .child(body)
+            .children(self.context_menu.as_ref().map(|(menu, position, _)| {
+                deferred(
+                    anchored()
+                        .position(*position)
+                        .anchor(gpui::Anchor::TopLeft)
+                        .child(menu.clone()),
+                )
+                .with_priority(1)
+            }))
+    }
+}
+
+impl Panel for ScratchesPanel {
+    fn persistent_name() -> &'static str {
+        "ScratchesPanel"
+    }
+
+    fn panel_key() -> &'static str {
+        "ScratchesPanel"
+    }
+
+    fn position(&self, _: &Window, _: &App) -> DockPosition {
+        self.position
+    }
+
+    fn position_is_valid(&self, position: DockPosition) -> bool {
+        matches!(position, DockPosition::Left | DockPosition::Right)
+    }
+
+    fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
+        self.position = position;
+        let value = match position {
+            DockPosition::Left | DockPosition::Bottom => "left",
+            DockPosition::Right => "right",
+        };
+        let kvp = KeyValueStore::global(cx);
+        db::write_and_log(cx, move || async move {
+            kvp.write_kvp(DOCK_POSITION_KEY.into(), value.into()).await
+        });
+        cx.notify();
+    }
+
+    fn default_size(&self, _: &Window, _: &App) -> Pixels {
+        px(260.)
+    }
+
+    fn icon(&self, _: &Window, _: &App) -> Option<IconName> {
+        Some(IconName::Notepad)
+    }
+
+    fn icon_tooltip(&self, _: &Window, _: &App) -> Option<&'static str> {
+        Some("Scratches")
+    }
+
+    fn toggle_action(&self) -> Box<dyn Action> {
+        Box::new(ToggleFocus)
+    }
+
+    fn activation_priority(&self) -> u32 {
+        23
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_read_like_a_file_list() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let ago = |seconds: u64| age_label(now, now - Duration::from_secs(seconds));
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(125), "2 min ago");
+        assert_eq!(ago(3 * 3600 + 10), "3 h ago");
+        assert_eq!(ago(30 * 3600), "yesterday");
+        assert_eq!(ago(5 * 86400), "5 days ago");
+        assert_eq!(ago(90 * 86400), "3 months ago");
+        assert_eq!(ago(800 * 86400), "2 years ago");
+        // A clock that moved back must not panic.
+        assert_eq!(age_label(now, now + Duration::from_secs(60)), "just now");
     }
 }

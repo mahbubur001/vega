@@ -1,11 +1,11 @@
 //! Scratch files, like PhpStorm's "Scratches and Consoles": files kept
-//! outside projects in VEGA's config folder, shown under a "Scratches" node at
-//! the bottom of every project panel. New Scratch File
+//! outside projects in VEGA's config folder, listed in the Scratches panel of
+//! the left dock. New Scratch File
 //! asks for a language; scratch buffers are plain text and reused after five.
 
 mod list_picker;
 mod naming;
-mod rows;
+mod panel;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ use gpui::{App, AppContext as _, AsyncWindowContext, Task, WeakEntity, Window};
 use language::LanguageRegistry;
 use language_selector::LanguageSelector;
 use project::{Project, ProjectPath};
-use project_panel::ProjectPanel;
 use settings::SeedQuerySetting;
 use ui::prelude::*;
 use workspace::notifications::NotificationId;
@@ -29,7 +28,10 @@ use workspace::searchable::SearchableItem as _;
 use workspace::{OpenOptions, OpenVisible, Toast, Workspace};
 use zed_actions::scratches::{
     NewScratchBuffer, NewScratchFile, RevealScratchesFolder, RunScratch, ShowScratchFiles,
+    ToggleFocus,
 };
+
+pub use crate::panel::ScratchesPanel;
 
 use crate::list_picker::{ListPicker, PickerEntry};
 use crate::naming::{extension_of, free_name, next_buffer_name, run_command};
@@ -67,15 +69,19 @@ pub fn init(cx: &mut App) {
     })
     .detach();
 
-    cx.observe_new(|panel: &mut ProjectPanel, window, cx| {
-        if window.is_none() || !panel.project().read(cx).is_local() {
+    cx.observe_new(|workspace: &mut Workspace, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        if !workspace.project().read(cx).is_local() {
             return;
         }
-        let workspace = panel.workspace();
-        let project = panel.project().clone();
-        let panel_handle = cx.entity().downgrade();
-        let rows = cx.new(|cx| rows::ScratchRows::new(workspace, project, panel_handle, cx));
-        panel.add_extra_rows(rows, cx);
+        let workspace_entity = cx.entity();
+        let panel = cx.new(|cx| ScratchesPanel::new(workspace, workspace_entity, window, cx));
+        workspace.add_panel(panel, window, cx);
+        workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
+            workspace.toggle_panel_focus::<ScratchesPanel>(window, cx);
+        });
     })
     .detach();
 }

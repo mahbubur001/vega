@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-04 (upstream merged, 219 commits). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-08 (Scratches panel). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -21,6 +21,8 @@ _Last updated: 2026-12-04 (upstream merged, 219 commits). Branch `vega`, everyth
 7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, so run `cargo fmt --all` before every push.
 
 ## Where things stand
+
+**Scratches panel (2026-12-08):** Scratches moved out of the project tree into its own panel in the left dock (`crates/scratches/src/panel.rs`, `ScratchesPanel`; it was `rows.rs`, the project-panel node). Icon (Notepad) at the bottom left next to the Project icon, View › Scratches Panel, action `scratches::ToggleFocus`. A flat list of every scratch file, most recently changed first, with its age; search box, `+` for New Scratch File, empty state; click opens, right-click has Run, Change Language, Rename, Copy, Move to Project, Delete, Reveal in Finder, Copy Path. Can be moved to the right dock (remembered). Files in sub-folders show their path; New File… and New Directory… are gone with the tree. The owner approved the mock-up (`vega/mockups/scratches-panel.html`) before it was built. Tests and clippy pass, the app starts with it; the panel itself was not looked at by the agent. External Libraries still uses the project-panel seam, and its Tools › Show/Hide External Libraries item (forces it on in non-PHP projects) was already there.
 
 **Upstream sync (2026-12-04):** merged upstream `f685a8b364` (219 commits, 7 conflicts). Upstream deleted the WSL sandbox (`windows_wsl.rs`, which VEGA had cleaned of zed.dev) for a native Windows one, and the unused `BookCopy` icon (External Libraries root now uses `Book`). Xdebug's `TcpArguments` got the new `stdio_proxy` field. `filetime::set_file_mtime` is deprecated: `deployment` now uses `std::fs::set_times` and the workspace no longer depends on `filetime`. New visible "Zed" strings (agent panel, Bedrock, database version warning, Windows sandbox) say VEGA; new `.zed` test fixtures renamed to `.vega`. Built on a Mac without full Xcode (runtime shaders).
 
@@ -76,7 +78,7 @@ Built but **not yet checked in the running app** (owner's manual check, screensh
 | Settings Sync page | Settings → General → Settings Sync |
 | `vega` CLI | `vega .` in a project folder opens it in VEGA Dev |
 | App icon | Launch with `script/vega-dev-app` and look at the Dock |
-| L1 Scratches (mouse parts) | Right-click a scratch: Run, Change Language, Rename, Copy, Move to Project, Delete; fold/unfold the node |
+| L1 Scratches panel | Notepad icon at the bottom left: the list, search, `+`, click to open, right-click a scratch (Run, Change Language, Rename, Copy, Move to Project, Delete). The project tree no longer has a Scratches node |
 | L2 External Libraries | `script/vega-dev-app ~/dev/vega-libs-test`: unfold External Libraries, open a vendor file (read-only bar), right-click PHP Runtime › Download PHP Stubs |
 | L3 PHP settings | `php: open php settings` or Settings › Languages & Tools › PHP; change interpreter, add an include path, OK; check `.vega/php.json` and `.vega/settings.json` |
 | L4 Project and Libraries | Find in Files with "include ignored" on finds text inside include paths and stubs |
@@ -98,7 +100,7 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
    - Background fetch: after about 5 minutes the branch button's ↓N updates without a manual fetch.
    - Branch popup: clicking the current branch when it shows ↓N pulls; "Update" in the › menu of another branch fast-forwards it.
    - TODO panel (bottom dock, ListTodo icon): Project / Current File tabs, click jumps to the line, TODO/FIXME coloured in the editor.
-   - Scratch files save as you type and close without a "save?" prompt; the project panel shows one "Scratches" node.
+   - Scratch files save as you type and close without a "save?" prompt; they are listed in the Scratches panel (left dock).
    - External Libraries: in classified-listing, PHP › the wordpress include path and Project @types/*; Tools › Show/Hide External Libraries; hidden in non-PHP projects.
    - TOML files: the taplo language server downloads with no GitHub error.
 3. Then the next ideas, owner's order not yet chosen: Compare with Current and favourite (★) branches in the branch popup; project badge in the title bar; Markdown ⋮ menu; phpdoc highlighting; extension catalogue without zed.dev (auto-installing the extensions in the owner's settings, e.g. `archipelago-icons`, fails with "Invalid gzip header" because there is no registry); a `cargo fmt` pre-commit hook (the owner has to enable it: an agent may not install git hooks).

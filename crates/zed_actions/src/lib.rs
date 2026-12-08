@@ -1037,6 +1037,8 @@ pub mod scratches {
             RunScratch,
             /// Shows the scratch files folder in Finder.
             RevealScratchesFolder,
+            /// Opens or focuses the Scratches panel.
+            ToggleFocus,
         ]
     );
 }
