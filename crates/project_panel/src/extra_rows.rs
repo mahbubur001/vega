@@ -3,7 +3,10 @@
 //! panel's own rows. Kept in its own file so the upstream panel changes stay
 //! a few lines.
 
-use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Stateful, Subscription, Window};
+use gpui::{
+    AnyElement, AnyView, App, Context, ElementId, Entity, Hsla, Render, Stateful, Subscription,
+    Window, relative,
+};
 use settings::{ProjectPanelEntrySpacing, Settings as _};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
@@ -84,6 +87,13 @@ impl ProjectPanel {
         cx.notify();
     }
 
+    /// Shows `section` below the project tree, which stays visible above it;
+    /// `None` removes the section.
+    pub fn set_bottom_section(&mut self, section: Option<AnyView>, cx: &mut Context<Self>) {
+        self.bottom_section = section;
+        cx.notify();
+    }
+
     /// Clears the project selection (an add-on row was selected instead).
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selection = None;
@@ -153,6 +163,28 @@ impl ProjectPanel {
                 Some(rows.row_depth(local, cx))
             })
             .collect()
+    }
+}
+
+impl Render for ProjectPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let section = self.bottom_section.clone();
+        let tree = self.render_tree(window, cx).into_any_element();
+        let Some(section) = section else {
+            return tree;
+        };
+        v_flex()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(tree))
+            .child(
+                div()
+                    .flex_none()
+                    .h(relative(0.4))
+                    .border_t_1()
+                    .border_color(cx.theme().colors().border)
+                    .child(section),
+            )
+            .into_any_element()
     }
 }
 

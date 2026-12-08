@@ -1,6 +1,7 @@
-//! The Scratches panel in the left dock (PhpStorm calls its node "Scratches
-//! and Consoles"; VEGA has no database consoles, so just "Scratches"): every
-//! scratch file, most recently changed first.
+//! The Scratches section below the project tree (PhpStorm calls its node
+//! "Scratches and Consoles"; VEGA has no database consoles, so just
+//! "Scratches"): every scratch file, most recently changed first. It is shown
+//! and hidden with the Scratches button in the status bar.
 //!
 //! The scratches folder is loaded as a hidden worktree of the project, so
 //! scratch files get the project's language servers and renames carry their
@@ -11,36 +12,31 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use db::kvp::KeyValueStore;
 use editor::{Editor, EditorEvent};
 use file_icons::FileIcons;
 use fs::{RemoveOptions, RenameOptions};
 use gpui::{
-    Action, AnyElement, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EntityId,
-    EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel,
-    Render, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, anchored, deferred,
-    px, uniform_list,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EntityId,
+    FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, Render,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, anchored, deferred,
+    uniform_list,
 };
 use project::{Project, ProjectPath, Worktree};
-use project_panel::project_panel_settings::ProjectPanelSettings;
-use settings::{DockSide, Settings as _, SettingsStore};
+use project_panel::ProjectPanel;
 use ui::{ContextMenu, ListItem, ListItemSpacing, Tooltip, prelude::*};
 use util::ResultExt as _;
 use util::paths::PathStyle;
 use util::rel_path::RelPath;
 use vega_dialog::NameModal;
-use workspace::dock::{DockPosition, Panel, PanelEvent};
 use workspace::{ItemHandle, SaveIntent, Workspace};
 use zed_actions::scratches::{NewScratchFile, ToggleFocus};
 
 use crate::naming::{extension_of, free_name, run_command, stem_of, with_extension};
 use crate::{
-    language_for_file, new_scratch_file, notify, open_scratch, run_scratch, save_if_dirty,
-    scratch_file_for, scratches_dir,
+    ScratchesVisible, language_for_file, new_scratch_file, notify, open_scratch, run_scratch,
+    save_if_dirty, scratch_file_for, scratches_dir,
 };
 use language_selector::LanguageSelector;
-
-const DOCK_POSITION_KEY: &str = "vega_scratches_dock_position";
 
 #[derive(Clone, Debug)]
 struct Row {
@@ -53,12 +49,11 @@ struct Row {
     modified: Option<SystemTime>,
 }
 
-pub struct ScratchesPanel {
+pub struct ScratchesSection {
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
     focus_handle: FocusHandle,
-    /// The side the user moved the panel to; `None` follows the project panel.
-    position: Option<DockPosition>,
+    panel: WeakEntity<ProjectPanel>,
     /// The scratches folder as a hidden worktree (held so it stays loaded).
     worktree: Option<Entity<Worktree>>,
     search: Entity<Editor>,
@@ -74,38 +69,30 @@ pub struct ScratchesPanel {
     _load: Task<()>,
 }
 
-impl ScratchesPanel {
+impl ScratchesSection {
     pub(crate) fn new(
-        workspace: &Workspace,
-        workspace_entity: Entity<Workspace>,
+        workspace: WeakEntity<Workspace>,
+        project: Entity<Project>,
+        panel: WeakEntity<ProjectPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let project = workspace.project().clone();
-        let position = KeyValueStore::global(cx)
-            .read_kvp(DOCK_POSITION_KEY)
-            .log_err()
-            .flatten()
-            .and_then(|value| match value.as_str() {
-                "left" => Some(DockPosition::Left),
-                "right" => Some(DockPosition::Right),
-                _ => None,
-            });
         let search = cx.new(|cx| {
             let mut editor = Editor::single_line(window, cx);
             editor.set_placeholder_text("Search scratches…", window, cx);
             editor
         });
-        let subscriptions = vec![
-            cx.subscribe(&workspace_entity, Self::on_workspace_event),
-            // The dock moves the panel when it notifies with a new position.
-            cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+        let mut subscriptions = vec![
+            cx.observe_global::<ScratchesVisible>(Self::show_or_hide),
             cx.subscribe(&search, |this, _, event: &EditorEvent, cx| {
                 if matches!(event, EditorEvent::BufferEdited) {
                     this.rebuild(cx);
                 }
             }),
         ];
+        if let Some(workspace) = workspace.upgrade() {
+            subscriptions.push(cx.subscribe(&workspace, Self::on_workspace_event));
+        }
         let fs = project.read(cx).fs().clone();
         let load_project = project.clone();
         let load =
@@ -134,10 +121,10 @@ impl ScratchesPanel {
                 .ok();
             });
         Self {
-            workspace: workspace.weak_handle(),
+            workspace,
             project,
             focus_handle: cx.focus_handle(),
-            position,
+            panel,
             worktree: None,
             search,
             rows: Vec::new(),
@@ -149,6 +136,14 @@ impl ScratchesPanel {
             _subscriptions: subscriptions,
             _load: load,
         }
+    }
+
+    /// Puts this section under the project tree, or takes it away.
+    fn show_or_hide(&mut self, cx: &mut Context<Self>) {
+        let section = crate::scratches_visible(cx).then(|| cx.entity().into());
+        self.panel
+            .update(cx, |panel, cx| panel.set_bottom_section(section, cx))
+            .ok();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -805,15 +800,13 @@ fn item_path(item: &dyn ItemHandle, project: &Entity<Project>, cx: &App) -> Opti
     project.read(cx).absolute_path(&project_path, cx)
 }
 
-impl Focusable for ScratchesPanel {
+impl Focusable for ScratchesSection {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl EventEmitter<PanelEvent> for ScratchesPanel {}
-
-impl Render for ScratchesPanel {
+impl Render for ScratchesSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = h_flex()
             .pl_3()
@@ -833,6 +826,14 @@ impl Render for ScratchesPanel {
                     .icon_size(IconSize::Small)
                     .tooltip(|_, cx| Tooltip::for_action("New Scratch File", &NewScratchFile, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.new_scratch(window, cx))),
+            )
+            .child(
+                IconButton::new("scratches-hide", IconName::Close)
+                    .icon_size(IconSize::Small)
+                    .tooltip(|_, cx| Tooltip::for_action("Hide Scratches", &ToggleFocus, cx))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ToggleFocus), cx);
+                    }),
             );
         let search = div().p_2().child(
             h_flex()
@@ -881,8 +882,8 @@ impl Render for ScratchesPanel {
             .into_any_element()
         };
         v_flex()
-            .id("scratches-panel")
-            .key_context("ScratchesPanel")
+            .id("scratches-section")
+            .key_context("ScratchesSection")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
@@ -909,61 +910,6 @@ impl Render for ScratchesPanel {
                 )
                 .with_priority(1)
             }))
-    }
-}
-
-impl Panel for ScratchesPanel {
-    fn persistent_name() -> &'static str {
-        "ScratchesPanel"
-    }
-
-    fn panel_key() -> &'static str {
-        "ScratchesPanel"
-    }
-
-    fn position(&self, _: &Window, cx: &App) -> DockPosition {
-        self.position
-            .unwrap_or_else(|| match ProjectPanelSettings::get_global(cx).dock {
-                DockSide::Left => DockPosition::Left,
-                DockSide::Right => DockPosition::Right,
-            })
-    }
-
-    fn position_is_valid(&self, position: DockPosition) -> bool {
-        matches!(position, DockPosition::Left | DockPosition::Right)
-    }
-
-    fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
-        self.position = Some(position);
-        let value = match position {
-            DockPosition::Left | DockPosition::Bottom => "left",
-            DockPosition::Right => "right",
-        };
-        let kvp = KeyValueStore::global(cx);
-        db::write_and_log(cx, move || async move {
-            kvp.write_kvp(DOCK_POSITION_KEY.into(), value.into()).await
-        });
-        cx.notify();
-    }
-
-    fn default_size(&self, _: &Window, _: &App) -> Pixels {
-        px(260.)
-    }
-
-    fn icon(&self, _: &Window, _: &App) -> Option<IconName> {
-        Some(IconName::Notepad)
-    }
-
-    fn icon_tooltip(&self, _: &Window, _: &App) -> Option<&'static str> {
-        Some("Scratches")
-    }
-
-    fn toggle_action(&self) -> Box<dyn Action> {
-        Box::new(ToggleFocus)
-    }
-
-    fn activation_priority(&self) -> u32 {
-        23
     }
 }
 

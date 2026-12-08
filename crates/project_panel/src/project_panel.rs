@@ -177,6 +177,8 @@ pub struct ProjectPanel {
     state: State,
     /// VEGA: add-on rows below the project tree (see `extra_rows.rs`).
     extra_rows: Vec<extra_rows::ExtraRows>,
+    /// VEGA: an add-on's section below the project tree (Scratches).
+    bottom_section: Option<gpui::AnyView>,
 }
 
 struct UpdateVisibleEntriesTask {
@@ -942,6 +944,7 @@ impl ProjectPanel {
                     &cx,
                 ),
                 extra_rows: Vec::new(),
+                bottom_section: None,
             };
             this.update_visible_entries(None, false, false, window, cx);
 
@@ -7589,8 +7592,14 @@ fn item_width_estimate(depth: usize, item_text_chars: usize, is_symlink: bool) -
     item_width
 }
 
-impl Render for ProjectPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ProjectPanel {
+    /// VEGA: the panel's own content. `Render` is in `extra_rows.rs`, which adds
+    /// an add-on's section below it.
+    pub(crate) fn render_tree(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.clear_drag_state(cx);
         }

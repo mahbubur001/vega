@@ -1,11 +1,12 @@
 //! Scratch files, like PhpStorm's "Scratches and Consoles": files kept
-//! outside projects in VEGA's config folder, listed in the Scratches panel of
-//! the left dock. New Scratch File
+//! outside projects in VEGA's config folder, listed in a section below the
+//! project tree that the Scratches button in the status bar shows and hides.
+//! New Scratch File
 //! asks for a language; scratch buffers are plain text and reused after five.
 
 mod list_picker;
 mod naming;
-mod panel;
+mod section;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,25 +14,33 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::Context as _;
+use db::kvp::KeyValueStore;
 use editor::Editor;
 use file_icons::FileIcons;
 use fs::Fs;
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, AsyncWindowContext, Task, WeakEntity, Window};
+use gpui::{
+    App, AppContext as _, AsyncWindowContext, Context, Global, Render, Task, WeakEntity, Window,
+};
 use language::LanguageRegistry;
 use language_selector::LanguageSelector;
 use project::{Project, ProjectPath};
+use project_panel::ProjectPanel;
+use project_panel::project_panel_settings::ProjectPanelSettings;
 use settings::SeedQuerySetting;
+use settings::{DockSide, Settings as _};
+use ui::Tooltip;
 use ui::prelude::*;
+use util::ResultExt as _;
 use workspace::notifications::NotificationId;
 use workspace::searchable::SearchableItem as _;
-use workspace::{OpenOptions, OpenVisible, Toast, Workspace};
+use workspace::{
+    HideStatusItem, ItemHandle, OpenOptions, OpenVisible, StatusItemView, Toast, Workspace,
+};
 use zed_actions::scratches::{
     NewScratchBuffer, NewScratchFile, RevealScratchesFolder, RunScratch, ShowScratchFiles,
     ToggleFocus,
 };
-
-pub use crate::panel::ScratchesPanel;
 
 use crate::list_picker::{ListPicker, PickerEntry};
 use crate::naming::{extension_of, free_name, next_buffer_name, run_command};
@@ -76,14 +85,112 @@ pub fn init(cx: &mut App) {
         if !workspace.project().read(cx).is_local() {
             return;
         }
-        let workspace_entity = cx.entity();
-        let panel = cx.new(|cx| ScratchesPanel::new(workspace, workspace_entity, window, cx));
-        workspace.add_panel(panel, window, cx);
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
-            workspace.toggle_panel_focus::<ScratchesPanel>(window, cx);
+            toggle_scratches(workspace, window, cx)
+        });
+        // The button sits with the project panel's own button.
+        let on_right = ProjectPanelSettings::get_global(cx).dock == DockSide::Right;
+        let button = cx.new(ScratchesButton::new);
+        workspace.status_bar().update(cx, |status_bar, cx| {
+            if on_right {
+                status_bar.add_right_item(button, window, cx);
+            } else {
+                status_bar.add_left_item(button, window, cx);
+            }
         });
     })
     .detach();
+
+    cx.observe_new(|panel: &mut ProjectPanel, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        if !panel.project().read(cx).is_local() {
+            return;
+        }
+        let workspace = panel.workspace();
+        let project = panel.project().clone();
+        let panel_handle = cx.entity().downgrade();
+        let section = cx
+            .new(|cx| section::ScratchesSection::new(workspace, project, panel_handle, window, cx));
+        if scratches_visible(cx) {
+            panel.set_bottom_section(Some(section.clone().into()), cx);
+        }
+        // The section also keeps the scratches folder loaded while it's hidden.
+        cx.on_release(move |_, _| drop(section)).detach();
+    })
+    .detach();
+}
+
+const VISIBLE_KEY: &str = "vega_scratches_section_visible";
+
+/// Whether the Scratches section is shown under the project tree (in every window).
+pub(crate) struct ScratchesVisible(bool);
+
+impl Global for ScratchesVisible {}
+
+pub(crate) fn scratches_visible(cx: &mut App) -> bool {
+    if !cx.has_global::<ScratchesVisible>() {
+        let visible = KeyValueStore::global(cx)
+            .read_kvp(VISIBLE_KEY)
+            .log_err()
+            .flatten()
+            .is_some_and(|value| value == "1");
+        cx.set_global(ScratchesVisible(visible));
+    }
+    cx.global::<ScratchesVisible>().0
+}
+
+fn toggle_scratches(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let visible = !scratches_visible(cx);
+    cx.set_global(ScratchesVisible(visible));
+    let kvp = KeyValueStore::global(cx);
+    let value = if visible { "1" } else { "0" };
+    db::write_and_log(cx, move || async move {
+        kvp.write_kvp(VISIBLE_KEY.into(), value.into()).await
+    });
+    if visible {
+        workspace.focus_panel::<ProjectPanel>(window, cx);
+    }
+}
+
+/// The Scratches button in the status bar.
+struct ScratchesButton {
+    _observe: gpui::Subscription,
+}
+
+impl ScratchesButton {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            _observe: cx.observe_global::<ScratchesVisible>(|_, cx| cx.notify()),
+        }
+    }
+}
+
+impl Render for ScratchesButton {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        IconButton::new("scratches-toggle", IconName::Notepad)
+            .icon_size(IconSize::Small)
+            .toggle_state(scratches_visible(cx))
+            .tooltip(|_, cx| Tooltip::for_action("Scratches", &ToggleFocus, cx))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(ToggleFocus), cx);
+            })
+    }
+}
+
+impl StatusItemView for ScratchesButton {
+    fn set_active_pane_item(
+        &mut self,
+        _: Option<&dyn ItemHandle>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+    }
+
+    fn hide_setting(&self, _: &App) -> Option<HideStatusItem> {
+        None
+    }
 }
 
 /// How a scratch in `language` is named, `(stem, extension)`: `scratch.php`
