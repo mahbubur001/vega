@@ -16954,6 +16954,7 @@ dependencies = [
  "php_settings",
  "picker",
  "project",
+ "project_panel",
  "settings",
  "task",
  "ui",

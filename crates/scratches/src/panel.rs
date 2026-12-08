@@ -22,6 +22,8 @@ use gpui::{
     px, uniform_list,
 };
 use project::{Project, ProjectPath, Worktree};
+use project_panel::project_panel_settings::ProjectPanelSettings;
+use settings::{DockSide, Settings as _, SettingsStore};
 use ui::{ContextMenu, ListItem, ListItemSpacing, Tooltip, prelude::*};
 use util::ResultExt as _;
 use util::paths::PathStyle;
@@ -55,7 +57,8 @@ pub struct ScratchesPanel {
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
     focus_handle: FocusHandle,
-    position: DockPosition,
+    /// The side the user moved the panel to; `None` follows the project panel.
+    position: Option<DockPosition>,
     /// The scratches folder as a hidden worktree (held so it stays loaded).
     worktree: Option<Entity<Worktree>>,
     search: Entity<Editor>,
@@ -87,8 +90,7 @@ impl ScratchesPanel {
                 "left" => Some(DockPosition::Left),
                 "right" => Some(DockPosition::Right),
                 _ => None,
-            })
-            .unwrap_or(DockPosition::Left);
+            });
         let search = cx.new(|cx| {
             let mut editor = Editor::single_line(window, cx);
             editor.set_placeholder_text("Search scratches…", window, cx);
@@ -96,6 +98,8 @@ impl ScratchesPanel {
         });
         let subscriptions = vec![
             cx.subscribe(&workspace_entity, Self::on_workspace_event),
+            // The dock moves the panel when it notifies with a new position.
+            cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
             cx.subscribe(&search, |this, _, event: &EditorEvent, cx| {
                 if matches!(event, EditorEvent::BufferEdited) {
                     this.rebuild(cx);
@@ -917,8 +921,12 @@ impl Panel for ScratchesPanel {
         "ScratchesPanel"
     }
 
-    fn position(&self, _: &Window, _: &App) -> DockPosition {
+    fn position(&self, _: &Window, cx: &App) -> DockPosition {
         self.position
+            .unwrap_or_else(|| match ProjectPanelSettings::get_global(cx).dock {
+                DockSide::Left => DockPosition::Left,
+                DockSide::Right => DockPosition::Right,
+            })
     }
 
     fn position_is_valid(&self, position: DockPosition) -> bool {
@@ -926,7 +934,7 @@ impl Panel for ScratchesPanel {
     }
 
     fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
-        self.position = position;
+        self.position = Some(position);
         let value = match position {
             DockPosition::Left | DockPosition::Bottom => "left",
             DockPosition::Right => "right",

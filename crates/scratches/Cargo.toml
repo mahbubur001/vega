@@ -28,6 +28,7 @@ paths.workspace = true
 php_settings.workspace = true
 picker.workspace = true
 project.workspace = true
+project_panel.workspace = true
 settings.workspace = true
 task.workspace = true
 ui.workspace = true
