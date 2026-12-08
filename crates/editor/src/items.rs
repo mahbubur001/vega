@@ -988,6 +988,9 @@ impl Item for Editor {
             FormatTrigger::Save
         };
 
+        // VEGA: see `keep_cursor_before_final_newline`.
+        let cursor_ends_unterminated_file = self.cursor_ends_unterminated_file(cx);
+
         cx.spawn_in(window, async move |this, cx| {
             if options.format {
                 let format_task = this.update_in(cx, |editor, window, cx| {
@@ -1004,6 +1007,11 @@ impl Item for Editor {
                 })?;
                 if let Some(format_task) = format_task {
                     format_task.await?;
+                }
+                if cursor_ends_unterminated_file {
+                    this.update_in(cx, |editor, window, cx| {
+                        editor.keep_cursor_before_final_newline(window, cx)
+                    })?;
                 }
             }
 
@@ -2627,6 +2635,48 @@ pub(crate) fn handle_lsp_show_document(
     })
 }
 
+/// VEGA: saving adds the missing newline at the end of a file
+/// (`ensure_final_newline_on_save`). A cursor at the very end would be carried
+/// onto the new empty line, as if Enter had been pressed; these keep it where
+/// the user left it.
+impl Editor {
+    /// The only cursor, when it sits at the end of the file.
+    fn cursor_at_end_of_file(&self, cx: &mut App) -> Option<MultiBufferOffset> {
+        let snapshot = self.display_snapshot(cx);
+        let selections = self.selections.all::<MultiBufferOffset>(&snapshot);
+        let [selection] = selections.as_slice() else {
+            return None;
+        };
+        let end = snapshot.buffer_snapshot().len();
+        (selection.is_empty() && selection.head() == end && end.0 > 0).then_some(end)
+    }
+
+    fn file_ends_with_newline(&self, cx: &mut App) -> bool {
+        let snapshot = self.display_snapshot(cx);
+        let buffer = snapshot.buffer_snapshot();
+        buffer.reversed_chars_at(buffer.len()).next() == Some('\n')
+    }
+
+    fn cursor_ends_unterminated_file(&self, cx: &mut App) -> bool {
+        self.cursor_at_end_of_file(cx).is_some() && !self.file_ends_with_newline(cx)
+    }
+
+    /// Called after formatting when `cursor_ends_unterminated_file` was true
+    /// before it: steps back over the newline that formatting appended.
+    fn keep_cursor_before_final_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(end) = self.cursor_at_end_of_file(cx) else {
+            return;
+        };
+        if !self.file_ends_with_newline(cx) {
+            return;
+        }
+        let before_newline = MultiBufferOffset(end.0 - 1);
+        self.change_selections(SelectionEffects::no_scroll(), window, cx, |selections| {
+            selections.select_ranges([before_newline..before_newline]);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::editor_tests::init_test;
@@ -2643,6 +2693,50 @@ mod tests {
     use util::{path, paths::PathWithPosition, rel_path::RelPath};
     use workspace::item::ItemHandle as _;
     use workspace::path_link::{OpenTarget, OpenTargetFoundBy};
+
+    #[gpui::test]
+    fn vega_cursor_stays_put_when_save_adds_the_final_newline(cx: &mut gpui::TestAppContext) {
+        init_test(cx, |_| {});
+        let buffer = cx.new(|cx| language::Buffer::local("one\ntwo", cx));
+        let multi_buffer = cx.new(|cx| MultiBuffer::singleton(buffer.clone(), cx));
+        let editor =
+            cx.add_window(|window, cx| crate::test::build_editor(multi_buffer, window, cx));
+        let cursor = |editor: &mut Editor, cx: &mut Context<Editor>| {
+            let snapshot = editor.display_snapshot(cx);
+            editor
+                .selections
+                .newest::<MultiBufferOffset>(&snapshot)
+                .head()
+                .0
+        };
+
+        editor
+            .update(cx, |editor, window, cx| {
+                editor.move_to_end(&crate::actions::MoveToEnd, window, cx);
+                editor.handle_input("!", window, cx);
+                assert_eq!(cursor(editor, cx), 8);
+                assert!(editor.cursor_ends_unterminated_file(cx));
+
+                // What `ensure_final_newline_on_save` does while saving.
+                buffer.update(cx, |buffer, cx| buffer.edit([(8..8, "\n")], None, cx));
+                assert_eq!(
+                    cursor(editor, cx),
+                    9,
+                    "the newline carries the cursor along"
+                );
+
+                editor.keep_cursor_before_final_newline(window, cx);
+                assert_eq!(editor.text(cx), "one\ntwo!\n");
+                assert_eq!(cursor(editor, cx), 8);
+
+                // A cursor that is already on the last, empty line is left alone.
+                editor.move_to_end(&crate::actions::MoveToEnd, window, cx);
+                assert!(!editor.cursor_ends_unterminated_file(cx));
+                editor.keep_cursor_before_final_newline(window, cx);
+                assert_eq!(cursor(editor, cx), 8);
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn test_read_only_toggle_requires_singleton_buffer(cx: &mut gpui::TestAppContext) {

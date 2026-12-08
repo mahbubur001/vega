@@ -22,7 +22,8 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
 - [x] Sensible default agent + edit-prediction settings without Zed cloud (P08) — see "Changed defaults" below. Onboarding picking the provider is P07
 - [ ] VEGA-specific AI features (P09)
 - [~] Claude Code in the terminal sees the editor (crate `claude_code_ide`) — step 1, open file and selection, built 2026-12-08 (see `HANDOFF.md`); owner's check pending
-  - [ ] Step 2: tools (open Claude's edits as a diff in VEGA, diagnostics), a setting to turn it off
+  - [~] Step 2: Claude's edits as a diff in VEGA with Accept / Reject, diagnostics, setting `claude_code.ide_integration` — built 2026-12-08; Accept and a real edit not checked
+  - [ ] Later: settings-window entry, one server per window, notebooks (`executeCode`)
 - [ ] Settings Sync via GitHub sign-in + secret Gist — see `SETTINGS_SYNC.md`
   - [x] M1 Sign in with GitHub
   - [x] M2 Gist backend + whole-file sync (verified live)

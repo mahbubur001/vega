@@ -2111,6 +2111,13 @@
     // asks before committing them (IntelliJ's "Check TODO").
     "check_before_commit": true,
   },
+  // VEGA: Claude Code run in VEGA's terminal.
+  "claude_code": {
+    // Whether Claude Code can connect to VEGA: it then sees the open file and
+    // selection, shows its edits as a diff in the editor and reads diagnostics.
+    // Applies to terminals opened after the change.
+    "ide_integration": true,
+  },
   // Status bar-related settings.
   "status_bar": {
     // Whether to show the status bar.

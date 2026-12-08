@@ -8,12 +8,14 @@ use anyhow::{Context as _, Result};
 use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use async_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
+use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
 use parking_lot::Mutex;
+use serde_json::Value;
 use smol::net::{TcpListener, TcpStream};
 
-use crate::protocol::{self, Selection};
+use crate::protocol::{self, Incoming, Selection};
 
 #[derive(Default)]
 struct Shared {
@@ -22,30 +24,53 @@ struct Shared {
     selection: Option<Selection>,
 }
 
+/// Names one tool call: the connection it came over and its request id.
+pub(crate) type CallKey = (u64, String);
+
+/// What the editor answers a tool call with: text items, or why it failed.
+pub(crate) type ToolResult = Result<Vec<String>, String>;
+
+/// What a connection asks of the editor.
+pub(crate) enum ServerEvent {
+    ToolCall {
+        key: CallKey,
+        name: String,
+        arguments: Value,
+        respond: oneshot::Sender<ToolResult>,
+    },
+    /// The answer to this call is no longer wanted: Claude Code cancelled it
+    /// or went away.
+    Cancelled { key: CallKey },
+}
+
 /// The handle the app keeps: it publishes the selection and owns the lock file.
 pub(crate) struct Server {
     port: u16,
     auth_token: String,
     shared: Arc<Mutex<Shared>>,
+    events: mpsc::UnboundedSender<ServerEvent>,
     /// Set at quit: closing the windows then must not write the lock file again.
     lock_file_removed: AtomicBool,
 }
 
 impl Server {
     /// Binds a free local port. `serve` must then be run to accept connections.
-    pub(crate) async fn bind() -> Result<(Self, TcpListener)> {
+    pub(crate) async fn bind() -> Result<(Self, TcpListener, mpsc::UnboundedReceiver<ServerEvent>)>
+    {
         // Port 0 lets the system choose; VS Code picks from the same range by hand.
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .context("binding a local port for Claude Code")?;
         let port = listener.local_addr()?.port();
+        let (events, received_events) = mpsc::unbounded();
         let server = Self {
             port,
             auth_token: uuid::Uuid::new_v4().to_string(),
             shared: Arc::default(),
+            events,
             lock_file_removed: AtomicBool::new(false),
         };
-        Ok((server, listener))
+        Ok((server, listener, received_events))
     }
 
     pub(crate) fn port(&self) -> u16 {
@@ -118,7 +143,9 @@ impl Server {
     pub(crate) fn serve(&self, listener: TcpListener) -> impl Future<Output = ()> + use<> {
         let shared = self.shared.clone();
         let auth_token = self.auth_token.clone();
+        let events = self.events.clone();
         async move {
+            let mut next_connection_id = 0;
             loop {
                 let stream = match listener.accept().await {
                     Ok((stream, _)) => stream,
@@ -127,7 +154,15 @@ impl Server {
                         return;
                     }
                 };
-                smol::spawn(connection(stream, shared.clone(), auth_token.clone())).detach();
+                next_connection_id += 1;
+                smol::spawn(connection(
+                    next_connection_id,
+                    stream,
+                    shared.clone(),
+                    auth_token.clone(),
+                    events.clone(),
+                ))
+                .detach();
             }
         }
     }
@@ -164,7 +199,13 @@ pub(crate) async fn remove_stale_lock_files() {
     clippy::result_large_err,
     reason = "the handshake callback's signature is tungstenite's"
 )]
-async fn connection(stream: TcpStream, shared: Arc<Mutex<Shared>>, auth_token: String) {
+async fn connection(
+    connection_id: u64,
+    stream: TcpStream,
+    shared: Arc<Mutex<Shared>>,
+    auth_token: String,
+    events: mpsc::UnboundedSender<ServerEvent>,
+) {
     let authorize = |request: &Request, mut response: Response| {
         let token = request
             .headers()
@@ -207,12 +248,36 @@ async fn connection(stream: TcpStream, shared: Arc<Mutex<Shared>>, auth_token: S
         }
         shared.clients.push(sender);
     }
+    // Tool calls the editor hasn't answered yet (a diff waits for the user).
+    let mut pending_calls = FuturesUnordered::new();
+    let mut pending_keys: Vec<CallKey> = Vec::new();
     loop {
         let to_send = select_biased! {
             message = incoming.next().fuse() => match message {
-                Some(Ok(Message::Text(text))) => {
-                    protocol::reply(text.as_str()).map(|reply| Message::text(reply.to_string()))
-                }
+                Some(Ok(Message::Text(text))) => match protocol::incoming(text.as_str()) {
+                    Incoming::Reply(reply) => Some(Message::text(reply.to_string())),
+                    Incoming::ToolCall { id, name, arguments } => {
+                        let key = (connection_id, id.to_string());
+                        let (respond, response) = oneshot::channel();
+                        let event = ServerEvent::ToolCall {
+                            key: key.clone(),
+                            name,
+                            arguments,
+                            respond,
+                        };
+                        if events.unbounded_send(event).is_ok() {
+                            pending_keys.push(key.clone());
+                            pending_calls.push(async move { (id, key, response.await) });
+                        }
+                        None
+                    }
+                    Incoming::Cancelled { id } => {
+                        let key = (connection_id, id.to_string());
+                        events.unbounded_send(ServerEvent::Cancelled { key }).ok();
+                        None
+                    }
+                    Incoming::Ignored => None,
+                },
                 Some(Ok(Message::Ping(payload))) => Some(Message::Pong(payload)),
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => None,
@@ -221,12 +286,22 @@ async fn connection(stream: TcpStream, shared: Arc<Mutex<Shared>>, auth_token: S
                 Some(notification) => Some(Message::text(notification)),
                 None => break,
             },
+            answered = pending_calls.select_next_some() => {
+                let (id, key, result) = answered;
+                pending_keys.retain(|pending| pending != &key);
+                let result = result.unwrap_or_else(|_| Err("VEGA dropped the request".to_string()));
+                Some(Message::text(protocol::tool_reply(id, result).to_string()))
+            },
         };
         if let Some(message) = to_send
             && outgoing.send(message).await.is_err()
         {
             break;
         }
+    }
+    // Whatever was still open (a diff tab) is of no use without its asker.
+    for key in pending_keys {
+        events.unbounded_send(ServerEvent::Cancelled { key }).ok();
     }
     log::info!("Claude Code disconnected");
 }

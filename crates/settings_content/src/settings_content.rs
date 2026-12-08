@@ -1,5 +1,6 @@
 mod action;
 mod agent;
+mod claude_code;
 mod editor;
 mod extension;
 mod fallible_options;
@@ -18,6 +19,7 @@ mod workspace;
 pub use action::{ActionName, ActionWithArguments, CommandAliasTarget};
 pub use agent::*;
 use anyhow::Context;
+pub use claude_code::*;
 pub use editor::*;
 pub use extension::*;
 pub use fallible_options::*;
@@ -319,6 +321,9 @@ pub struct SettingsContent {
     /// VEGA: the TODO tool window.
     pub todo: Option<TodoSettingsContent>,
 
+    /// VEGA: Claude Code run in VEGA's terminal.
+    pub claude_code: Option<ClaudeCodeSettingsContent>,
+
     /// Whether or not to enable Vim mode.
     ///
     /// Default: false
@@ -422,7 +427,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
         journal, log, line_indicator_format, language_models, copilot, outline_panel, project_panel,
         node, proxy, reduce_motion, server_url, credentials_url, session, telemetry, terminal,
-        title_bar, settings_sync, todo, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
+        title_bar, settings_sync, todo, claude_code, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
         instrumentation,
     },
     defaults: {},

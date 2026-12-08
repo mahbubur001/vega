@@ -664,6 +664,13 @@ pub fn insert_zed_terminal_env(
 static EXTRA_TERMINAL_ENV: parking_lot::Mutex<Vec<(String, String)>> =
     parking_lot::Mutex::new(Vec::new());
 
+/// VEGA: stops adding `name` to new terminals.
+pub fn remove_extra_terminal_env(name: &str) {
+    EXTRA_TERMINAL_ENV
+        .lock()
+        .retain(|(existing, _)| existing != name);
+}
+
 /// VEGA: sets `name` to `value` in every terminal opened from now on.
 pub fn set_extra_terminal_env(name: &str, value: String) {
     let mut extra = EXTRA_TERMINAL_ENV.lock();

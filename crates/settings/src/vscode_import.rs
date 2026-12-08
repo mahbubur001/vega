@@ -242,6 +242,7 @@ impl VsCodeSettings {
             title_bar: None,
             settings_sync: None,
             todo: None,
+            claude_code: None,
             vim: None,
             vim_mode: None,
             workspace: self.workspace_settings_content(),
