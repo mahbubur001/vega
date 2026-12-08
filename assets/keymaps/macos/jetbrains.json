@@ -243,4 +243,164 @@
       "cmd-k": null,
     },
   },
+  // VEGA: the rest of PhpStorm's default macOS keymap, where VEGA has a matching
+  // action (audited against JetBrains' "Mac OS X 10.5+" keymap, 2026-12-08).
+  // Later blocks win, so a few bindings above are corrected here.
+  {
+    "bindings": {
+      "cmd-f2": "debugger::Stop",
+      "cmd-alt-r": "debugger::Continue", // Resume Program
+      "alt-f9": "debugger::RunToCursor",
+      "alt-f8": "debugger::EvaluateSelectedText", // Evaluate Expression
+      "shift-f7": "debugger::StepInto", // Smart Step Into
+      "alt-shift-f7": "debugger::StepInto", // Force Step Into
+      "alt-shift-f8": "debugger::StepOver", // Force Step Over
+      "cmd-shift-f8": "debugger::FocusBreakpointList", // View Breakpoints
+      "ctrl-alt-d": "debugger::Start", // Choose debug configuration
+      "ctrl-cmd-r": "task::Rerun",
+    },
+  },
+  {
+    "context": "Workspace",
+    "bindings": {
+      "cmd-n": "workspace::NewFile", // New… (Generate in the editor, below)
+      "cmd-shift-n": "scratches::NewScratchFile",
+      "cmd-2": "project_bookmarks::Toggle", // Bookmarks tool window
+      "cmd-3": "pane::DeploySearch", // Find tool window
+      "cmd-4": "terminal_panel::Toggle", // Run tool window
+      "cmd-9": "git_graph::Open", // Git log
+      "cmd-t": "git::Pull", // Update Project
+      "cmd-f3": "project_bookmarks::Toggle", // Show Bookmarks
+      "cmd-`": "workspace::ActivateNextWindow",
+      "cmd-alt-`": "workspace::ActivateNextWindow", // Next Project Window
+      "cmd-alt-~": "workspace::ActivatePreviousWindow",
+      "alt-tab": "workspace::ActivateNextPane", // Goto Next Splitter
+      "alt-shift-tab": "workspace::ActivatePreviousPane",
+      "cmd-\"": "workspace::ToggleZoom", // Maximize Tool Window (⇧⌘')
+      "cmd-;": "zed::OpenProjectSettings", // Project Structure
+      "ctrl-`": "theme_selector::Toggle", // Quick Switch Scheme
+      "ctrl-alt-=": "zed::IncreaseUiFontSize", // Zoom In IDE
+      "ctrl-alt--": "zed::DecreaseUiFontSize",
+      "ctrl-alt-0": "zed::ResetUiFontSize",
+      "ctrl-r": "task::Spawn", // Run
+      "ctrl-d": "debugger::Start", // Debug
+      "ctrl-shift-d": "debugger::Start", // Debug context configuration
+      "cmd-alt-shift-x": "deployment::UploadTo", // Deployment: Upload to…
+    },
+  },
+  {
+    "context": "Pane",
+    "bindings": {
+      "cmd-2": "project_bookmarks::Toggle",
+      "cmd-3": "pane::DeploySearch",
+      "cmd-4": "terminal_panel::Toggle",
+      "cmd-9": "git_graph::Open",
+      "ctrl-right": "pane::ActivateNextItem", // Select Next Tab
+      "ctrl-left": "pane::ActivatePreviousItem",
+      "ctrl-shift-right": "pane::ActivateNextItem",
+      "ctrl-shift-left": "pane::ActivatePreviousItem",
+    },
+  },
+  {
+    "context": "Editor",
+    "bindings": {
+      "cmd-alt-/": ["editor::ToggleBlockComments", {}],
+      "ctrl-alt-i": "editor::AutoIndent", // Auto-Indent Lines
+      "ctrl-m": "editor::MoveToEnclosingBracket", // Move Caret to Matching Brace
+      "cmd-alt-[": "editor::MoveToEnclosingBracket", // Move Caret to Code Block Start
+      "cmd-alt-]": "editor::MoveToEnclosingBracket", // Move Caret to Code Block End
+      "cmd-shift-up": "editor::MoveLineUp", // Move Statement Up
+      "cmd-shift-down": "editor::MoveLineDown",
+      "ctrl-shift-up": "editor::GoToPreviousSymbol", // Previous Method
+      "ctrl-shift-down": "editor::GoToNextSymbol", // Next Method
+      "ctrl-alt-up": "editor::GoToPreviousDocumentHighlight", // Previous Highlighted Usage
+      "ctrl-alt-down": "editor::GoToNextDocumentHighlight",
+      "cmd-shift-backspace": "editor::GoToPreviousChange", // Last Edit Location
+      "ctrl-cmd-g": "editor::SelectAllMatches", // Select All Occurrences
+      // Folding: ⌘= expand, ⌘- collapse, ⇧⌘= expand all, ⇧⌘- collapse all.
+      "cmd-=": "editor::UnfoldLines",
+      "cmd-+": "editor::UnfoldAll",
+      "cmd-_": "editor::FoldAll",
+      "cmd-alt-=": "editor::UnfoldRecursive",
+      "cmd-alt--": "editor::FoldRecursive",
+      "cmd-.": "editor::FoldSelectedRanges", // Fold Selection
+      "cmd-shift-delete": "editor::UnwrapSyntaxNode", // Unwrap/Remove
+      "ctrl-shift-b": "editor::GoToTypeDefinition",
+      "cmd-f7": "editor::FindAllReferences", // Find Usages in File
+      "cmd-f8": "editor::ToggleBreakpoint",
+      "f3": "editor::ToggleBookmark",
+      "alt-f3": "editor::ToggleBookmarkWithLabel", // Toggle Bookmark with Mnemonic
+      "alt-f1": "pane::RevealInProjectPanel", // Select In…
+      "cmd-shift-c": "workspace::CopyPath", // Copy Path
+      "cmd-alt-shift-c": "editor::CopyFileLocation", // Copy Reference
+      "cmd-alt-f12": "editor::RevealInFileManager", // Reveal in Finder
+      "cmd-alt-z": "git::Restore", // Rollback Lines
+      "ctrl-r": "task::Spawn", // Run
+      "ctrl-shift-r": "editor::SpawnNearestTask", // Run context configuration
+      "ctrl-d": "debugger::Start", // Debug
+      "ctrl-shift-d": "debugger::Start",
+    },
+  },
+  {
+    "context": "Editor && mode == full",
+    "bindings": {
+      "cmd-shift-n": "scratches::NewScratchFile",
+      "f1": "editor::Hover", // Quick Documentation
+      "ctrl-j": "editor::Hover",
+      "cmd-f1": "editor::Hover", // Error Description
+      "ctrl-shift-p": "editor::Hover", // Type Info
+      "shift-f1": "editor::OpenDocs", // External Documentation
+      "alt-/": "editor::ShowWordCompletions", // Cyclic Expand Word
+      "ctrl-shift-space": "editor::ShowCompletions", // Type-Matching Completion
+      "ctrl-alt-space": "editor::ShowCompletions", // Second Basic Completion
+      // Generate, Override, Implement and the refactorings (Refactor This,
+      // Extract Method, Introduce Variable/Constant/Field/Parameter, Inline,
+      // Change Signature) are the language server's code actions in VEGA.
+      "cmd-n": "editor::ToggleCodeActions",
+      "ctrl-o": "editor::ToggleCodeActions",
+      "ctrl-i": "editor::ToggleCodeActions",
+      "ctrl-t": "editor::ToggleCodeActions",
+      "cmd-alt-m": "editor::ToggleCodeActions",
+      "cmd-alt-v": "editor::ToggleCodeActions",
+      "cmd-alt-c": "editor::ToggleCodeActions",
+      "cmd-alt-f": "editor::ToggleCodeActions",
+      "cmd-alt-p": "editor::ToggleCodeActions",
+      "cmd-alt-n": "editor::ToggleCodeActions",
+      "cmd-f6": "editor::ToggleCodeActions",
+    },
+  },
+  {
+    // PhpStorm's Markdown editor: these win over Go to Declaration (⌘B) there.
+    "context": "Editor && extension == md",
+    "bindings": {
+      "cmd-b": "markdown_editing::ToggleBold",
+      "cmd-i": "markdown_editing::ToggleItalic",
+      "cmd-shift-s": "markdown_editing::ToggleStrikethrough",
+      "cmd-shift-c": "markdown_editing::ToggleCode",
+      "cmd-shift-u": "markdown_editing::InsertLink",
+    },
+  },
+  {
+    "context": "ProjectPanel",
+    "bindings": {
+      "cmd-n": "project_panel::NewFile",
+      "f4": "project_panel::OpenPermanent", // Jump to Source
+      "f5": "project_panel::Duplicate", // Copy…
+      "cmd-d": "project_panel::CompareMarkedFiles", // Compare Files
+      "cmd-shift-c": "workspace::CopyPath",
+      "cmd-alt-shift-c": "workspace::CopyRelativePath", // Copy Reference
+      "cmd-alt-f12": "project_panel::RevealInFileManager",
+      "cmd-=": "project_panel::ExpandSelectedEntry",
+      "cmd--": "project_panel::CollapseSelectedEntry",
+      "cmd-+": "project_panel::ExpandAllEntries",
+      "cmd-_": "project_panel::CollapseAllEntries",
+    },
+  },
+  {
+    "context": "GitPanel",
+    "bindings": {
+      "cmd-d": "git::Diff", // Show Diff
+      "cmd-alt-z": "git::RestoreFile", // Rollback
+    },
+  },
 ]
