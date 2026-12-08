@@ -1,25 +1,137 @@
 #!/usr/bin/env bash
-# Frees disk space taken by old debug build files: removes target/debug/incremental
-# and, in target/debug/deps, every artifact except the newest of each name
-# (old app binaries are ~1.2 GB each). Safe: cargo rebuilds what it needs.
+# Frees disk space taken by old debug build files.
+#
+#   script/vega-clean-deps [--dry-run] [--release]
+#
+# Cargo keeps every build of a crate in its own folder,
+# target/debug/build/<crate>/<hash>/, and never removes one: each change of
+# features (a different `-p` selection in check, test or clippy) adds another
+# copy of `project`, `webrtc-sys`, the 1.2 GB app binary and so on.
+#
+# This keeps the folders the app build uses (the build `script/vega-dev-app
+# --build` runs) and deletes the rest, plus target/debug/incremental. Safe:
+# cargo rebuilds what a later test or check needs.
+#
+# An editor's rust-analyzer keeps its own check builds in the same place
+# (about 10 GB); they are deleted too and it builds them again by itself.
+#
+# It asks cargo which folders the app build uses, so it builds the app first
+# if it isn't up to date. If that build fails, nothing is deleted.
+#
+# --dry-run   only report what would be deleted
+# --release   also delete target/release (what script/clippy builds)
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
-deps=target/debug/deps
-[ -d "$deps" ] || { echo "no $deps"; exit 0; }
-rm -rf target/debug/incremental
-python3 - "$deps" <<'PY'
-import collections, os, re, sys
-os.chdir(sys.argv[1])
-groups = collections.defaultdict(list)
-for name in os.listdir('.'):
-    m = re.match(r'^(.+)-([0-9a-f]{16})(\..+)?$', name)
-    if m and os.path.isfile(name):
-        groups[(m.group(1), m.group(3) or '')].append(name)
-freed = count = 0
-for names in groups.values():
-    names.sort(key=lambda n: os.stat(n).st_mtime, reverse=True)
-    for name in names[1:]:
-        freed += os.path.getsize(name); os.remove(name); count += 1
-print(f"removed {count} old files, {freed / 2**30:.1f} GB")
+
+dry_run=0
+release=0
+for argument in "$@"; do
+  case "$argument" in
+    --dry-run) dry_run=1 ;;
+    --release) release=1 ;;
+    *) echo "usage: script/vega-clean-deps [--dry-run] [--release]" >&2; exit 2 ;;
+  esac
+done
+
+build_dir=target/debug/build
+[ -d "$build_dir" ] || { echo "no $build_dir"; exit 0; }
+
+features=()
+if ! xcrun -f metal > /dev/null 2>&1; then
+  features=(--features gpui_platform/runtime_shaders)
+fi
+
+units="$(mktemp)"
+trap 'rm -f "$units"' EXIT
+echo "Asking cargo which build folders the app uses…"
+if ! CARGO_INCREMENTAL=0 cargo build -p zed -p cli "${features[@]}" \
+    --message-format=json > "$units" 2> /dev/null; then
+  echo "The app build failed, so nothing was deleted. Run script/vega-dev-app --build to see why." >&2
+  exit 1
+fi
+
+DRY_RUN="$dry_run" RELEASE="$release" python3 - "$build_dir" "$units" <<'PY'
+import json, os, shutil, sys
+
+build_dir, units = os.path.abspath(sys.argv[1]), sys.argv[2]
+dry_run = os.environ["DRY_RUN"] == "1"
+release = os.environ["RELEASE"] == "1"
+
+
+def unit_folder(path):
+    """The <crate>/<hash> folder of a file cargo reported, if it is in build_dir."""
+    relative = os.path.relpath(path, build_dir)
+    parts = relative.split(os.sep)
+    if relative.startswith("..") or len(parts) < 2:
+        return None
+    return (parts[0], parts[1])
+
+
+used = set()
+for line in open(units):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    paths = list(message.get("filenames") or [])
+    if message.get("out_dir"):
+        paths.append(message["out_dir"])
+    for path in paths:
+        folder = unit_folder(path)
+        if folder:
+            used.add(folder)
+
+# A build that reports no folders means the layout changed again; deleting
+# "everything unused" would then empty the cache.
+if len(used) < 100:
+    sys.exit(f"cargo reported only {len(used)} build folders; not deleting anything")
+
+
+def size_of(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def remove(path):
+    freed = size_of(path)
+    if not dry_run:
+        shutil.rmtree(path, ignore_errors=True)
+    return freed
+
+
+freed = removed = 0
+by_crate = {}
+for crate in sorted(os.listdir(build_dir)):
+    crate_dir = os.path.join(build_dir, crate)
+    if not os.path.isdir(crate_dir):
+        continue
+    for unit in os.listdir(crate_dir):
+        unit_dir = os.path.join(crate_dir, unit)
+        if (crate, unit) in used or not os.path.isdir(unit_dir):
+            continue
+        size = remove(unit_dir)
+        freed += size
+        removed += 1
+        by_crate[crate] = by_crate.get(crate, 0) + size
+    if not dry_run and not os.listdir(crate_dir):
+        os.rmdir(crate_dir)
+
+for extra in ["target/debug/incremental"] + (["target/release"] if release else []):
+    if os.path.isdir(extra):
+        size = remove(extra)
+        freed += size
+        by_crate[extra] = size
+
+verb = "would remove" if dry_run else "removed"
+print(f"{verb} {removed} old build folders, {freed / 2**30:.1f} GB (kept {len(used)} the app build uses)")
+for crate, size in sorted(by_crate.items(), key=lambda item: -item[1])[:8]:
+    print(f"  {size / 2**30:5.1f} GB  {crate}")
 PY
 df -h . | tail -1

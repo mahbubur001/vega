@@ -3,12 +3,16 @@
 //! panel's own rows. Kept in its own file so the upstream panel changes stay
 //! a few lines.
 
+use std::time::Duration;
+
+use db::kvp::KeyValueStore;
 use gpui::{
-    AnyElement, AnyView, App, Context, ElementId, Entity, Hsla, Render, Stateful, Subscription,
-    Window, relative,
+    AnyElement, AnyView, App, Context, DragMoveEvent, ElementId, Empty, Entity, Hsla, Pixels,
+    Render, Stateful, Subscription, Task, Window, deferred, px, relative,
 };
 use settings::{ProjectPanelEntrySpacing, Settings as _};
 use ui::{ListItem, ListItemSpacing, prelude::*};
+use util::ResultExt as _;
 
 use crate::{ProjectPanel, ProjectPanelSettings, get_item_color};
 
@@ -67,6 +71,24 @@ impl<T: ProjectPanelExtraRows> AnyExtraRows for Entity<T> {
     }
 }
 
+const BOTTOM_SECTION_HEIGHT_KEY: &str = "vega_project_panel_bottom_section_height";
+const BOTTOM_SECTION_MIN_HEIGHT: Pixels = px(90.);
+/// What the project tree keeps when the section is dragged all the way up.
+const TREE_MIN_HEIGHT: Pixels = px(120.);
+const RESIZE_HANDLE_HEIGHT: Pixels = px(6.);
+
+/// An add-on's section below the project tree (Scratches).
+#[derive(Default)]
+pub(crate) struct BottomSection {
+    view: Option<AnyView>,
+    /// The height the user dragged it to; `None` is 40% of the panel.
+    height: Option<Pixels>,
+    _save_height: Option<Task<()>>,
+}
+
+/// Dragged to resize the bottom section.
+struct DraggedBottomSectionEdge;
+
 pub(crate) struct ExtraRows {
     rows: Box<dyn AnyExtraRows>,
     _observe: Subscription,
@@ -90,7 +112,45 @@ impl ProjectPanel {
     /// Shows `section` below the project tree, which stays visible above it;
     /// `None` removes the section.
     pub fn set_bottom_section(&mut self, section: Option<AnyView>, cx: &mut Context<Self>) {
-        self.bottom_section = section;
+        if section.is_some() && self.bottom_section.height.is_none() {
+            self.bottom_section.height = KeyValueStore::global(cx)
+                .read_kvp(BOTTOM_SECTION_HEIGHT_KEY)
+                .log_err()
+                .flatten()
+                .and_then(|value| value.parse::<f32>().ok())
+                .map(px);
+        }
+        self.bottom_section.view = section;
+        cx.notify();
+    }
+
+    fn resize_bottom_section(
+        &mut self,
+        event: &DragMoveEvent<DraggedBottomSectionEdge>,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = event.bounds;
+        let largest = (panel.size.height - TREE_MIN_HEIGHT).max(BOTTOM_SECTION_MIN_HEIGHT);
+        let height = (panel.bottom() - event.event.position.y)
+            .max(BOTTOM_SECTION_MIN_HEIGHT)
+            .min(largest);
+        if self.bottom_section.height == Some(height) {
+            return;
+        }
+        self.bottom_section.height = Some(height);
+        // Saved once the dragging pauses, not on every mouse move.
+        let kvp = KeyValueStore::global(cx);
+        self.bottom_section._save_height = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            kvp.write_kvp(
+                BOTTOM_SECTION_HEIGHT_KEY.into(),
+                f32::from(height).to_string(),
+            )
+            .await
+            .log_err();
+        }));
         cx.notify();
     }
 
@@ -168,21 +228,45 @@ impl ProjectPanel {
 
 impl Render for ProjectPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let section = self.bottom_section.clone();
+        let section = self.bottom_section.view.clone();
+        let height = self.bottom_section.height;
         let tree = self.render_tree(window, cx).into_any_element();
         let Some(section) = section else {
             return tree;
         };
+        let resize_handle = div()
+            .id("vega-bottom-section-resize")
+            .absolute()
+            .top(-RESIZE_HANDLE_HEIGHT / 2.)
+            .left_0()
+            .w_full()
+            .h(RESIZE_HANDLE_HEIGHT)
+            .cursor_row_resize()
+            .on_drag(DraggedBottomSectionEdge, |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.new(|_| Empty)
+            })
+            .occlude();
         v_flex()
             .size_full()
+            .on_drag_move(cx.listener(
+                |this, event: &DragMoveEvent<DraggedBottomSectionEdge>, _, cx| {
+                    this.resize_bottom_section(event, cx)
+                },
+            ))
             .child(div().flex_1().min_h_0().child(tree))
             .child(
                 div()
+                    .relative()
                     .flex_none()
-                    .h(relative(0.4))
+                    .map(|section| match height {
+                        Some(height) => section.h(height).max_h_full(),
+                        None => section.h(relative(0.4)),
+                    })
                     .border_t_1()
                     .border_color(cx.theme().colors().border)
-                    .child(section),
+                    .child(section)
+                    .child(deferred(resize_handle)),
             )
             .into_any_element()
     }

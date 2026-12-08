@@ -178,7 +178,7 @@ pub struct ProjectPanel {
     /// VEGA: add-on rows below the project tree (see `extra_rows.rs`).
     extra_rows: Vec<extra_rows::ExtraRows>,
     /// VEGA: an add-on's section below the project tree (Scratches).
-    bottom_section: Option<gpui::AnyView>,
+    bottom_section: extra_rows::BottomSection,
 }
 
 struct UpdateVisibleEntriesTask {
@@ -944,7 +944,7 @@ impl ProjectPanel {
                     &cx,
                 ),
                 extra_rows: Vec::new(),
-                bottom_section: None,
+                bottom_section: Default::default(),
             };
             this.update_visible_entries(None, false, false, window, cx);
 
