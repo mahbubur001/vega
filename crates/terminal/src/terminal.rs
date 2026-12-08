@@ -655,6 +655,20 @@ pub fn insert_zed_terminal_env(
     env.insert("TERM".to_string(), "xterm-256color".to_string());
     env.insert("COLORTERM".to_string(), "truecolor".to_string());
     env.insert("TERM_PROGRAM_VERSION".to_string(), version.to_string());
+    for (name, value) in EXTRA_TERMINAL_ENV.lock().iter() {
+        env.insert(name.clone(), value.clone());
+    }
+}
+
+/// VEGA: variables other crates add to every new terminal (Claude Code's port).
+static EXTRA_TERMINAL_ENV: parking_lot::Mutex<Vec<(String, String)>> =
+    parking_lot::Mutex::new(Vec::new());
+
+/// VEGA: sets `name` to `value` in every terminal opened from now on.
+pub fn set_extra_terminal_env(name: &str, value: String) {
+    let mut extra = EXTRA_TERMINAL_ENV.lock();
+    extra.retain(|(existing, _)| existing != name);
+    extra.push((name.to_string(), value));
 }
 
 ///Upward flowing events, for changing the title and such
