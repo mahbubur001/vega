@@ -1,4 +1,5 @@
 mod active_buffer_language;
+mod recent_languages;
 
 pub use active_buffer_language::ActiveBufferLanguage;
 use anyhow::Context as _;
@@ -115,6 +116,7 @@ impl LanguageSelector {
             target,
             language_registry,
             current_language_name,
+            recent_languages::load(cx),
         );
 
         let picker = cx.new(|cx| Picker::uniform_list(delegate, window, cx));
@@ -158,6 +160,10 @@ pub struct LanguageSelectorDelegate {
     matches: Vec<StringMatch>,
     selected_index: usize,
     current_language_candidate_index: Option<usize>,
+    /// VEGA: recently picked languages, newest first (see `recent_languages.rs`).
+    recent_languages: Vec<String>,
+    /// How many of the first rows are recent languages (none while searching).
+    recent_row_count: usize,
 }
 
 impl LanguageSelectorDelegate {
@@ -166,6 +172,7 @@ impl LanguageSelectorDelegate {
         target: Target,
         language_registry: Arc<LanguageRegistry>,
         current_language_name: Option<String>,
+        recent_languages: Vec<String>,
     ) -> Self {
         let candidates = language_registry
             .language_names()
@@ -196,6 +203,8 @@ impl LanguageSelectorDelegate {
             matches: vec![],
             selected_index: current_language_candidate_index.unwrap_or(0),
             current_language_candidate_index,
+            recent_languages,
+            recent_row_count: 0,
         }
     }
 
@@ -235,6 +244,19 @@ impl LanguageSelectorDelegate {
         }
     }
 
+    /// VEGA: the name of the group that starts at row `ix`, shown at its right edge.
+    fn group_label(&self, ix: usize) -> Option<&'static str> {
+        if self.recent_row_count == 0 {
+            None
+        } else if ix == 0 {
+            Some("Recently used")
+        } else if ix == self.recent_row_count {
+            Some("All languages")
+        } else {
+            None
+        }
+    }
+
     fn language_icon(&self, matcher: &LanguageMatcher, cx: &App) -> Option<Icon> {
         matcher
             .path_suffixes
@@ -265,6 +287,7 @@ impl PickerDelegate for LanguageSelectorDelegate {
     fn confirm(&mut self, _: bool, window: &mut Window, cx: &mut Context<Picker<Self>>) {
         if let Some(mat) = self.matches.get(self.selected_index) {
             let language_name = &self.candidates[mat.candidate_id].string;
+            recent_languages::record(language_name, cx);
             let (buffer, project) = match &mut self.target {
                 Target::Buffer { buffer, project } => (buffer.downgrade(), project.downgrade()),
                 Target::Callback(on_pick) => {
@@ -319,16 +342,30 @@ impl PickerDelegate for LanguageSelectorDelegate {
         let background = cx.background_executor().clone();
         let candidates = self.candidates.clone();
         let query_is_empty = query.is_empty();
+        let (order, recent_row_count) = if query_is_empty {
+            let names: Vec<&str> = candidates
+                .iter()
+                .map(|candidate| candidate.string.as_str())
+                .collect();
+            recent_languages::recent_first(&names, &self.recent_languages)
+        } else {
+            (Vec::new(), 0)
+        };
+        // A picker that hands the language on (New Scratch File) opens on the
+        // most recent language; one for a buffer opens on the buffer's language.
+        let select_most_recent = recent_row_count > 0 && matches!(self.target, Target::Callback(_));
         cx.spawn_in(window, async move |this, cx| {
             let matches = if query_is_empty {
-                candidates
+                order
                     .into_iter()
-                    .enumerate()
-                    .map(|(index, candidate)| StringMatch {
-                        candidate_id: index,
-                        string: candidate.string,
-                        positions: Vec::new(),
-                        score: 0.0,
+                    .filter_map(|index| {
+                        let candidate = candidates.get(index)?;
+                        Some(StringMatch {
+                            candidate_id: index,
+                            string: candidate.string.clone(),
+                            positions: Vec::new(),
+                            score: 0.0,
+                        })
                     })
                     .collect()
             } else {
@@ -345,6 +382,7 @@ impl PickerDelegate for LanguageSelectorDelegate {
             };
 
             this.update_in(cx, |this, window, cx| {
+                this.delegate.recent_row_count = recent_row_count;
                 if matches.is_empty() {
                     this.delegate.matches = matches;
                     this.delegate.selected_index = 0;
@@ -352,7 +390,9 @@ impl PickerDelegate for LanguageSelectorDelegate {
                     return;
                 }
 
-                let selected_index = if query_is_empty {
+                let selected_index = if select_most_recent {
+                    0
+                } else if query_is_empty {
                     this.delegate
                         .current_language_candidate_index
                         .and_then(|current_language_candidate_index| {
@@ -388,8 +428,19 @@ impl PickerDelegate for LanguageSelectorDelegate {
                 .spacing(ListItemSpacing::Sparse)
                 .toggle_state(selected)
                 .start_slot::<Icon>(language_icon)
-                .child(HighlightedLabel::new(label, mat.positions.clone())),
+                .child(HighlightedLabel::new(label, mat.positions.clone()))
+                .when_some(self.group_label(ix), |item, group| {
+                    item.end_slot(Label::new(group).size(LabelSize::Small).color(Color::Muted))
+                }),
         )
+    }
+
+    fn separators_after_indices(&self) -> Vec<usize> {
+        if self.recent_row_count > 0 && self.recent_row_count < self.matches.len() {
+            vec![self.recent_row_count - 1]
+        } else {
+            Vec::new()
+        }
     }
 }
 

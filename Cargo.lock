@@ -10268,6 +10268,7 @@ name = "language_selector"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "db",
  "editor",
  "file_icons",
  "fuzzy",
