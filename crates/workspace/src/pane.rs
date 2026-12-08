@@ -2542,8 +2542,10 @@ impl Pane {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        // VEGA: files that save as you type (scratches) count as "after delay"
+        // too; formatting them mid-typing adds the final newline under the cursor.
         let format = !matches!(
-            item.workspace_settings(cx).autosave,
+            crate::item::effective_autosave(item, project.read(cx), cx),
             AutosaveSetting::AfterDelay { .. }
         );
         if item.can_autosave(cx) {
