@@ -1544,6 +1544,10 @@ fn initialize_pane(
     });
 }
 
+struct PendingAboutWindow;
+
+impl gpui::Global for PendingAboutWindow {}
+
 fn open_about_window(cx: &mut App) {
     fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
         let bytes = match release_channel {
@@ -1727,6 +1731,10 @@ fn open_about_window(cx: &mut App) {
             .log_err();
         return;
     }
+    if cx.has_global::<PendingAboutWindow>() {
+        return;
+    }
+    cx.set_global(PendingAboutWindow);
 
     let window_size = Size {
         width: px(440.),
@@ -1734,7 +1742,7 @@ fn open_about_window(cx: &mut App) {
     };
     let display_id = cx.active_display().map(|display| display.id());
 
-    cx.open_window(
+    let open_window = cx.open_window(
         WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("About VEGA".into()),
@@ -1756,8 +1764,15 @@ fn open_about_window(cx: &mut App) {
             focus_handle.focus(window, cx);
             about_window
         },
-    )
-    .log_err();
+    );
+    cx.spawn(async move |cx| {
+        let result = open_window.await;
+        cx.update(|cx| {
+            cx.remove_global::<PendingAboutWindow>();
+        });
+        result.map(|_| ())
+    })
+    .detach_and_log_err(cx);
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2908,7 +2923,6 @@ mod tests {
     use http_client::BlockedHttpClient;
     use language::LanguageRegistry;
     use languages::{markdown_lang, rust_lang};
-    use node_runtime::NodeRuntime;
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
     use prompt_store::PromptBuilder;
@@ -3104,16 +3118,18 @@ mod tests {
 
         server_cx.update(HeadlessProject::init);
         let http_client = Arc::new(BlockedHttpClient);
-        let node_runtime = NodeRuntime::unavailable();
         let languages = Arc::new(LanguageRegistry::new(server_cx.executor()));
         let extension_host_proxy = Arc::new(ExtensionHostProxy::new());
         let _headless = server_cx.new(|cx| {
             HeadlessProject::new(
                 HeadlessAppState {
-                    session: server_session,
+                    session: server_session.clone(),
                     fs: remote_fs,
                     http_client,
-                    node_runtime,
+                    managed_resources: HeadlessProject::create_managed_resources(
+                        server_session,
+                        cx,
+                    ),
                     languages,
                     extension_host_proxy,
                     startup_time: std::time::Instant::now(),
@@ -4047,10 +4063,13 @@ mod tests {
             let _headless = server_cx.new(|cx| {
                 HeadlessProject::new(
                     HeadlessAppState {
-                        session: server_session,
+                        session: server_session.clone(),
                         fs: remote_fs.clone(),
                         http_client: Arc::new(BlockedHttpClient),
-                        node_runtime: NodeRuntime::unavailable(),
+                        managed_resources: HeadlessProject::create_managed_resources(
+                            server_session,
+                            cx,
+                        ),
                         languages,
                         extension_host_proxy: Arc::new(ExtensionHostProxy::new()),
                         startup_time: std::time::Instant::now(),
@@ -6540,7 +6559,7 @@ mod tests {
         cx.set_global(settings);
         let languages = LanguageRegistry::test(cx.executor());
         let languages = Arc::new(languages);
-        let node_runtime = node_runtime::NodeRuntime::unavailable();
+        let node_runtime = cx.new(|_| managed_resources::ManagedResourceStore::default());
         cx.update(|cx| {
             languages::init(languages.clone(), fs, node_runtime, cx);
         });
@@ -10093,7 +10112,16 @@ mod tests {
         .await;
         let windows = cx.windows();
         assert_eq!(windows.len(), 1);
-        windows[0].downcast::<MultiWorkspace>().unwrap()
+        let window = windows[0].downcast::<MultiWorkspace>().unwrap();
+        assert!(
+            window
+                .read_with(cx, |multi_workspace, cx| {
+                    multi_workspace.workspace().read(cx).is_restoring()
+                })
+                .unwrap(),
+            "the startup wait must end before the saved tabs are restored"
+        );
+        window
     }
 
     fn open_tab_with_text(
@@ -10525,10 +10553,13 @@ mod tests {
         let _headless = server_cx.new(|cx| {
             HeadlessProject::new(
                 HeadlessAppState {
-                    session: server_session,
+                    session: server_session.clone(),
                     fs: remote_fs,
                     http_client: Arc::new(BlockedHttpClient),
-                    node_runtime: NodeRuntime::unavailable(),
+                    managed_resources: HeadlessProject::create_managed_resources(
+                        server_session,
+                        cx,
+                    ),
                     languages: Arc::new(LanguageRegistry::new(cx.background_executor().clone())),
                     extension_host_proxy: Arc::new(ExtensionHostProxy::new()),
                     startup_time: std::time::Instant::now(),

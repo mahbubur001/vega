@@ -109,7 +109,7 @@ pub(crate) fn open(
                 display_id,
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     let (prompter, requests) = WindowPrompter::new();
                     let servers = cx.new(|cx| {
@@ -155,7 +155,7 @@ pub(crate) fn open(
                 })
             },
         )
-        .log_err();
+        .detach_and_log_err(cx);
     });
 }
 

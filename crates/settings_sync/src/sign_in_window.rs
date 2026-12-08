@@ -1,12 +1,10 @@
 //! The window that walks the user through GitHub's device flow.
 
-use anyhow::Context as _;
 use gpui::{
     App, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     MouseDownEvent, Render, Subscription, Window, WindowBounds, WindowKind, WindowOptions, point,
 };
 use ui::{ButtonLike, CommonAnimationExt, prelude::*};
-use util::ResultExt as _;
 
 use crate::account::{AccountStatus, GitHubAccount};
 use crate::github::DeviceFlow;
@@ -30,10 +28,12 @@ pub(crate) fn open(account: &Entity<GitHubAccount>, window: &Window, cx: &mut Ap
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| SignInWindow::new(account, window, cx)),
+        {
+            let account = account.clone();
+            move |window, cx| cx.new(|cx| SignInWindow::new(&account, window, cx))
+        },
     )
-    .context("opening the GitHub sign-in window")
-    .log_err();
+    .detach_and_log_err(cx);
 }
 
 struct SignInWindow {

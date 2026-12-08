@@ -9,7 +9,6 @@ use gpui::{
 };
 use ui::{Callout, Checkbox, Modal, ModalHeader, Section, Severity, ToggleState, prelude::*};
 use ui_input::InputField;
-use util::ResultExt as _;
 
 use crate::dialog;
 
@@ -33,7 +32,7 @@ pub(crate) fn open_window(
     let height = if request.error.is_some() { 330. } else { 250. };
     let size = gpui::size(px(440.), px(height));
     let origin = parent.center() - gpui::point(size.width / 2., size.height / 2.);
-    let result = cx.open_window(
+    cx.open_window(
         WindowOptions {
             kind: WindowKind::Floating,
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size })),
@@ -57,8 +56,8 @@ pub(crate) fn open_window(
                 SecretModal::new(request, reply, window, cx)
             })
         },
-    );
-    result.log_err();
+    )
+    .detach_and_log_err(cx);
 }
 
 impl Drop for SecretModal {

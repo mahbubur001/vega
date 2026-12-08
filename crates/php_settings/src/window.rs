@@ -14,7 +14,6 @@ use platform_title_bar::PlatformTitleBar;
 use release_channel::ReleaseChannel;
 use settings::Settings as _;
 use ui::{Checkbox, ContextMenu, Tooltip, prelude::*};
-use util::ResultExt as _;
 use vega_dialog::dialog;
 use workspace::WorkspaceSettings;
 
@@ -121,7 +120,7 @@ pub fn open(root: PathBuf, fs: Arc<dyn Fs>, cx: &mut App) {
                 })
             },
         )
-        .log_err();
+        .detach_and_log_err(cx);
     });
 }
 

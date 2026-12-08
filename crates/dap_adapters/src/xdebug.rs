@@ -119,7 +119,7 @@ impl DebugAdapter for XdebugAdapter {
         user_installed_path: Option<PathBuf>,
         user_args: Option<Vec<String>>,
         user_env: Option<HashMap<String, String>>,
-        _: &mut AsyncApp,
+        cx: &mut AsyncApp,
     ) -> Result<DebugAdapterBinary> {
         if user_installed_path.is_none() && self.checked.set(()).is_ok() {
             delegate.output_to_console(format!("Checking latest version of {}...", self.name()));
@@ -163,12 +163,22 @@ impl DebugAdapter for XdebugAdapter {
 
         Ok(DebugAdapterBinary {
             command: Some(
-                delegate
-                    .node_runtime()
-                    .binary_path()
-                    .await?
-                    .to_string_lossy()
-                    .into_owned(),
+                managed_resources::ManagedResourceStore::execute::<node_runtime::Npm, _>(
+                    &delegate.managed_resources(),
+                    "node".into(),
+                    node_runtime::NodeBinaryPath,
+                    managed_resources::ResourceExecutionBill {
+                        root: managed_resources::ExecutionBillRoot::Debugger {
+                            name: Self::ADAPTER_NAME.into(),
+                        },
+                        reasoning: vec!["Start the PHP (Xdebug) debug adapter".into()],
+                        source: delegate.resource_permission_source(),
+                    },
+                    cx,
+                )
+                .await??
+                .to_string_lossy()
+                .into_owned(),
             ),
             arguments,
             connection: Some(TcpArguments {

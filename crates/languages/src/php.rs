@@ -10,7 +10,8 @@ use github_releases::{GitHubLspBinaryVersion, download_server_raw_binary, latest
 use gpui::AsyncApp;
 use language::{LanguageServerName, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
 use lsp::{LanguageServerBinary, Uri};
-use node_runtime::{NodeRuntime, VersionStrategy};
+use managed_resources::ManagedResourceStore;
+use node_runtime::VersionStrategy;
 use project::{ContextProviderWithTasks, lsp_store::language_server_settings};
 use semver::Version;
 use serde_json::json;
@@ -198,17 +199,18 @@ impl LspInstaller for PhpactorLspAdapter {
         version: &GitHubLspBinaryVersion,
         container_dir: &PathBuf,
         delegate: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Option<LanguageServerBinary>> + use<> {
+        _: AsyncApp,
+    ) -> impl Future<Output = Result<Option<LanguageServerBinary>>> + use<> {
         let phar = container_dir
             .join(format!("{}{}", Self::VERSION_DIR_PREFIX, version.name))
             .join(Self::PHAR);
         let delegate = delegate.clone();
         async move {
             if !phar.is_file() {
-                return None;
+                return Ok(None);
             }
-            let php = php_binary(delegate.as_ref()).await.log_err()?;
-            Some(phpactor_binary(php, &phar))
+            let php = php_binary(delegate.as_ref()).await?;
+            Ok(Some(phpactor_binary(php, &phar)))
         }
     }
 
@@ -217,7 +219,8 @@ impl LspInstaller for PhpactorLspAdapter {
         version: GitHubLspBinaryVersion,
         container_dir: PathBuf,
         delegate: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Result<LanguageServerBinary>> + use<> {
+        _: AsyncApp,
+    ) -> impl Future<Output = Result<LanguageServerBinary>> + use<> {
         let delegate = delegate.clone();
         async move {
             let php = php_binary(delegate.as_ref()).await?;
@@ -244,6 +247,7 @@ impl LspInstaller for PhpactorLspAdapter {
         &self,
         container_dir: PathBuf,
         delegate: &dyn LspAdapterDelegate,
+        _: AsyncApp,
     ) -> Option<LanguageServerBinary> {
         maybe!(async {
             let phar = Self::newest_download(&container_dir)
@@ -274,14 +278,14 @@ fn intelephense_arguments(server_path: &Path) -> Vec<OsString> {
 
 /// Intelephense (https://intelephense.com), installed from npm.
 pub struct IntelephenseLspAdapter {
-    node: NodeRuntime,
+    node: gpui::Entity<ManagedResourceStore>,
 }
 
 impl IntelephenseLspAdapter {
     const SERVER_NAME: LanguageServerName = LanguageServerName::new_static("intelephense");
     const PACKAGE_NAME: &str = "intelephense";
 
-    pub fn new(node: NodeRuntime) -> Self {
+    pub fn new(node: gpui::Entity<ManagedResourceStore>) -> Self {
         Self { node }
     }
 }
@@ -305,11 +309,11 @@ impl LspInstaller for IntelephenseLspAdapter {
 
     async fn fetch_latest_server_version(
         &self,
-        _: &Arc<dyn LspAdapterDelegate>,
+        delegate: &Arc<dyn LspAdapterDelegate>,
         _: bool,
-        _: &mut AsyncApp,
+        cx: &mut AsyncApp,
     ) -> Result<Version> {
-        self.node
+        crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx.clone())
             .npm_package_latest_version(Self::PACKAGE_NAME)
             .await
     }
@@ -318,9 +322,10 @@ impl LspInstaller for IntelephenseLspAdapter {
         &self,
         version: &Version,
         container_dir: &PathBuf,
-        _: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Option<LanguageServerBinary>> + use<> {
-        let node = self.node.clone();
+        delegate: &Arc<dyn LspAdapterDelegate>,
+        cx: AsyncApp,
+    ) -> impl Future<Output = Result<Option<LanguageServerBinary>>> + use<> {
+        let node = crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx);
         let version = version.clone();
         let container_dir = container_dir.clone();
         async move {
@@ -332,15 +337,15 @@ impl LspInstaller for IntelephenseLspAdapter {
                     &container_dir,
                     VersionStrategy::Latest(&version),
                 )
-                .await;
+                .await?;
             if should_install {
-                return None;
+                return Ok(None);
             }
-            Some(LanguageServerBinary {
-                path: node.binary_path().await.ok()?,
+            Ok(Some(LanguageServerBinary {
+                path: node.binary_path().await?,
                 env: None,
                 arguments: intelephense_arguments(&server_path),
-            })
+            }))
         }
     }
 
@@ -348,9 +353,10 @@ impl LspInstaller for IntelephenseLspAdapter {
         &self,
         _: Version,
         container_dir: PathBuf,
-        _: &Arc<dyn LspAdapterDelegate>,
-    ) -> impl Send + Future<Output = Result<LanguageServerBinary>> + use<> {
-        let node = self.node.clone();
+        delegate: &Arc<dyn LspAdapterDelegate>,
+        cx: AsyncApp,
+    ) -> impl Future<Output = Result<LanguageServerBinary>> + use<> {
+        let node = crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx);
         async move {
             node.npm_install_latest_packages(&container_dir, &[Self::PACKAGE_NAME])
                 .await?;
@@ -365,13 +371,15 @@ impl LspInstaller for IntelephenseLspAdapter {
     async fn cached_server_binary(
         &self,
         container_dir: PathBuf,
-        _: &dyn LspAdapterDelegate,
+        delegate: &dyn LspAdapterDelegate,
+        cx: AsyncApp,
     ) -> Option<LanguageServerBinary> {
+        let node = crate::npm::NpmInstaller::new(&self.node, self, delegate.status_source_id(), cx);
         maybe!(async {
             let server_path = container_dir.join(INTELEPHENSE_SERVER_PATH);
             anyhow::ensure!(server_path.exists(), "missing {server_path:?}");
             Ok(LanguageServerBinary {
-                path: self.node.binary_path().await?,
+                path: node.binary_path().await?,
                 env: None,
                 arguments: intelephense_arguments(&server_path),
             })

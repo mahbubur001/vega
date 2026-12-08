@@ -227,15 +227,27 @@ impl ReleaseChannel {
         }
     }
 
-    /// Returns the application ID that's used by Wayland as application ID
-    /// and WM_CLASS on X11.
-    /// This also has to match the bundle identifier for VEGA on macOS.
+    /// Returns the platform-specific application ID for this release channel.
     pub fn app_id(&self) -> &'static str {
-        match self {
-            ReleaseChannel::Dev => "dev.vega.Vega-Dev",
-            ReleaseChannel::Nightly => "dev.vega.Vega-Nightly",
-            ReleaseChannel::Preview => "dev.vega.Vega-Preview",
-            ReleaseChannel::Stable => "dev.vega.Vega",
+        if cfg!(target_os = "windows") {
+            // Must match the AppUserModelID on the Windows installer's shortcuts.
+            // VEGA: still upstream's IDs, like `script/bundle-windows.ps1`; both
+            // change together when the Windows bundle is rebranded.
+            match self {
+                ReleaseChannel::Dev => "ZedIndustries.Zed.Dev",
+                ReleaseChannel::Nightly => "ZedIndustries.Zed.Nightly",
+                ReleaseChannel::Preview => "ZedIndustries.Zed.Preview",
+                ReleaseChannel::Stable => "ZedIndustries.Zed",
+            }
+        } else {
+            // Used as the Wayland application ID and X11 WM_CLASS.
+            // Must also match the macOS bundle identifier for VEGA.
+            match self {
+                ReleaseChannel::Dev => "dev.vega.Vega-Dev",
+                ReleaseChannel::Nightly => "dev.vega.Vega-Nightly",
+                ReleaseChannel::Preview => "dev.vega.Vega-Preview",
+                ReleaseChannel::Stable => "dev.vega.Vega",
+            }
         }
     }
 
