@@ -45,7 +45,7 @@ trap restore_channel EXIT
 printf '%s\n' "$channel" > "$channel_file"
 
 echo "Building VEGA ($channel, release). The first build takes a long time."
-CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli "${features[@]}"
+CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli ${features[@]+"${features[@]}"}
 restore_channel
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
