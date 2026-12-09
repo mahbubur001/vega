@@ -6844,6 +6844,8 @@ impl GitPanel {
 
         let is_push = matches!(action, RemoteAction::Push(_, _));
         let git_panel = cx.weak_entity();
+        // VEGA: conflicts left by a pull stay on screen until dismissed.
+        let autostash_conflicted = remote_output::autostash_conflicted(&info);
 
         workspace.update(cx, |workspace, cx| {
             let SuccessMessage { message, style } = remote_output::format_output(&action, info);
@@ -6902,6 +6904,7 @@ impl GitPanel {
                     }
                 }
                 .dismiss_button(true)
+                .auto_dismiss(!autostash_conflicted)
             });
             workspace.toggle_status_toast(status_toast, cx)
         });

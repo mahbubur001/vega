@@ -2980,6 +2980,9 @@ impl GitRepository for RealGitRepository {
                 if rebase {
                     command.arg("--rebase");
                 }
+                // VEGA: like PhpStorm's Update Project, set local changes aside
+                // for the pull and put them back after it (git 2.27+).
+                command.arg("--autostash");
 
                 command
                     .arg(remote_name)

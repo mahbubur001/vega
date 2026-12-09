@@ -135,6 +135,15 @@ fn extract_url(line: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+/// VEGA: a pull set local changes aside (`--autostash`) and putting them back
+/// conflicted. Git still succeeds; the files are left in conflict and the
+/// changes stay in the stash.
+pub fn autostash_conflicted(output: &RemoteCommandOutput) -> bool {
+    output
+        .stderr
+        .contains("Applying autostash resulted in conflicts")
+}
+
 pub fn format_output(action: &RemoteAction, output: RemoteCommandOutput) -> SuccessMessage {
     match action {
         RemoteAction::Fetch(remote) => {
@@ -171,7 +180,15 @@ pub fn format_output(action: &RemoteAction, output: RemoteCommandOutput) -> Succ
 
                 Ok(files_changed)
             };
-            if output.stdout.ends_with("Already up to date.\n") {
+            if autostash_conflicted(&output) {
+                SuccessMessage {
+                    message: format!(
+                        "Pulled from {}, but your local changes conflict with it: resolve the conflicts (a copy of your changes is in the stash)",
+                        remote_ref.name
+                    ),
+                    style: SuccessStyle::ToastWithLog { output },
+                }
+            } else if output.stdout.ends_with("Already up to date.\n") {
                 SuccessMessage {
                     message: "Pull: Already up to date".into(),
                     style: SuccessStyle::Toast,
@@ -425,5 +442,49 @@ mod tests {
         } else {
             panic!("Expected ToastWithLog variant");
         }
+    }
+
+    #[test]
+    fn test_pull_autostash() {
+        let remote = || {
+            RemoteAction::Pull(Remote {
+                name: SharedString::new_static("origin"),
+            })
+        };
+        let stdout = indoc! {"
+            Updating 5ab1eec..44411b2
+            Created autostash: f629bdf
+            Fast-forward
+             f.txt | 2 +-
+             1 file changed, 1 insertion(+), 1 deletion(-)
+        "};
+
+        let applied = RemoteCommandOutput {
+            stdout: stdout.to_string(),
+            stderr: "From origin\n * branch main -> FETCH_HEAD\nApplied autostash.\n".to_string(),
+        };
+        assert!(!autostash_conflicted(&applied));
+        assert_eq!(
+            format_output(&remote(), applied).message,
+            "Received 1 file change from origin"
+        );
+
+        let conflicted = RemoteCommandOutput {
+            stdout: stdout.to_string(),
+            stderr: indoc! {r#"
+                From origin
+                 * branch            main       -> FETCH_HEAD
+                Applying autostash resulted in conflicts.
+                Your changes are safe in the stash.
+                You can run "git stash pop" or "git stash drop" at any time.
+            "#}
+            .to_string(),
+        };
+        assert!(autostash_conflicted(&conflicted));
+        assert!(
+            format_output(&remote(), conflicted)
+                .message
+                .starts_with("Pulled from origin, but your local changes conflict")
+        );
     }
 }
