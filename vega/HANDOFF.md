@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-08 (upstream merged, 79 commits; a long day of features, see below). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-09, end of day (upstream merged; local beta build started). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -39,6 +39,8 @@ _Last updated: 2026-12-08 (upstream merged, 79 commits; a long day of features, 
 **Terminal icons (2026-12-08):** the owner's `~/.config/vega/settings.json` had no terminal font, so starship's Nerd Font icons showed as boxes; added `"terminal": { "font_family": "JetBrainsMonoNL Nerd Font Mono" }` (as in their Zed settings).
 
 **`script/vega-clean-deps` rewritten (2026-12-08):** cargo's new layout keeps every build of a crate in `target/debug/build/<crate>/<hash>/` (no `target/debug/deps`). The script asks cargo (`cargo build -p zed -p cli --message-format=json`) which folders the app build uses, keeps those and deletes the rest plus `target/debug/incremental`; `--dry-run` only reports, `--release` also deletes `target/release` (clippy's cache). It builds the app first if it is out of date and deletes nothing if that build fails. First run freed 41.5 GB (`target/debug` 54 GB → 26 GB with rust-analyzer's check builds back). An open editor's rust-analyzer loses its check builds (about 10 GB) and rebuilds them, showing "can't find crate" errors until it has. Each different `-p` selection in check/test/clippy adds copies of `project`, `webrtc-sys` and others, so run the script when space runs low.
+
+**Local beta, "VEGA Preview" (2026-12-09, in progress):** the owner asked for a beta to use and chose: this Mac only (nothing published), channel Preview. New `script/vega-release-app [--channel preview|stable] [--install] [--open]`: writes the channel into `crates/zed/RELEASE_CHANNEL` for the build and restores it on exit (never commit that file as `preview`), runs `cargo --config .cargo/bundle-config.toml build --release -p zed -p cli` (with runtime shaders when Xcode's Metal compiler is missing), assembles `target/release/VEGA Preview.app` by hand (icon, Info.plist with the `vega` URL scheme and the permission texts, `vega` and `cli` binaries, stripped) and signs it ad hoc with the entitlements minus associated domains. No cargo-bundle, no Apple identity, no notarization, no file associations, no bundled git, no licences file, no auto-update. **State when the session ended:** the first release build was still running (last crate, LTO); the script and the app it produces are untested. Next session: check `target/release/VEGA Preview.app` exists (else rerun the script; `crates/zed/RELEASE_CHANNEL` must read `dev` afterwards), launch it, then `script/vega-release-app --install`. The Preview channel has its own settings and data folders, so the owner's `~/.config/vega` settings may need copying. A public GitHub pre-release was offered and not chosen.
 
 **Upstream sync (2026-12-08):** merged upstream `8cfe0494c9` (79 commits, 2 conflicts: `Cargo.lock`, `crates/release_channel/src/lib.rs`). Upstream split `app_id()` by platform: VEGA keeps `dev.vega.*` for macOS/Linux and upstream's `ZedIndustries.Zed*` for Windows, because `script/bundle-windows.ps1` still uses those and they must match (change both when the Windows bundle is rebranded). Adapted VEGA code: Node.js now comes from `managed_resources::ManagedResourceStore` (`NodeRuntime` is private), so `crates/dap_adapters/src/xdebug.rs` and `crates/languages/src/php.rs` (phpactor, Intelephense via `crate::npm::NpmInstaller`, the `LspInstaller` methods take an `AsyncApp`) were ported; `App::open_window` returns a `Task`, so the PHP settings window, the Settings Sync sign-in window, the Deployment window and its secret prompt use `.detach_and_log_err(cx)`. Two new visible "Zed" strings rebranded (`workspace/src/notifications.rs`, `managed_resources.rs`). No new zed.dev calls or `.zed` paths; the three guards are intact. Seven upstream workflows had become active again and were disabled (`gh workflow disable`). Verified: app builds and starts; tests of the VEGA crates plus `languages`, `dap_adapters`, `project_panel`, `release_channel` pass; clippy clean per crate (run it per crate: `-p languages -p deployment_ui …` together enables `remote/test-support` and `workspace` then fails to compile, the known clash). Not checked in the app: PHP language servers installing through the new Node.js path, Xdebug start.
 
@@ -109,7 +111,9 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 ## Next tasks, in order
 
-**Start here next session (new computer):**
+**Start here next session:** finish the local beta (see "Local beta" above): confirm the release build, launch it, install to /Applications. Then the owner's checks of 2026-12-08 (PhpStorm shortcuts, Claude Code Accept, cursor on save, Scratches section, language picker, terminal icons) and the extension decision (keep Zed's registry / turn it off / own catalogue; the log still shows `Invalid gzip header`).
+
+**On a new computer:**
 1. Set up with the steps at the top, then `script/vega-dev-app --build ~/some/php/project`.
    - On the old Mac `target/` was emptied with `cargo clean` (2026-11-21), so the first build there takes 20–40 minutes too.
    - Upstream merged 2026-12-04; check the app still starts and the VEGA features in the table below still work after it.

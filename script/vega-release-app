@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# VEGA: build an optimized app for daily use on this Mac, without Apple
+# signing keys or cargo-bundle (script/bundle-mac needs both, and Xcode).
+#
+#   script/vega-release-app [--channel preview|stable] [--install] [--open]
+#
+# Builds target/release/vega for the channel, wraps it as "VEGA Preview.app"
+# (or "VEGA.app") in target/release/, and signs it ad hoc so it runs on this
+# machine. --install copies it to /Applications; --open launches it.
+#
+# The app is not notarized: on another Mac, Gatekeeper refuses it until the
+# user allows it. It has no auto-update and no file associations.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+channel=preview
+install=0
+open_app=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --channel) channel="${2:-}"; shift 2 ;;
+    --install) install=1; shift ;;
+    --open) open_app=1; shift ;;
+    *) echo "usage: script/vega-release-app [--channel preview|stable] [--install] [--open]" >&2; exit 2 ;;
+  esac
+done
+
+case "$channel" in
+  preview) name="VEGA Preview"; identifier="dev.vega.Vega-Preview"; icon_png=crates/zed/resources/app-icon-preview@2x.png ;;
+  stable) name="VEGA"; identifier="dev.vega.Vega"; icon_png=crates/zed/resources/app-icon@2x.png ;;
+  *) echo "unknown channel: $channel (preview or stable)" >&2; exit 2 ;;
+esac
+
+features=()
+if ! xcrun -f metal > /dev/null 2>&1; then
+  features=(--features gpui_platform/runtime_shaders)
+fi
+
+# The channel is compiled in from this file; put it back whatever happens.
+channel_file=crates/zed/RELEASE_CHANNEL
+previous_channel="$(cat "$channel_file")"
+restore_channel() { printf '%s\n' "$previous_channel" > "$channel_file"; }
+trap restore_channel EXIT
+printf '%s\n' "$channel" > "$channel_file"
+
+echo "Building VEGA ($channel, release). The first build takes a long time."
+CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli "${features[@]}"
+restore_channel
+
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
+commit="$(git rev-parse --short HEAD)"
+
+app="target/release/$name.app"
+contents="$app/Contents"
+rm -rf "$app"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+
+iconset="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$icon_png" --out "$iconset/icon_${size}x${size}.png" > /dev/null
+  double=$((size * 2))
+  sips -z "$double" "$double" "$icon_png" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
+rm -rf "$(dirname "$iconset")"
+cp crates/zed/resources/Document.icns "$contents/Resources/Document.icns"
+
+# The usage descriptions macOS shows when VEGA (or a program in its
+# terminal) asks for the microphone, camera and so on.
+permissions="$(cat crates/zed/resources/info/Permissions.plist)"
+cat > "$contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleIdentifier</key><string>$identifier</string>
+  <key>CFBundleExecutable</key><string>vega</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version+$commit</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>$identifier</string>
+      <key>CFBundleURLSchemes</key><array><string>vega</string></array>
+    </dict>
+  </array>
+$permissions
+</dict>
+</plist>
+PLIST
+plutil -lint "$contents/Info.plist" > /dev/null
+
+cp target/release/vega "$contents/MacOS/vega"
+cp target/release/cli "$contents/MacOS/cli"
+strip -x "$contents/MacOS/vega" "$contents/MacOS/cli"
+
+# Ad hoc signature: enough for this Mac. Associated domains need a real
+# developer identity, so that entitlement is left out (as bundle-mac does).
+entitlements="$(mktemp)"
+sed '/com.apple.developer.associated-domains/,+1d' crates/zed/resources/zed.entitlements > "$entitlements"
+codesign --force --deep --entitlements "$entitlements" --sign - "$app"
+rm -f "$entitlements"
+codesign --verify --deep "$app"
+
+echo "Built $app ($version, $commit, $(du -sh "$app" | cut -f1))"
+
+if [[ "$install" == 1 ]]; then
+  target="/Applications/$name.app"
+  if pgrep -f "$target/Contents/MacOS/vega" > /dev/null; then
+    echo "$name is running; quit it and run this again with --install." >&2
+    exit 1
+  fi
+  rm -rf "$target"
+  cp -R "$app" "$target"
+  echo "Installed $target"
+  app="$target"
+fi
+
+if [[ "$open_app" == 1 ]]; then
+  open "$app"
+fi
