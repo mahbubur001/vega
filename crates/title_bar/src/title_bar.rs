@@ -35,7 +35,9 @@ use gpui::{
 };
 use onboarding_banner::OnboardingBanner;
 use project::{
-    Project, git_store::GitStoreEvent, project_settings::ProjectSettings,
+    Project,
+    git_store::{GitStoreEvent, Repository},
+    project_settings::ProjectSettings,
     trusted_worktrees::TrustedWorktrees,
 };
 use remote::RemoteConnectionOptions;
@@ -47,8 +49,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use theme::ActiveTheme;
 use ui::{
-    ButtonLike, ContextMenu, ContextMenuEntry, IconWithIndicator, Indicator, PopoverMenu,
-    PopoverMenuHandle, TintColor, Tooltip, prelude::*, utils::platform_title_bar_height,
+    ButtonLike, CommonAnimationExt, ContextMenu, ContextMenuEntry, IconWithIndicator, Indicator,
+    PopoverMenu, PopoverMenuHandle, TintColor, Tooltip, prelude::*,
+    utils::platform_title_bar_height,
 };
 use update_version::UpdateVersion;
 use util::ResultExt;
@@ -227,6 +230,9 @@ pub struct TitleBar {
     github_account_button: Entity<settings_sync::AccountButton>,
     screen_share_popover_handle: PopoverMenuHandle<ContextMenu>,
     _diagnostics_subscription: Option<gpui::Subscription>,
+    /// VEGA: the pull, push or fetch running in the active repository.
+    remote_job: Option<SharedString>,
+    _repository_subscription: Option<Subscription>,
 }
 
 impl Render for TitleBar {
@@ -495,9 +501,12 @@ impl TitleBar {
 
         subscriptions.push(cx.observe(&active_call, |this, _, cx| this.active_call_changed(cx)));
         subscriptions.push(
-            cx.subscribe(&git_store, move |_, _, event, cx| match event {
-                GitStoreEvent::ActiveRepositoryChanged(_)
-                | GitStoreEvent::RepositoryUpdated(_, _, true) => {
+            cx.subscribe(&git_store, move |this, _, event, cx| match event {
+                GitStoreEvent::ActiveRepositoryChanged(_) => {
+                    this.observe_repository_jobs(cx);
+                    cx.notify();
+                }
+                GitStoreEvent::RepositoryUpdated(_, _, true) => {
                     cx.notify();
                 }
                 _ => {}
@@ -548,9 +557,12 @@ impl TitleBar {
             github_account_button,
             screen_share_popover_handle: PopoverMenuHandle::default(),
             _diagnostics_subscription: None,
+            remote_job: None,
+            _repository_subscription: None,
         };
 
         this.observe_diagnostics(cx);
+        this.observe_repository_jobs(cx);
 
         this
     }
@@ -998,6 +1010,7 @@ impl TitleBar {
         };
 
         let settings = TitleBarSettings::get_global(cx);
+        let remote_job = self.remote_job.clone();
         let effective_repository = Some(repository);
 
         let worktree_label: SharedString = linked_worktree_name.unwrap_or_else(|| "main".into());
@@ -1086,20 +1099,31 @@ impl TitleBar {
                 } else {
                     // VEGA: incoming (↓) and outgoing (↑) commits and a ▾,
                     // like PhpStorm.
-                    let label: SharedString = match tracking_label(tracking) {
-                        Some(counts) => format!("{branch_name}  {counts}").into(),
-                        None => branch_name.into(),
+                    // While a pull, push or fetch runs, a spinner and
+                    // "Pulling…" take the place of the status icon and counts.
+                    let label: SharedString = match (&remote_job, tracking_label(tracking)) {
+                        (Some(job), _) => {
+                            format!("{branch_name}  {}", remote_job_label(job)).into()
+                        }
+                        (None, Some(counts)) => format!("{branch_name}  {counts}").into(),
+                        (None, None) => branch_name.into(),
+                    };
+                    let start_icon = if remote_job.is_some() {
+                        Icon::new(IconName::LoadCircle)
+                            .size(IconSize::XSmall)
+                            .color(Color::Accent)
+                            .with_rotate_animation(2)
+                    } else {
+                        Icon::new(branch_icon)
+                            .size(IconSize::XSmall)
+                            .color(branch_icon_color)
                     };
                     Button::new("project_branch_trigger", label)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                         .label_size(LabelSize::Small)
                         .color(Color::Muted)
                         .tab_index(0isize)
-                        .start_icon(
-                            Icon::new(branch_icon)
-                                .size(IconSize::XSmall)
-                                .color(branch_icon_color),
-                        )
+                        .start_icon(start_icon)
                         .end_icon(
                             Icon::new(IconName::ChevronDown)
                                 .size(IconSize::XSmall)
@@ -1118,7 +1142,9 @@ impl TitleBar {
                         ))
                     })
                     .trigger_with_tooltip(trigger, move |_window, cx| {
-                        let meta = if is_detached_head {
+                        let meta = if let Some(job) = &remote_job {
+                            format!("Running: {job}")
+                        } else if is_detached_head {
                             format!("Detached HEAD: {}", branch_tooltip_label)
                         } else {
                             format!("Currently Checked Out: {}", branch_tooltip_label)
@@ -1173,6 +1199,25 @@ impl TitleBar {
         } else {
             self._diagnostics_subscription = None;
         }
+    }
+
+    /// VEGA: re-render when a pull, push or fetch starts or ends in the active
+    /// repository, so the branch button can show it. The repository notifies
+    /// on every change, so only a change of the running job re-renders.
+    fn observe_repository_jobs(&mut self, cx: &mut Context<Self>) {
+        let repository = self.project.read(cx).active_repository(cx);
+        self.remote_job = repository
+            .as_ref()
+            .and_then(|repository| remote_job(repository.read(cx)));
+        self._repository_subscription = repository.map(|repository| {
+            cx.observe(&repository, |this, repository, cx| {
+                let job = remote_job(repository.read(cx));
+                if job != this.remote_job {
+                    this.remote_job = job;
+                    cx.notify();
+                }
+            })
+        });
     }
 
     fn share_project(&mut self, cx: &mut Context<Self>) {
@@ -1617,6 +1662,30 @@ mod tests {
         cx.run_until_parked();
         cx.debug_bounds("system-window-tabs")
             .is_some_and(|bounds| bounds.size.height > px(0.))
+    }
+}
+
+/// The running `git pull`, `git push` or `git fetch` in `repository`, as the
+/// command line git runs.
+fn remote_job(repository: &Repository) -> Option<SharedString> {
+    repository
+        .current_job()
+        .map(|job| job.message)
+        .filter(|message| {
+            ["git pull", "git push", "git fetch"]
+                .iter()
+                .any(|command| message.starts_with(command))
+        })
+}
+
+/// "Pulling…" for a job from `remote_job`.
+fn remote_job_label(message: &str) -> &'static str {
+    if message.starts_with("git pull") {
+        "Pulling…"
+    } else if message.starts_with("git push") {
+        "Pushing…"
+    } else {
+        "Fetching…"
     }
 }
 

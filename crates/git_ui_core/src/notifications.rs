@@ -41,9 +41,31 @@ fn is_non_fast_forward_error(error_message: &str) -> bool {
             && (error_message.contains("behind") || error_message.contains("remote")))
 }
 
+/// VEGA: the files git names in "Your local changes to the following files
+/// would be overwritten by merge:" (or by checkout), listed one per line with
+/// a leading tab.
+fn files_with_blocking_local_changes(message: &str) -> Option<Vec<&str>> {
+    let (_, rest) = message.split_once("would be overwritten by ")?;
+    let files: Vec<&str> = rest
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with('\t'))
+        .map(str::trim)
+        .filter(|file| !file.is_empty())
+        .collect();
+    (!files.is_empty()).then_some(files)
+}
+
 fn git_error_toast_title(action: &str, message: &str) -> String {
     if action == "push" && is_non_fast_forward_error(message) {
         "Push rejected: fetch and integrate remote changes before pushing again".to_string()
+    } else if let Some(files) = files_with_blocking_local_changes(message) {
+        // VEGA: say why, instead of only "git pull failed".
+        let what = match files.as_slice() {
+            [file] => file.rsplit('/').next().unwrap_or(file).to_string(),
+            files => format!("{} files", files.len()),
+        };
+        format!("git {action} failed: commit or stash your changes to {what} first")
     } else {
         format!("git {action} failed")
     }
@@ -82,6 +104,9 @@ pub fn show_error_toast(
                             })
                             .ok();
                     })
+                    // VEGA: an error stays until it is dismissed.
+                    .auto_dismiss(false)
+                    .dismiss_button(true)
                 });
                 workspace.toggle_status_toast(toast, cx)
             });
@@ -106,6 +131,32 @@ fn format_git_error_toast_message(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_local_changes_blocking_pull_name_the_files() {
+        let one = "error: Your local changes to the following files would be overwritten by merge:\n\
+                   \tapp/Resources/Options.php\n\
+                   Please commit your changes or stash them before you merge.\n\
+                   Aborting";
+        assert_eq!(
+            git_error_toast_title("pull", one),
+            "git pull failed: commit or stash your changes to Options.php first"
+        );
+
+        let two = "error: Your local changes to the following files would be overwritten by checkout:\n\
+                   \ta.php\n\
+                   \tsrc/b.php\n\
+                   Please commit your changes or stash them before you switch branches.";
+        assert_eq!(
+            git_error_toast_title("pull", two),
+            "git pull failed: commit or stash your changes to 2 files first"
+        );
+
+        assert_eq!(
+            git_error_toast_title("pull", "fatal: Authentication failed"),
+            "git pull failed"
+        );
+    }
 
     #[test]
     fn test_is_non_fast_forward_error_standard_format() {

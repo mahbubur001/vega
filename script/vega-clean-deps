@@ -45,7 +45,7 @@ fi
 units="$(mktemp)"
 trap 'rm -f "$units"' EXIT
 echo "Asking cargo which build folders the app uses…"
-if ! CARGO_INCREMENTAL=0 cargo build -p zed -p cli "${features[@]}" \
+if ! CARGO_INCREMENTAL=0 cargo build -p zed -p cli ${features[@]+"${features[@]}"} \
     --message-format=json > "$units" 2> /dev/null; then
   echo "The app build failed, so nothing was deleted. Run script/vega-dev-app --build to see why." >&2
   exit 1
