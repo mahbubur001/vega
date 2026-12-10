@@ -90,6 +90,10 @@ async fn rejected_host_key() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a one-off check that ssh is installed"
+)]
 async fn openssh_backend_with_key() {
     if std::process::Command::new("ssh")
         .arg("-V")

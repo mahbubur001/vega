@@ -23,6 +23,7 @@ use gpui::{
     UniformListScrollHandle, WeakEntity, Window, actions, anchored, deferred, px, uniform_list,
 };
 use gpui_tokio::Tokio;
+use project_panel::ProjectPanel;
 use project_panel::project_panel_settings::ProjectPanelSettings;
 use settings::{ProjectPanelEntrySpacing, Settings as _, ShowIndentGuides};
 use time::{OffsetDateTime, UtcOffset};
@@ -35,6 +36,7 @@ use workspace::dock::{DockPosition, Panel, PanelEvent};
 use workspace::{DraggedSelection, OpenOptions, Workspace};
 use zed_actions::deployment::{OpenDeploymentServers, ToggleRemoteHost};
 
+use crate::clipboard;
 use crate::name_modal::NameModal;
 use crate::permissions_modal::{PermissionsChoice, PermissionsModal};
 use crate::store::DeploymentStore;
@@ -191,13 +193,6 @@ pub(crate) struct Row {
     pub is_dir: bool,
 }
 
-/// Items marked by Cut or Copy, waiting for Paste.
-struct Clipboard {
-    server: ServerKey,
-    paths: Vec<String>,
-    cut: bool,
-}
-
 /// A row being dragged within the panel (dropping it on a folder moves it there).
 struct DraggedRemote {
     server: ServerKey,
@@ -248,7 +243,6 @@ pub struct RemoteHostPanel {
     selected: Option<String>,
     /// Extra rows picked with ⌘-click or ⇧-click (multi-select).
     marked: Vec<String>,
-    clipboard: Option<Clipboard>,
     options: ViewOptions,
     local_offset: UtcOffset,
     error: Option<SharedString>,
@@ -291,7 +285,6 @@ impl RemoteHostPanel {
             rows: Vec::new(),
             selected: None,
             marked: Vec::new(),
-            clipboard: None,
             options,
             local_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
             error: None,
@@ -1000,14 +993,10 @@ impl RemoteHostPanel {
 
     fn mark_for_paste(&mut self, cut: bool, cx: &mut Context<Self>) {
         let paths = self.selected_paths();
-        let Some(server) = self
-            .server()
-            .map(ServerChoice::key)
-            .filter(|_| !paths.is_empty())
-        else {
+        let Some(choice) = self.server().cloned().filter(|_| !paths.is_empty()) else {
             return;
         };
-        self.clipboard = Some(Clipboard { server, paths, cut });
+        clipboard::write_remote(choice.engine, choice.id, paths, cut, cx);
         cx.notify();
     }
 
@@ -1019,48 +1008,101 @@ impl RemoteHostPanel {
         self.mark_for_paste(false, cx);
     }
 
-    /// The server the clipboard's items are on, if it is still configured
-    /// (it may be another server than the one shown).
-    fn clipboard_server(&self) -> Option<&ServerChoice> {
-        let clipboard = self.clipboard.as_ref()?;
-        self.servers
-            .iter()
-            .find(|choice| choice.key() == clipboard.server)
+    /// Local files on the clipboard (the project panel's Cut or Copy, or
+    /// files copied in Finder).
+    fn local_clipboard(
+        &self,
+        cx: &App,
+    ) -> Option<(Vec<PathBuf>, bool, Option<Entity<ProjectPanel>>)> {
+        clipboard::read_local(&self.workspace.upgrade()?, cx)
     }
 
-    fn can_paste(&self) -> bool {
-        self.server().is_some() && self.clipboard_server().is_some()
+    fn can_paste(&self, cx: &App) -> bool {
+        self.server().is_some()
+            && (clipboard::read_remote(cx).is_some() || self.local_clipboard(cx).is_some())
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_paste() {
+        let Some(choice) = self.server().cloned() else {
             return;
-        }
+        };
         let Some(dir) = self.target_dir() else {
             return;
         };
-        let Some(source) = self.clipboard_server().cloned() else {
-            return;
-        };
-        let Some(clipboard) = self.clipboard.take() else {
-            return;
-        };
-        let (paths, cut) = (clipboard.paths.clone(), clipboard.cut);
-        if !cut {
-            self.clipboard = Some(clipboard);
+        if let Some(remote) = clipboard::read_remote(cx) {
+            if remote.cut {
+                clipboard::clear_remote(cx);
+            }
+            let same_server =
+                remote.engine.root() == choice.engine.root() && remote.server_id == choice.id;
+            if same_server {
+                self.paste_into(remote.paths, dir, remote.cut, cx);
+            } else {
+                self.paste_from_server(
+                    remote.engine,
+                    remote.server_id,
+                    remote.paths,
+                    dir,
+                    remote.cut,
+                    cx,
+                );
+            }
+        } else if let Some((locals, cut, panel)) = self.local_clipboard(cx) {
+            if cut && let Some(panel) = panel {
+                panel.update(cx, |panel, cx| panel.vega_cut_pasted(cx));
+            }
+            self.paste_local(locals, dir, cut, cx);
         }
-        if self.server().map(ServerChoice::key) == Some(source.key()) {
-            self.paste_into(paths, dir, cut, cx);
-        } else {
-            self.paste_from_server(source, paths, dir, cut, cx);
-        }
+    }
+
+    /// Uploads (for `cut`, moves) local files or folders into the folder
+    /// `dir` of the shown server.
+    fn paste_local(
+        &mut self,
+        locals: Vec<PathBuf>,
+        dir: String,
+        cut: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.run(
+            vec![dir.clone()],
+            move |engine, id| {
+                async move {
+                    let existing: Vec<String> = engine
+                        .remote_list(&id, &dir)
+                        .await?
+                        .into_iter()
+                        .map(|item| item.name)
+                        .collect();
+                    let names: Vec<String> = locals
+                        .iter()
+                        .map(|local| {
+                            local
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        })
+                        .collect();
+                    let names = clipboard::paste_names(&names, &existing, cut)
+                        .map_err(|message| RemoteError::new(ErrorCode::Exists, message))?;
+                    let copies: Vec<(PathBuf, String)> = locals
+                        .into_iter()
+                        .zip(names.iter().map(|name| remote_join(&dir, name)))
+                        .collect();
+                    summary_result(engine.remote_upload_to(&id, &copies, cut).await?)
+                }
+                .boxed()
+            },
+            cx,
+        );
     }
 
     /// Copies (or, for `cut`, moves) items from another server into the
     /// folder `dir` of the shown server.
     fn paste_from_server(
         &mut self,
-        source: ServerChoice,
+        source_engine: Arc<Engine>,
+        source_id: String,
         sources: Vec<String>,
         dir: String,
         cut: bool,
@@ -1079,9 +1121,8 @@ impl RemoteHostPanel {
                     let plan = cross_server_plan(&sources, &dir, &existing)
                         .map_err(|message| RemoteError::new(ErrorCode::Exists, message))?;
                     summary_result(
-                        source
-                            .engine
-                            .remote_copy_to_server(&source.id, &plan, &engine, &id, cut)
+                        source_engine
+                            .remote_copy_to_server(&source_id, &plan, &engine, &id, cut)
                             .await?,
                     )
                 }
@@ -1372,7 +1413,7 @@ impl RemoteHostPanel {
         let explicitly_excluded = row
             .as_ref()
             .is_some_and(|row| self.explicitly_excluded(&row.path));
-        let can_paste = self.can_paste();
+        let can_paste = self.can_paste(cx);
         let focus_handle = self.focus_handle.clone();
         let menu = ContextMenu::build(window, cx, move |menu, _, _| {
             let focus = focus_handle.clone();
@@ -1500,10 +1541,13 @@ impl RemoteHostPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let server = self.server().map(ServerChoice::key);
-        let cut_paths: Vec<String> = self
-            .clipboard
-            .as_ref()
-            .filter(|clipboard| clipboard.cut && Some(&clipboard.server) == server.as_ref())
+        let cut_paths: Vec<String> = clipboard::last_remote(cx)
+            .filter(|clipboard| {
+                clipboard.cut
+                    && server.as_ref().is_some_and(|server| {
+                        server.root == clipboard.engine.root() && server.id == clipboard.server_id
+                    })
+            })
             .map(|clipboard| clipboard.paths.clone())
             .unwrap_or_default();
         let drop_background = cx.theme().colors().drop_target_background;
@@ -2252,7 +2296,7 @@ pub(crate) fn cross_server_plan(
 }
 
 /// `name` when it's free, else "stem copy.ext", "stem copy 2.ext", …
-fn copy_name(name: &str, taken: &HashSet<String>) -> String {
+pub(crate) fn copy_name(name: &str, taken: &HashSet<String>) -> String {
     if !taken.contains(name) {
         return name.to_string();
     }

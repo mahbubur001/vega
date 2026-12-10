@@ -1413,6 +1413,99 @@ impl Engine {
         Ok(summary)
     }
 
+    /// Pastes local files or folders onto the server: `copies` are `(local
+    /// source, remote destination)` pairs, mapping not needed. Empty folders
+    /// are created too. With `move_items`, the local sources are deleted
+    /// afterwards, but only when every upload succeeded.
+    pub async fn remote_upload_to(
+        self: &Arc<Self>,
+        server_id: &str,
+        copies: &[(PathBuf, String)],
+        move_items: bool,
+    ) -> Result<Summary> {
+        let t = Arc::new(self.target_by_id(server_id)?);
+        let pool = self.manager.pool(&t.server);
+        let mut receivers = Vec::new();
+        for (local, dest_root) in copies {
+            let (files, dirs) = walk_local(local);
+            for dir in dirs {
+                let Some(dest) = rebase_local(local, dest_root, &dir) else {
+                    continue;
+                };
+                with_client!(pool, |c| deploy::ensure_remote_dir(c, &t, &dest))?;
+            }
+            for file in files {
+                let Some(dest) = rebase_local(local, dest_root, &file) else {
+                    continue;
+                };
+                receivers.push((
+                    file.display().to_string(),
+                    self.queue_upload(t.clone(), file, dest, false),
+                ));
+            }
+        }
+        let mut summary = Self::collect(receivers).await;
+        if move_items && summary.failed.is_empty() {
+            for (local, _) in copies {
+                let removed = if local.is_dir() {
+                    tokio::fs::remove_dir_all(local).await
+                } else {
+                    tokio::fs::remove_file(local).await
+                };
+                if let Err(error) = removed {
+                    summary.absorb(&local.display().to_string(), Err(error.into()));
+                }
+            }
+        }
+        let verb = if move_items { "Moved" } else { "Uploaded" };
+        self.report(&summary, verb, &t.server.name);
+        Ok(summary)
+    }
+
+    /// Pastes server files or folders into local folders: `copies` are
+    /// `(remote source, local destination)` pairs, mapping not needed. Empty
+    /// folders are created too. With `move_items`, the server's items are
+    /// deleted afterwards, but only when every download succeeded.
+    pub async fn remote_download_to(
+        self: &Arc<Self>,
+        server_id: &str,
+        copies: &[(String, PathBuf)],
+        move_items: bool,
+    ) -> Result<Summary> {
+        let t = Arc::new(self.target_by_id(server_id)?);
+        let pool = self.manager.pool(&t.server);
+        let mut receivers = Vec::new();
+        for (src, dest_root) in copies {
+            let (files, dirs) = with_client!(pool, |c| collect_remote(c, &t, src))?;
+            for dir in dirs {
+                let Some(dest) = rebase_to_local(src, dest_root, &dir) else {
+                    continue;
+                };
+                self.mark_own_write(&dest);
+                tokio::fs::create_dir_all(&dest).await?;
+            }
+            for (file, _) in files {
+                let Some(dest) = rebase_to_local(src, dest_root, &file) else {
+                    continue;
+                };
+                receivers.push((file.clone(), self.queue_download(t.clone(), file, dest)));
+            }
+        }
+        let mut summary = Self::collect(receivers).await;
+        let _ = self.state.flush();
+        if move_items && summary.failed.is_empty() {
+            let receivers = copies
+                .iter()
+                .map(|(src, _)| (src.clone(), self.queue_delete(&t, src.clone(), true)))
+                .collect();
+            let deleted = Self::collect(receivers).await;
+            summary.failed.extend(deleted.failed);
+        }
+        let verb = if move_items { "Moved" } else { "Downloaded" };
+        self.report(&summary, verb, &t.server.name);
+        Ok(summary)
+    }
+
     /// Adds a remote path to the server's excluded paths (Remote Host "Exclude Path").
     pub fn exclude_remote(&self, server_id: &str, path: &str, exclude: bool) -> Result<()> {
         let mut cfg = self.config_mut();
@@ -1849,6 +1942,60 @@ impl Engine {
     }
 }
 
+/// Files and folders under `root` (`root` itself when it's a file), sorted.
+/// Doesn't follow folder symlinks (loop risk).
+fn walk_local(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            stack.extend(
+                std::fs::read_dir(&path)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path()),
+            );
+            dirs.push(path);
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    files.sort();
+    dirs.sort();
+    (files, dirs)
+}
+
+/// `path` (inside the local `from`) moved under the remote folder `to`.
+fn rebase_local(from: &Path, to: &str, path: &Path) -> Option<String> {
+    let rest = path.strip_prefix(from).ok()?;
+    let rest = rest.to_string_lossy().replace('\\', "/");
+    Some(if rest.is_empty() {
+        to.to_string()
+    } else {
+        join_remote(to, &rest)
+    })
+}
+
+/// `path` (inside the remote `from`) moved under the local folder `to`.
+fn rebase_to_local(from: &str, to: &Path, path: &str) -> Option<PathBuf> {
+    let from = from.trim_end_matches('/');
+    let rest = if path == from {
+        ""
+    } else {
+        path.strip_prefix(from)?.strip_prefix('/')?
+    };
+    Some(if rest.is_empty() {
+        to.to_path_buf()
+    } else {
+        to.join(rest)
+    })
+}
+
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -1864,4 +2011,64 @@ fn walk_files(dir: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebases_local_paths_onto_the_server() {
+        let from = Path::new("/home/me/site/assets");
+        assert_eq!(
+            rebase_local(from, "/var/www/assets copy", from).as_deref(),
+            Some("/var/www/assets copy")
+        );
+        assert_eq!(
+            rebase_local(from, "/var/www/assets", &from.join("css/app.css")).as_deref(),
+            Some("/var/www/assets/css/app.css")
+        );
+        assert_eq!(
+            rebase_local(from, "/var/www", Path::new("/elsewhere")),
+            None
+        );
+    }
+
+    #[test]
+    fn rebases_server_paths_into_local_folders() {
+        let to = Path::new("/home/me/site/public");
+        assert_eq!(
+            rebase_to_local("/var/www/public", to, "/var/www/public"),
+            Some(to.to_path_buf())
+        );
+        assert_eq!(
+            rebase_to_local("/var/www/public/", to, "/var/www/public/js/a.js"),
+            Some(to.join("js/a.js"))
+        );
+        assert_eq!(
+            rebase_to_local("/var/www/public", to, "/var/www/public-old/a.js"),
+            None
+        );
+    }
+
+    #[test]
+    fn walks_local_files_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(root.join("css")).unwrap();
+        std::fs::write(root.join("css/app.css"), "").unwrap();
+        std::fs::write(root.join("index.html"), "").unwrap();
+        let (files, dirs) = walk_local(&root);
+        assert_eq!(
+            files,
+            vec![root.join("css/app.css"), root.join("index.html")]
+        );
+        assert_eq!(
+            dirs,
+            vec![root.clone(), root.join("css"), root.join("empty")]
+        );
+        let file = root.join("index.html");
+        assert_eq!(walk_local(&file), (vec![file.clone()], Vec::new()));
+    }
 }

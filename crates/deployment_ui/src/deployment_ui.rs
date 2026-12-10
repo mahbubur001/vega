@@ -2,6 +2,7 @@
 //! transfer progress, the Remote Host panel and Sync with Deployed, on top of the `deployment`
 //! engine.
 
+mod clipboard;
 mod deployment_window;
 mod permissions_modal;
 mod prompter;
@@ -77,6 +78,7 @@ const CONFIG_TEMPLATE: &str = r#"{
 struct DeploymentToast;
 
 pub fn init(cx: &mut App) {
+    clipboard::init(cx);
     cx.observe_new(|workspace: &mut Workspace, window, cx| {
         let Some(window) = window else {
             return;

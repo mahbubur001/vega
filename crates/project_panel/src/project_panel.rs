@@ -2,6 +2,7 @@ mod extra_rows;
 pub mod project_panel_settings;
 mod undo;
 mod utils;
+mod vega_paste;
 
 use anyhow::{Context as _, Result};
 use client::{ErrorCode, ErrorExt};
@@ -90,6 +91,7 @@ use zed_actions::{
 pub use crate::extra_rows::{
     ExtraRowState, ProjectPanelExtraRows, extra_row_container, extra_row_item,
 };
+pub use crate::vega_paste::{ForeignPaste, set_foreign_paste};
 use crate::{
     project_panel_settings::ProjectPanelScrollbarProxy,
     undo::{Change, UndoManager, already_exists_error, project_path_display},
@@ -3693,6 +3695,10 @@ impl ProjectPanel {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        // VEGA: Remote Host items on the clipboard.
+        if self.vega_paste(window, cx) {
+            return;
+        }
         if let Some(external_paths) = self.external_paths_from_system_clipboard(cx) {
             let target_entry_id = self
                 .selection
@@ -4571,6 +4577,9 @@ impl ProjectPanel {
     }
 
     fn has_pasteable_content(&self, cx: &App) -> bool {
+        if self.vega_can_paste(cx) {
+            return true;
+        }
         if self
             .clipboard
             .as_ref()
