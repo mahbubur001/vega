@@ -10,6 +10,7 @@ mod open_url_modal;
 mod quick_action_bar;
 pub mod remote_debug;
 pub mod telemetry_log;
+pub mod vega_platform;
 #[cfg(all(target_os = "macos", feature = "visual-tests"))]
 pub mod visual_tests;
 #[cfg(target_os = "windows")]
@@ -898,8 +899,7 @@ async fn initialize_agent_panel(
             workspace
                 .register_action(agent_ui::AgentPanel::toggle_focus)
                 .register_action(agent_ui::AgentPanel::focus)
-                .register_action(agent_ui::AgentPanel::toggle)
-                .register_action(agent_ui::InlineAssistant::inline_assist);
+                .register_action(agent_ui::AgentPanel::toggle);
         }
     })?;
 
@@ -2425,7 +2425,6 @@ const AI_ACTION_NAMESPACES: &[&str] = &[
     "agent::",
     "assistant::",
     "edit_prediction::",
-    "inline_assistant::",
     "zeta::",
 ];
 
@@ -2925,7 +2924,6 @@ mod tests {
     use languages::{markdown_lang, rust_lang};
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
-    use prompt_store::PromptBuilder;
     use remote::RemoteClient;
     use remote_server::{HeadlessAppState, HeadlessProject};
     use semver::Version;
@@ -6368,7 +6366,6 @@ mod tests {
                 "highlights_tree_view",
                 "icon_theme_selector",
                 "image_viewer",
-                "inline_assistant",
                 "journal",
                 "keymap_editor",
                 "keystroke_input",
@@ -6632,7 +6629,6 @@ mod tests {
             language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
             web_search::init(cx);
             web_search_providers::init(app_state.client.clone(), app_state.user_store.clone(), cx);
-            let prompt_builder = PromptBuilder::load(app_state.fs.clone(), false, cx);
             project::AgentRegistryStore::init_global(
                 cx,
                 app_state.fs.clone(),
@@ -6640,7 +6636,6 @@ mod tests {
             );
             agent_ui::init(
                 app_state.fs.clone(),
-                prompt_builder,
                 app_state.languages.clone(),
                 true,
                 false,
@@ -6920,8 +6915,6 @@ mod tests {
     async fn test_disable_ai_filters_keybindings(cx: &mut gpui::TestAppContext) {
         let _app_state = init_keymap_test(cx);
 
-        // With AI enabled, the default keymap should include the assistant
-        // bindings that intercept e.g. ctrl-enter in the editor.
         cx.update(load_default_keymap);
         cx.update(|cx| {
             let keymap = cx.key_bindings();
@@ -6959,11 +6952,8 @@ mod tests {
         });
 
         // User-defined bindings to AI actions should also be filtered.
-        let user_binding = KeyBinding::new(
-            "ctrl-enter",
-            zed_actions::assistant::InlineAssist { prompt: None },
-            None,
-        );
+        let user_binding =
+            KeyBinding::new("ctrl-enter", zed_actions::agent::AddSelectionToThread, None);
         cx.update(|cx| reload_keymaps(cx, vec![user_binding]));
         cx.update(|cx| {
             let keymap = cx.key_bindings();

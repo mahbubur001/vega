@@ -1347,14 +1347,6 @@ impl ConversationView {
             cx,
         );
         self.set_server_state(state, cx);
-
-        if let Some(view) = self.root_thread_view() {
-            view.update(cx, |this, cx| {
-                this.message_editor.update(cx, |editor, cx| {
-                    editor.set_session_capabilities(this.session_capabilities.clone(), cx);
-                });
-            });
-        }
     }
 
     fn initial_state(
@@ -12217,7 +12209,6 @@ pub(crate) mod tests {
             agent_panel::init(cx);
             release_channel::init(semver::Version::new(0, 0, 0), cx);
             cx.set_app_identity("dev.zed.Zed", "Zed");
-            prompt_store::init(cx)
         });
     }
 

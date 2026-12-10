@@ -43,7 +43,6 @@ use gpui_tokio::Tokio;
 use language::LanguageRegistry;
 use onboarding::{FIRST_OPEN, show_onboarding_view};
 use project_panel::ProjectPanel;
-use prompt_store::PromptBuilder;
 use remote::RemoteConnectionOptions;
 use reqwest_client::ReqwestClient;
 
@@ -92,7 +91,8 @@ use crate::zed::{CrashHandler, OpenRequestKind, eager_load_active_theme_and_icon
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn build_application() -> Application {
-    let platform = gpui_platform::current_platform(false);
+    // VEGA: send zed.dev docs links to VEGA's docs.
+    let platform = zed::vega_platform::VegaPlatform::wrap(gpui_platform::current_platform(false));
     if std::env::var("ZED_EXPERIMENTAL_A11Y").as_deref() == Ok("1") {
         Application::with_platform(platform)
     } else {
@@ -498,10 +498,6 @@ fn main() {
         zed_actions::init();
 
         release_channel::init(app_version, cx);
-        // VEGA: send zed.dev docs links to VEGA's docs.
-        cx.set_global(gpui::OpenUrlRewriter(
-            release_channel::vega_docs::rewrite_docs_url,
-        ));
         let release_channel = ReleaseChannel::global(cx);
         cx.set_app_identity(release_channel.app_id(), release_channel.display_name());
         gpui_tokio::init(cx);
@@ -702,7 +698,6 @@ fn main() {
         web_search_providers::init(app_state.client.clone(), app_state.user_store.clone(), cx);
         snippet_provider::init(cx);
         edit_prediction_registry::init(app_state.client.clone(), app_state.user_store.clone(), cx);
-        let prompt_builder = PromptBuilder::load(app_state.fs.clone(), stdout_is_a_pty(), cx);
         project::AgentRegistryStore::init_global(
             cx,
             app_state.fs.clone(),
@@ -710,7 +705,6 @@ fn main() {
         );
         agent_ui::init(
             app_state.fs.clone(),
-            prompt_builder,
             app_state.languages.clone(),
             is_new_install,
             false,
