@@ -4,6 +4,7 @@
 
 mod clipboard;
 mod deployment_window;
+mod folder_picker;
 mod paste_progress;
 mod permissions_modal;
 mod prompter;

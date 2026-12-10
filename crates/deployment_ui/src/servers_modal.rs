@@ -35,6 +35,7 @@ use util::ResultExt as _;
 use workspace::ModalView;
 
 use crate::dialog;
+use crate::folder_picker::{FolderPickerEvent, RemoteFolderPicker};
 
 /// The server types offered when adding a server, in PhpStorm's order.
 const ADDABLE_TYPES: [ServerType; 8] = [
@@ -214,6 +215,12 @@ struct Form {
     max_connections: Entity<InputField>,
 }
 
+struct FolderPickerState {
+    server_id: String,
+    picker: Entity<RemoteFolderPicker>,
+    _subscription: gpui::Subscription,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Connection,
@@ -261,6 +268,9 @@ pub(crate) struct ServersModal {
     options_form: Option<OptionsForm>,
     /// Engine for Test Connection and Autodetect (see [`Self::test_engine`]).
     tester: Option<Arc<Engine>>,
+    /// The Deployment path picker, for a mapping of a server (shown in place
+    /// of the Mappings tab).
+    folder_picker: Option<FolderPickerState>,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
     _tasks: Vec<Task<()>>,
@@ -295,6 +305,7 @@ impl ServersModal {
             showing_options: false,
             options_form: None,
             tester: None,
+            folder_picker: None,
             error: None,
             focus_handle: cx.focus_handle(),
             _tasks: Vec::new(),
@@ -417,6 +428,54 @@ impl ServersModal {
         if url.starts_with("http://") || url.starts_with("https://") {
             cx.open_url(url.trim());
         }
+    }
+
+    /// Opens the server folder picker for the deployment path of mapping `index`.
+    fn browse_deployment_path(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_form(cx);
+        let Some(server) = self.selected_server().cloned() else {
+            return;
+        };
+        let Some(current) = self
+            .form
+            .as_ref()
+            .and_then(|form| form.mappings.get(index))
+            .map(|[_, remote, _]| remote.read(cx).text(cx))
+        else {
+            return;
+        };
+        let password = self.take_password(cx);
+        let engine = self.test_engine(cx);
+        let credentials = self.credentials.clone();
+        let server_id = server.id.clone();
+        let picker = cx.new(|cx| {
+            RemoteFolderPicker::new(engine, server, password, credentials, current.trim(), cx)
+        });
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            move |this, _, event: &FolderPickerEvent, window, cx| {
+                if let FolderPickerEvent::Chosen(path) = event
+                    && let Some([_, remote, _]) =
+                        this.form.as_ref().and_then(|form| form.mappings.get(index))
+                {
+                    remote.update(cx, |field, cx| field.set_text(path, window, cx));
+                }
+                this.folder_picker = None;
+                cx.notify();
+            },
+        );
+        self.folder_picker = Some(FolderPickerState {
+            server_id,
+            picker,
+            _subscription: subscription,
+        });
+        cx.notify();
     }
 
     /// Picks the local folder of mapping `index` (stored relative to the project).
@@ -1753,6 +1812,11 @@ impl ServersModal {
 
     fn render_mappings(&self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let server = self.selected_server();
+        if let Some(state) = &self.folder_picker
+            && server.is_some_and(|server| server.id == state.server_id)
+        {
+            return div().pt_3().child(state.picker.clone()).into_any_element();
+        }
         let root = server
             .map(|server| server.root_path.clone())
             .filter(|root| !root.is_empty())
@@ -1800,7 +1864,20 @@ impl ServersModal {
                                     })),
                             ),
                     ))
-                    .child(field_row("Deployment path:", remote.clone()))
+                    .child(field_row(
+                        "Deployment path:",
+                        h_flex()
+                            .gap_1()
+                            .child(div().flex_1().child(remote.clone()))
+                            .child(
+                                IconButton::new(("browse-remote", index), IconName::Folder)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text("Choose Server Folder…"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.browse_deployment_path(index, window, cx)
+                                    })),
+                            ),
+                    ))
                     .child(field_row("Web path:", web.clone()))
             }))
             .child(

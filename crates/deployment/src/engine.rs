@@ -23,8 +23,10 @@ use crate::state::StateCache;
 use crate::sync::{CompareMode, CompareRequest, SyncAction, SyncItem};
 use crate::with_client;
 
+mod browse;
 mod paste;
 
+pub use browse::FolderBrowser;
 pub use paste::{PasteFailure, PasteProgress, PasteState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

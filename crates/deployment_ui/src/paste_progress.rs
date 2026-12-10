@@ -749,7 +749,10 @@ mod tests {
 
     #[test]
     fn shows_the_end_of_paths() {
-        assert_eq!(short_path("/var/www/api/vendor/Client.php"), "vendor/Client.php");
+        assert_eq!(
+            short_path("/var/www/api/vendor/Client.php"),
+            "vendor/Client.php"
+        );
         assert_eq!(short_path("C:\\site\\img\\hero.png"), "img/hero.png");
         assert_eq!(short_path("index.html"), "index.html");
     }
