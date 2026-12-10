@@ -575,3 +575,13 @@ async fn reloading_the_config_tells_watchers() {
     f.engine.reload_config();
     assert!(changes.has_changed().unwrap());
 }
+
+#[tokio::test]
+async fn remote_host_starts_at_the_root_path_not_the_mapping() {
+    let f = fixture(|_, _| {});
+    // The fixture maps the project to "/www" under the root path.
+    assert_eq!(
+        f.engine.remote_start("local").unwrap(),
+        deployment::mapper::norm_remote(&slash(&f.remote))
+    );
+}

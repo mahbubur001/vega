@@ -1079,20 +1079,14 @@ impl Engine {
         Ok(items)
     }
 
-    /// The directory Remote Host starts in: the first mapping's remote root, else the root path.
+    /// The directory Remote Host starts in: the server's root path ("/" when
+    /// empty), like PhpStorm. Mapped folders are found by browsing from there.
     pub fn remote_start(&self, server_id: &str) -> Result<String> {
         let t = self.target_by_id(server_id)?;
-        Ok(t.mapper
-            .remote_roots()
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| {
-                if t.server.root_path.is_empty() {
-                    "/".into()
-                } else {
-                    t.server.root_path.clone()
-                }
-            }))
+        Ok(match t.server.root_path.trim() {
+            "" => "/".into(),
+            root => crate::mapper::norm_remote(root),
+        })
     }
 
     pub async fn remote_stat(
