@@ -23,6 +23,8 @@ impl ContextMenu {
             {
                 entry.icon = Some(icon);
                 entry.icon_color = Some(color);
+                // Before the label, PhpStorm-style (`action` entries default to after it).
+                entry.icon_position = IconPosition::Start;
             }
         }
         self
