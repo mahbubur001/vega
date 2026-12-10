@@ -1705,15 +1705,30 @@ impl RemoteHostPanel {
                             .color(Color::Muted)
                         })
                 });
+                // A mapping's deployment folder: bold green, green icon, and the
+                // project folder it maps to.
+                let mapping_root = mapped
+                    && options.highlight_mappings
+                    && mapping_roots.contains(&row.path)
+                    && !excluded;
+                let mapped_to = item
+                    .filter(|_| mapping_root)
+                    .and_then(|item| item.local.as_ref())
+                    .and_then(|local| local.file_name())
+                    .map(|name| name.to_string_lossy().into_owned());
                 let color = if excluded || cut_paths.contains(&row.path) {
                     Color::Disabled
                 } else if is_symlink && options.highlight_symlinks {
                     Color::Accent
-                } else if mapped && options.highlight_mappings && mapping_roots.contains(&row.path)
-                {
+                } else if mapping_root {
                     Color::Created
                 } else {
                     Color::Default
+                };
+                let icon = if mapping_root {
+                    icon.color(Color::Created)
+                } else {
+                    icon
                 };
                 let paste_status = choice_for_status.as_ref().and_then(|choice| {
                     paste_progress::remote_row_status(&choice.engine, &choice.id, &row.path, cx)
@@ -1750,7 +1765,33 @@ impl RemoteHostPanel {
                             .h_6()
                             .gap_1p5()
                             .min_w_0()
-                            .child(Label::new(row.name.clone()).color(color).truncate())
+                            .child(
+                                Label::new(row.name.clone())
+                                    .color(color)
+                                    .when(mapping_root, |label| {
+                                        label.weight(gpui::FontWeight::SEMIBOLD)
+                                    })
+                                    .truncate(),
+                            )
+                            .when_some(mapped_to, |row, local| {
+                                row.child(
+                                    div()
+                                        .id("mapped-to")
+                                        .flex_none()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(cx.theme().status().created_background)
+                                        .child(
+                                            Label::new(format!("↔ {local}"))
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Created)
+                                                .single_line(),
+                                        )
+                                        .tooltip(Tooltip::text(
+                                            "Deployment path: mapped to this project folder",
+                                        )),
+                                )
+                            })
                             .when(is_root, |row| {
                                 row.child(
                                     Label::new(server_address.clone())
