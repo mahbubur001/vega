@@ -563,3 +563,15 @@ async fn a_cancelled_paste_stops_and_never_moves() {
         "a cancelled move keeps the source"
     );
 }
+
+#[tokio::test]
+async fn reloading_the_config_tells_watchers() {
+    let f = fixture(|_, _| {});
+    let mut changes = f.engine.watch_config();
+    assert!(!changes.has_changed().unwrap());
+    f.engine.reload_config();
+    assert!(changes.has_changed().unwrap());
+    changes.mark_unchanged();
+    f.engine.reload_config();
+    assert!(changes.has_changed().unwrap());
+}

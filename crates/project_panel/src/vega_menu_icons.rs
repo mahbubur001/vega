@@ -1,12 +1,13 @@
 //! VEGA: icons in the project panel's context menu, like Remote Host's.
 
 use gpui::Action;
-use ui::IconName;
+use ui::{Color, IconName};
 
 use crate::*;
 
-/// The icon shown next to a project panel menu entry for `action`.
-pub(crate) fn icon_for_action(action: &dyn Action) -> Option<IconName> {
+/// The icon (and its color) shown next to a project panel menu entry for
+/// `action`. Most are muted; a few are colored, as in PhpStorm.
+pub(crate) fn icon_for_action(action: &dyn Action) -> Option<(IconName, Color)> {
     let action = action.as_any();
     let icon = if action.is::<NewFile>() {
         IconName::Plus
@@ -70,5 +71,12 @@ pub(crate) fn icon_for_action(action: &dyn Action) -> Option<IconName> {
     } else {
         return None;
     };
-    Some(icon)
+    let color = match icon {
+        IconName::Scissors | IconName::Diff | IconName::Link => Color::Accent,
+        IconName::Paperclip | IconName::FolderAdd | IconName::FolderOpen => Color::Warning,
+        IconName::Trash | IconName::Delete => Color::Error,
+        IconName::Terminal | IconName::Undo | IconName::Download => Color::Success,
+        _ => Color::Muted,
+    };
+    Some((icon, color))
 }

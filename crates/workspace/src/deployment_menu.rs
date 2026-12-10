@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use gpui::{Action, App, FocusHandle};
-use ui::{ContextMenu, FluentBuilder as _, IconName};
+use ui::{Color, ContextMenu, FluentBuilder as _, IconName};
 use zed_actions::deployment;
 
 pub trait DeploymentMenuExt: Sized {
@@ -30,9 +30,10 @@ impl DeploymentMenuExt for ContextMenu {
     ) -> Self {
         let configured = path.is_some_and(|path| deployment::is_configured(path, cx));
         self.when(configured, |menu| {
-            menu.separator().submenu_with_icon(
+            menu.separator().submenu_with_colored_icon(
                 deployment::MENU_LABEL,
                 IconName::Server,
+                Color::Accent,
                 move |menu, _, _| {
                     let menu = match &focus {
                         Some(focus) => menu.context(focus.clone()),
@@ -52,7 +53,7 @@ impl DeploymentMenuExt for ContextMenu {
 }
 
 /// The icon shown next to a "Deployment" submenu entry for `action`.
-fn deployment_icon(action: &dyn Action) -> Option<IconName> {
+fn deployment_icon(action: &dyn Action) -> Option<(IconName, Color)> {
     let action = action.as_any();
     let icon = if action.is::<deployment::UploadToDefaultServer>()
         || action.is::<deployment::UploadTo>()
@@ -77,7 +78,11 @@ fn deployment_icon(action: &dyn Action) -> Option<IconName> {
     } else {
         return None;
     };
-    Some(icon)
+    let color = match icon {
+        IconName::ArrowUp | IconName::Download => Color::Accent,
+        _ => Color::Muted,
+    };
+    Some((icon, color))
 }
 
 #[cfg(test)]

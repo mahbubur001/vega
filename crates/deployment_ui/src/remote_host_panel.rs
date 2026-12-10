@@ -2150,8 +2150,23 @@ fn menu_entry(
             window.dispatch_action(dispatch.boxed_clone(), cx);
         });
     match icon {
-        Some(icon) => entry.icon(icon).icon_position(IconPosition::Start),
+        Some(icon) => entry
+            .icon(icon)
+            .icon_color(menu_icon_color(icon))
+            .icon_position(IconPosition::Start),
         None => entry,
+    }
+}
+
+/// Colors like the project panel's menu (`project_panel::vega_menu_icons`):
+/// mostly muted, a few colored, as in PhpStorm.
+fn menu_icon_color(icon: IconName) -> Color {
+    match icon {
+        IconName::Scissors | IconName::Diff | IconName::Link | IconName::ArrowUp => Color::Accent,
+        IconName::Paperclip | IconName::FolderAdd | IconName::FolderOpen => Color::Warning,
+        IconName::Trash | IconName::Delete => Color::Error,
+        IconName::Download | IconName::Terminal => Color::Success,
+        _ => Color::Muted,
     }
 }
 

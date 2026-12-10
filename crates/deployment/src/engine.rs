@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::config::{AutoUpload, ConfigStore, OverwriteCheck, ResolvedServer, Server, ServerType};
 use crate::credentials::Credentials;
@@ -187,6 +187,8 @@ pub struct Engine {
     recent_saves: Mutex<HashMap<PathBuf, Instant>>,
     edits: Mutex<HashMap<PathBuf, RemoteEdit>>,
     log: broadcast::Sender<LogLine>,
+    /// Bumped each time the config is reloaded from disk.
+    config_revision: watch::Sender<u64>,
 }
 
 fn edits_dir(root: &Path) -> PathBuf {
@@ -241,6 +243,7 @@ impl Engine {
                 recent_saves: Mutex::default(),
                 edits: Mutex::new(edits),
                 log: broadcast::channel(512).0,
+                config_revision: watch::channel(0).0,
             }
         });
         let weak = Arc::downgrade(&engine);
@@ -276,6 +279,13 @@ impl Engine {
 
     pub fn reload_config(self: &Arc<Self>) {
         self.config_mut().reload();
+        self.config_revision.send_modify(|revision| *revision += 1);
+    }
+
+    /// Changes each time the config (servers, mappings, options) is reloaded,
+    /// so views showing results computed with it can recompute.
+    pub fn watch_config(&self) -> watch::Receiver<u64> {
+        self.config_revision.subscribe()
     }
 
     pub fn settings(&self) -> EngineSettings {

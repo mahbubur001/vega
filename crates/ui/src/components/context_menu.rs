@@ -1808,6 +1808,10 @@ impl ContextMenu {
                             .child(
                                 h_flex()
                                     .gap_1p5()
+                                    // VEGA: keep labels in one column when other entries have icons.
+                                    .when(icon.is_none() && self.vega_icon_column(), |this| {
+                                        this.child(div().flex_none().size(IconSize::Small.rems()))
+                                    })
                                     .when_some(*icon, |this, icon_name| {
                                         this.child(
                                             Icon::new(icon_name).size(IconSize::Small).color(
@@ -2021,9 +2025,13 @@ impl ContextMenu {
                 })
                 .into_any_element()
         } else {
-            Label::new(label.clone())
-                .color(label_color)
-                .truncate()
+            h_flex()
+                .gap_1p5()
+                // VEGA: keep labels in one column when other entries have icons.
+                .when(toggle.is_none() && self.vega_icon_column(), |flex| {
+                    flex.child(div().flex_none().size(icon_size.rems()))
+                })
+                .child(Label::new(label.clone()).color(label_color).truncate())
                 .into_any_element()
         };
 

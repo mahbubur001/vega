@@ -10,7 +10,9 @@ use deployment::credentials::Credentials;
 use deployment::engine::{Engine, FolderBrowser};
 use gpui::{ClickEvent, Context, EventEmitter, ScrollHandle, SharedString, Task, Window};
 use gpui_tokio::Tokio;
-use ui::{CommonAnimationExt as _, ListItem, ListItemSpacing, prelude::*};
+use ui::{CommonAnimationExt as _, ListItem, ListItemSpacing, Tooltip, prelude::*};
+
+use crate::dialog;
 
 use crate::remote_host_panel::remote_join;
 
@@ -211,6 +213,9 @@ impl RemoteFolderPicker {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
+        if self.browser.is_none() {
+            return;
+        }
         cx.emit(FolderPickerEvent::Chosen(self.relative()));
     }
 
@@ -357,6 +362,14 @@ impl Render for RemoteFolderPicker {
             .child(
                 h_flex()
                     .gap_2()
+                    .child(
+                        IconButton::new("folder-picker-back-arrow", IconName::ArrowLeft)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Back to Mappings"))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(FolderPickerEvent::Cancelled)),
+                            ),
+                    )
                     .child(Label::new("Choose Deployment Path"))
                     .child(
                         Label::new(self.server_name.clone())
@@ -384,26 +397,25 @@ impl Render for RemoteFolderPicker {
                 picker.child(Label::new(error).size(LabelSize::Small).color(Color::Error))
             })
             .child(
-                Label::new(format!(
-                    "Folders under the root path ({}). Double-click opens a folder.",
-                    self.root
-                ))
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-            )
-            .child(
                 h_flex()
                     .gap_2()
-                    .justify_end()
                     .child(
-                        Button::new("folder-picker-cancel", "Cancel").on_click(
+                        div().flex_1().min_w_0().child(
+                            Label::new(format!(
+                                "Folders under the root path ({}). Double-click opens a folder.",
+                                self.root
+                            ))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        ),
+                    )
+                    .child(
+                        dialog::secondary_button("folder-picker-back", "Back", cx).on_click(
                             cx.listener(|_, _, _, cx| cx.emit(FolderPickerEvent::Cancelled)),
                         ),
                     )
                     .child(
-                        Button::new("folder-picker-ok", "OK")
-                            .style(ButtonStyle::Filled)
-                            .disabled(self.browser.is_none())
+                        dialog::secondary_button("folder-picker-use", "Use This Folder", cx)
                             .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
                     ),
             )

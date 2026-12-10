@@ -263,6 +263,7 @@ pub(crate) struct SyncView {
     _task: Option<Task<()>>,
     _diff_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+    _config_watch: Option<Task<()>>,
 }
 
 impl SyncView {
@@ -333,7 +334,21 @@ impl SyncView {
             _task: None,
             _diff_task: None,
             _subscriptions: vec![filter_subscription],
+            _config_watch: None,
         };
+        // Compare again when the servers or mappings change (e.g. a new
+        // deployment path), so the list never shows the old pairing.
+        let mut changes = this.engine.watch_config();
+        this._config_watch = Some(cx.spawn_in(window, async move |this, cx| {
+            while changes.changed().await.is_ok() {
+                if this
+                    .update_in(cx, |this, window, cx| this.compare(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
         this.compare(window, cx);
         this
     }
