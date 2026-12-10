@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-10 (upstream merged: GPUI is now an external crate; Remote Host ⇄ project copy and paste). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-10, end of day (upstream merged with GPUI now external; Remote Host ⇄ project copy/paste with progress; Deployment path picker; PhpStorm-style menus). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -131,7 +131,15 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 ## Next tasks, in order
 
-**Start here next session:** the owner tries `/Applications/VEGA Preview.app` (see "Local beta" above). Then the owner's checks of 2026-12-08 (PhpStorm shortcuts, Claude Code Accept, cursor on save, Scratches section, language picker, terminal icons) and the extension decision (keep Zed's registry / turn it off / own catalogue; the log still shows `Invalid gzip header`).
+**Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
+1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.
+2. Deployment › Mappings › folder button next to Deployment path (picker with Back / Use This Folder).
+3. Right-click menus: icons on the left in one column, a few colored; Deployment submenu icons.
+4. Sync tab re-compares after Apply/OK in the Servers dialog (mapping now `/domains/radiustheme.net/public_html/test-md`).
+5. Remote Host opens at the root path, and the mapped folder is bold green with the "↔ vega-merge-test" tag.
+Known gaps: Retry in the Transfers panel does not work for paste tasks (it retries as a mapped download/upload); use the card's Retry Failed. `VEGA Preview.app` in /Applications is older than all of this; `script/vega-release-app --install` rebuilds it (full build, `target/release` was deleted).
+
+**Before 2026-12-10:** the owner tries `/Applications/VEGA Preview.app` (see "Local beta" above). Then the owner's checks of 2026-12-08 (PhpStorm shortcuts, Claude Code Accept, cursor on save, Scratches section, language picker, terminal icons) and the extension decision (keep Zed's registry / turn it off / own catalogue; the log still shows `Invalid gzip header`).
 
 **On a new computer:**
 1. Set up with the steps at the top, then `script/vega-dev-app --build ~/some/php/project`.
