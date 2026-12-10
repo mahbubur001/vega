@@ -355,7 +355,7 @@ impl ServersModal {
         };
         let password = self.take_password(cx);
         let credentials = self.credentials.clone();
-        let engine = self.test_engine();
+        let engine = self.test_engine(cx);
         let detect = Tokio::spawn(cx, async move {
             if let Some((account, password)) = password {
                 credentials.set(&account, &password, false).await;
@@ -729,7 +729,7 @@ impl ServersModal {
         };
         let password = self.take_password(cx);
         let credentials = self.credentials.clone();
-        let engine = self.test_engine();
+        let engine = self.test_engine(cx);
         self.test_results = None;
         let task = Tokio::spawn(cx, async move {
             if let Some((account, password)) = password {
@@ -752,7 +752,7 @@ impl ServersModal {
     /// The engine that tests connections and detects the root path. In the
     /// Deployment window it is a separate engine whose questions (passwords,
     /// host keys) are asked in that window.
-    fn test_engine(&mut self) -> Arc<Engine> {
+    fn test_engine(&mut self, cx: &App) -> Arc<Engine> {
         if !self.hosted
             && let Some(engine) = &self.engine
         {
@@ -760,6 +760,8 @@ impl ServersModal {
         }
         self.tester
             .get_or_insert_with(|| {
+                // `Engine::new` starts its housekeeping task with `tokio::spawn`.
+                let _runtime = Tokio::handle(cx).enter();
                 Engine::new(&self.root, self.prompter.clone(), self.credentials.clone())
             })
             .clone()
