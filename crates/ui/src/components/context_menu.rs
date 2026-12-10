@@ -22,6 +22,7 @@ use theme::BufferLineHeight;
 use web_time::Instant;
 
 mod preview;
+mod vega_icons;
 
 const CONTEXT_MENU_MIN_WIDTH: Pixels = px(200.);
 

@@ -1445,9 +1445,16 @@ impl RemoteHostPanel {
             let menu = menu.context(focus_handle.clone());
             let Some(row) = row else {
                 return new_submenu(menu)
-                    .item(entry("Upload Here…", None, Box::new(UploadHere)))
+                    .item(entry(
+                        "Upload Here…",
+                        Some(IconName::ArrowUp),
+                        Box::new(UploadHere),
+                    ))
                     .separator()
-                    .item(entry("Paste", None, Box::new(Paste)).disabled(!can_paste))
+                    .item(
+                        entry("Paste", Some(IconName::Paperclip), Box::new(Paste))
+                            .disabled(!can_paste),
+                    )
                     .separator()
                     .item(entry(
                         "Refresh",
@@ -1463,12 +1470,16 @@ impl RemoteHostPanel {
                         Box::new(EditRemoteFile),
                     ))
                     .when(mapped, |menu| {
-                        menu.item(entry("Edit Local File", None, Box::new(EditLocalFile)))
-                            .item(entry(
-                                "Compare with Local Version",
-                                Some(IconName::Diff),
-                                Box::new(CompareWithLocal),
-                            ))
+                        menu.item(entry(
+                            "Edit Local File",
+                            Some(IconName::FileCode),
+                            Box::new(EditLocalFile),
+                        ))
+                        .item(entry(
+                            "Compare with Local Version",
+                            Some(IconName::Diff),
+                            Box::new(CompareWithLocal),
+                        ))
                     })
                 })
                 .when(row.is_dir && mapped, |menu| {
@@ -1486,7 +1497,11 @@ impl RemoteHostPanel {
                         Box::new(DownloadToProject),
                     ))
                 })
-                .item(entry("Upload Here…", None, Box::new(UploadHere)))
+                .item(entry(
+                    "Upload Here…",
+                    Some(IconName::ArrowUp),
+                    Box::new(UploadHere),
+                ))
                 .separator();
             new_submenu(menu)
                 .item(entry(
@@ -1494,13 +1509,23 @@ impl RemoteHostPanel {
                     Some(IconName::Lock),
                     Box::new(ChangePermissions),
                 ))
-                .item(entry("Rename…", None, Box::new(Rename)))
+                .item(entry(
+                    "Rename…",
+                    Some(IconName::CursorIBeam),
+                    Box::new(Rename),
+                ))
                 .item(entry("Delete…", Some(IconName::Trash), Box::new(Delete)))
                 .separator()
                 .item(entry("Cut", Some(IconName::Scissors), Box::new(Cut)))
                 .item(entry("Copy", Some(IconName::Copy), Box::new(Copy)))
-                .item(entry("Paste", None, Box::new(Paste)).disabled(!can_paste))
-                .item(entry("Copy Absolute Path", None, Box::new(CopyPath)))
+                .item(
+                    entry("Paste", Some(IconName::Paperclip), Box::new(Paste)).disabled(!can_paste),
+                )
+                .item(entry(
+                    "Copy Absolute Path",
+                    Some(IconName::Link),
+                    Box::new(CopyPath),
+                ))
                 .separator()
                 .when(mapped, |menu| {
                     menu.item(entry(
@@ -1518,9 +1543,17 @@ impl RemoteHostPanel {
                 })
                 .map(|menu| {
                     if explicitly_excluded {
-                        menu.item(entry("Include Path", None, Box::new(ToggleExcluded)))
+                        menu.item(entry(
+                            "Include Path",
+                            Some(IconName::Eye),
+                            Box::new(ToggleExcluded),
+                        ))
                     } else if !excluded {
-                        menu.item(entry("Exclude Path", None, Box::new(ToggleExcluded)))
+                        menu.item(entry(
+                            "Exclude Path",
+                            Some(IconName::EyeOff),
+                            Box::new(ToggleExcluded),
+                        ))
                     } else {
                         menu
                     }

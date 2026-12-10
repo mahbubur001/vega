@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use gpui::{App, FocusHandle};
-use ui::{ContextMenu, FluentBuilder as _};
+use gpui::{Action, App, FocusHandle};
+use ui::{ContextMenu, FluentBuilder as _, IconName};
 use zed_actions::deployment;
 
 pub trait DeploymentMenuExt: Sized {
@@ -30,22 +30,54 @@ impl DeploymentMenuExt for ContextMenu {
     ) -> Self {
         let configured = path.is_some_and(|path| deployment::is_configured(path, cx));
         self.when(configured, |menu| {
-            menu.separator()
-                .submenu(deployment::MENU_LABEL, move |menu, _, _| {
+            menu.separator().submenu_with_icon(
+                deployment::MENU_LABEL,
+                IconName::Server,
+                move |menu, _, _| {
                     let menu = match &focus {
                         Some(focus) => menu.context(focus.clone()),
                         None => menu,
                     };
-                    deployment::menu_items(is_file).into_iter().fold(
-                        menu,
-                        |menu, item| match item {
+                    deployment::menu_items(is_file)
+                        .into_iter()
+                        .fold(menu, |menu, item| match item {
                             Some((label, action)) => menu.action(label, action),
                             None => menu.separator(),
-                        },
-                    )
-                })
+                        })
+                        .with_action_icons(deployment_icon)
+                },
+            )
         })
     }
+}
+
+/// The icon shown next to a "Deployment" submenu entry for `action`.
+fn deployment_icon(action: &dyn Action) -> Option<IconName> {
+    let action = action.as_any();
+    let icon = if action.is::<deployment::UploadToDefaultServer>()
+        || action.is::<deployment::UploadTo>()
+    {
+        IconName::ArrowUp
+    } else if action.is::<deployment::DownloadFromDefaultServer>()
+        || action.is::<deployment::DownloadFrom>()
+    {
+        IconName::Download
+    } else if action.is::<deployment::CompareWithDeployedVersion>()
+        || action.is::<deployment::CompareWithDeployedTo>()
+    {
+        IconName::Diff
+    } else if action.is::<deployment::SyncWithDeployed>()
+        || action.is::<deployment::SyncWithDeployedTo>()
+    {
+        IconName::ArrowRightLeft
+    } else if action.is::<deployment::EditRemoteFile>() {
+        IconName::Pencil
+    } else if action.is::<deployment::OpenDeploymentServers>() {
+        IconName::Settings
+    } else {
+        return None;
+    };
+    Some(icon)
 }
 
 #[cfg(test)]

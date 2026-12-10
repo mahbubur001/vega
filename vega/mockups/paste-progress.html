@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paste Progress Preview</title>
+<style>
+  /* Drawn in VEGA Dark. Proposal: what the user sees while a pasted file or
+     folder is copied between Remote Host and the project. */
+  :root {
+    color-scheme: dark;
+    --space: #0b0b1a;
+    --editor: #101018;
+    --surface: #151526;
+    --elevated: #1c1c33;
+    --line: #262640;
+    --hover: #272745;
+    --selected: #30305a;
+    --text: #e6e9ff;
+    --muted: #9294aa;
+    --faint: #6b6d85;
+    --accent: #c49bf2;
+    --ok: #4ade80;
+    --error: #f87171;
+    --new: #f59e0b;
+    --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--space); color: var(--text); font: 14px/1.5 var(--ui); padding: 28px 16px 48px; }
+  .page { max-width: 1080px; margin: 0 auto; display: grid; gap: 22px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  p { margin: 0; color: var(--muted); max-width: 72ch; }
+  p strong { color: var(--text); font-weight: 600; }
+  .new-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--new); vertical-align: 1px; margin-right: 4px; }
+
+  /* ---- controls ---- */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button, .play {
+    font: 500 12.5px var(--ui); color: var(--muted); background: var(--surface); border: 0;
+    padding: 7px 12px; cursor: pointer; transition: background-color 120ms ease, color 120ms ease;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover, .play:hover { background: var(--hover); color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+  .play { border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+  .play:active, .seg button:active { transform: scale(0.97); }
+  .label { font-size: 12px; color: var(--faint); }
+
+  /* ---- window ---- */
+  .window {
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--editor);
+    display: flex; flex-direction: column; height: 560px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    position: relative;
+  }
+  .titlebar {
+    background: var(--space); border-bottom: 1px solid var(--line); height: 34px; flex: none;
+    display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 12px; color: var(--muted);
+  }
+  .lights { display: flex; gap: 7px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; background: #3a3a55; display: block; }
+  .titlebar b { color: var(--text); font-weight: 600; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .panel {
+    width: 270px; flex: none; background: var(--surface); font-size: 12.5px;
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .panel.left { border-right: 1px solid var(--line); }
+  .panel.right { border-left: 1px solid var(--line); }
+  .panel header {
+    height: 30px; flex: none; display: flex; align-items: center; padding: 0 12px; gap: 6px;
+    font-size: 11.5px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line);
+  }
+  .editor { flex: 1; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+
+  .tree { list-style: none; margin: 0; padding: 6px 0; }
+  .row {
+    position: relative; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+    white-space: nowrap; color: var(--text);
+  }
+  .row .ico { width: 14px; text-align: center; color: var(--muted); flex: none; font-size: 11px; }
+  .row .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row .meta { margin-left: auto; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+  .row.d1 { padding-left: 26px; }
+  .row.d2 { padding-left: 42px; }
+  .row.d3 { padding-left: 58px; }
+  .row.selected { background: var(--selected); }
+  .row.copying .name { color: var(--muted); }
+
+  /* The pasted item's row: spinner, count, and a hairline progress bar. */
+  .incoming { display: none; }
+  .window[data-state="listing"] .incoming:not(.final),
+  .window[data-state="copying"] .incoming:not(.final),
+  .window[data-state="failed"] .incoming:not(.final),
+  .window[data-state="done"] .incoming.final { display: flex; }
+  .row .bar {
+    position: absolute; left: 26px; right: 10px; bottom: 1px; height: 2px; border-radius: 1px;
+    background: var(--line); overflow: hidden;
+  }
+  .row .bar i {
+    display: block; height: 100%; width: var(--p, 0%); background: var(--accent);
+    transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .row.d1 .bar { left: 26px; }
+  .row.d2 .bar { left: 42px; }
+  .row.d3 .bar { left: 58px; }
+  .window[data-state="listing"] .row .bar i {
+    width: 30%; animation: indeterminate 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  .window[data-state="failed"] .row .bar i { background: var(--error); }
+  .window[data-state="done"] .row .bar { display: none; }
+  @keyframes indeterminate { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+  .spin {
+    width: 11px; height: 11px; border-radius: 50%; flex: none;
+    border: 1.5px solid var(--line); border-top-color: var(--accent);
+    animation: spin 700ms linear infinite;
+  }
+  .window[data-state="failed"] .spin, .window[data-state="done"] .spin { display: none; }
+  .warn { display: none; color: var(--error); font-size: 12px; flex: none; }
+  .window[data-state="failed"] .warn { display: inline; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---- progress toast (bottom right, above the status bar) ---- */
+  .toast {
+    position: absolute; right: 14px; bottom: 40px; width: 340px;
+    background: var(--elevated); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); padding: 12px 14px; font-size: 12.5px;
+    opacity: 0; transform: translateY(8px) scale(0.98); pointer-events: none;
+    transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .window:not([data-state="idle"]) .toast { opacity: 1; transform: none; pointer-events: auto; }
+  .toast .top { display: flex; align-items: center; gap: 8px; }
+  .toast .title { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast .x { margin-left: auto; color: var(--faint); cursor: pointer; padding: 0 2px; }
+  .toast .sub { color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .toast .file { color: var(--faint); font-family: var(--mono); font-size: 11px; margin-top: 6px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast .track { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 10px; }
+  .toast .track i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent);
+    transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .window[data-state="listing"] .toast .track i { width: 30%; animation: indeterminate 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
+  .window[data-state="done"] .toast .track i { width: 100%; background: var(--ok); }
+  .window[data-state="failed"] .toast .track i { background: var(--error); }
+  .toast .actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; }
+  .btn {
+    font: 500 12px var(--ui); color: var(--text); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; transition: background-color 120ms ease;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--selected); }
+  .state-only { display: none; }
+  .window[data-state="listing"] .s-listing,
+  .window[data-state="copying"] .s-copying,
+  .window[data-state="done"] .s-done,
+  .window[data-state="failed"] .s-failed { display: revert; }
+  .toast .ok { color: var(--ok); }
+  .toast .bad { color: var(--error); }
+
+  /* ---- status bar ---- */
+  .statusbar {
+    height: 28px; flex: none; border-top: 1px solid var(--line); background: var(--space);
+    display: flex; align-items: center; gap: 14px; padding: 0 12px; font-size: 11.5px; color: var(--muted);
+  }
+  .statusbar .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .mini { width: 60px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .mini i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1); }
+
+  .window:not([data-state="idle"]):not([data-state="done"]):not([data-state="failed"]) .idle-status { display: none; }
+  .statusbar .spin { width: 10px; height: 10px; }
+  .statusbar .busy { display: flex; align-items: center; gap: 6px; }
+  .window[data-state="idle"] .statusbar .busy,
+  .window[data-state="done"] .statusbar .busy,
+  .window[data-state="failed"] .statusbar .busy { display: none; }
+
+  /* ---- notes ---- */
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .note { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .note h3 { margin: 0 0 6px; font-size: 13.5px; }
+  .note p { font-size: 12.5px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spin, .row .bar i, .toast .track i { animation: none !important; }
+    .toast { transition: opacity 150ms ease; transform: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Paste progress</h1>
+    <p>Proposal for what you see while pasted files or folders are copied between <strong>Remote Host</strong> and the project (both ways). Three things <span class="new-dot"></span>are new:
+      the pasted item shows up <strong>right away</strong> in the target folder with a spinner and a thin progress bar,
+      a <strong>progress card</strong> (bottom right) says what is happening and can cancel,
+      and the status bar shows the count. Press <strong>Play</strong> to watch a folder paste from start to finish.</p>
+  </header>
+
+  <div class="controls">
+    <button class="play" id="play">▶ Play</button>
+    <span class="label">or pick a moment:</span>
+    <div class="seg" id="states">
+      <button data-state="idle">Before paste</button>
+      <button data-state="listing">Finding files</button>
+      <button data-state="copying" aria-pressed="true">Copying</button>
+      <button data-state="done">Done</button>
+      <button data-state="failed">Failed</button>
+    </div>
+    <div class="seg" id="direction">
+      <button data-dir="down" aria-pressed="true">Server → project</button>
+      <button data-dir="up">Project → server</button>
+    </div>
+  </div>
+
+  <div class="window" id="win" data-state="copying" data-dir="down">
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><b>vega-merge-test</b></div>
+    <div class="body">
+      <!-- project panel -->
+      <div class="panel left">
+        <header>PROJECT</header>
+        <ul class="tree" id="project-tree"></ul>
+      </div>
+      <div class="editor">index.html</div>
+      <!-- remote host -->
+      <div class="panel right">
+        <header>REMOTE HOST · new-ftp-server</header>
+        <ul class="tree" id="remote-tree"></ul>
+      </div>
+    </div>
+    <div class="statusbar">
+      <span>main</span>
+      <div class="right">
+        <span class="busy">
+          <span class="spin"></span><span id="sb-text">↓ 34 / 120</span><span class="mini"><i id="sb-bar"></i></span>
+        </span>
+        <span class="idle-status">⇅ new-ftp-server</span>
+      </div>
+    </div>
+
+    <!-- progress card -->
+    <div class="toast" role="status" aria-live="polite">
+      <div class="top">
+        <span class="spin s-listing state-only"></span>
+        <span class="spin s-copying state-only"></span>
+        <span class="ok s-done state-only">✓</span>
+        <span class="bad s-failed state-only">!</span>
+        <span class="title" id="t-title">Copying api to vega-merge-test</span>
+        <span class="x" title="Hide (keeps copying)">✕</span>
+      </div>
+      <div class="sub s-listing state-only" id="t-listing">Finding files… 14 folders, 58 files so far</div>
+      <div class="sub s-copying state-only" id="t-copying">34 of 120 files · 1.2 MB of 4.8 MB · about 20 s left</div>
+      <div class="sub s-done state-only" id="t-done">120 files copied in 31 s</div>
+      <div class="sub s-failed state-only" id="t-failed">118 copied, 2 failed: permission denied</div>
+      <div class="file s-copying state-only" id="t-file">api/vendor/guzzle/src/Client.php</div>
+      <div class="track"><i id="t-bar"></i></div>
+      <div class="actions">
+        <button class="btn s-listing state-only">Cancel</button>
+        <button class="btn s-copying state-only">Cancel</button>
+        <button class="btn s-failed state-only">Show Details</button>
+        <button class="btn primary s-failed state-only">Retry Failed</button>
+        <button class="btn s-done state-only">Reveal</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>What each part does</h2>
+  <div class="notes">
+    <div class="note"><h3><span class="new-dot"></span>Row in the target folder</h3>
+      <p>The moment you paste, the folder appears where you pasted it, dimmed, with a spinner and the file count. A thin bar under the row fills as files arrive. While the files are still being found the bar slides instead of filling. When it's done the row turns normal.</p></div>
+    <div class="note"><h3><span class="new-dot"></span>Progress card</h3>
+      <p>Bottom right, one per paste. It says what is being copied where, shows files and size done, the file being copied now, and an estimate. <strong>Cancel</strong> stops it. ✕ only hides the card. When the paste finishes the card says so and goes away after a few seconds. If anything failed it stays, with <strong>Retry Failed</strong> and the reason.</p></div>
+    <div class="note"><h3>Status bar</h3>
+      <p>The deployment item already spins during transfers. It would also show the count and a small bar, and clicking it opens the Transfers panel with every file.</p></div>
+  </div>
+</div>
+
+<script>
+  const win = document.getElementById('win');
+  const projectTree = document.getElementById('project-tree');
+  const remoteTree = document.getElementById('remote-tree');
+  const total = 120;
+  let done = 34;
+  let timer = null;
+
+  const remoteRows = [
+    ['d1', '▾', 'domains', ''],
+    ['d2', '▾', 'radiustheme.net', ''],
+    ['d3', '▸', 'api', 'rwxr-xr-x', 'source'],
+    ['d3', '▸', 'apps', 'rwxr-xr-x'],
+    ['d3', '▸', 'demos', 'rwxr-xr-x'],
+    ['d3', '·', 'index.html', '117 B'],
+  ];
+  const projectRows = [
+    ['', '▾', 'vega-merge-test', ''],
+    ['d1', '▸', '.vega', ''],
+    ['d1', '▸', 'assets', ''],
+    ['d1', '·', 'hello.md', ''],
+    ['d1', '·', 'index.html', ''],
+  ];
+
+  function row([depth, ico, name, meta, mark]) {
+    const li = document.createElement('li');
+    li.className = `row ${depth}` + (mark === 'source' ? ' selected' : '');
+    li.innerHTML = `<span class="ico">${ico}</span><span class="name">${name}</span><span class="meta">${meta}</span>`;
+    return li;
+  }
+
+  function incomingRow(name, depth, final) {
+    const li = document.createElement('li');
+    li.className = `row ${depth} incoming copying` + (final ? ' final' : '');
+    if (final) {
+      li.classList.remove('copying');
+      li.innerHTML = `<span class="ico">▸</span><span class="name">${name}</span><span class="meta">just now</span>`;
+    } else {
+      li.innerHTML = `<span class="ico">▸</span><span class="name">${name}</span>
+        <span class="meta" style="display:flex;align-items:center;gap:6px"><span class="spin"></span><span class="warn">2 failed</span><span class="count">${done} / ${total}</span></span>
+        <span class="bar"><i></i></span>`;
+    }
+    return li;
+  }
+
+  function render() {
+    const up = win.dataset.dir === 'up';
+    projectTree.replaceChildren(...projectRows.map(r => row(up && r[2] === 'assets' ? [...r.slice(0, 4), 'source'] : r)));
+    remoteTree.replaceChildren(...remoteRows.map(r => row(up ? r.slice(0, 4) : r)));
+    const name = up ? 'assets' : 'api';
+    const target = up ? remoteTree : projectTree;
+    const depth = up ? 'd3' : 'd1';
+    const after = up ? 2 : 1;
+    const anchor = target.children[after];
+    target.insertBefore(incomingRow(name, depth, true), anchor.nextSibling);
+    target.insertBefore(incomingRow(name, depth, false), anchor.nextSibling);
+    document.getElementById('t-file').textContent = up
+      ? 'assets/img/hero@2x.png'
+      : 'api/vendor/guzzle/src/Client.php';
+    update();
+  }
+
+  function update() {
+    const p = `${Math.round((done / total) * 100)}%`;
+    win.style.setProperty('--p', p);
+    document.querySelectorAll('.row .bar i, #t-bar, #sb-bar').forEach(el => el.style.setProperty('--p', p));
+    document.querySelectorAll('.count').forEach(el => (el.textContent = `${done} / ${total}`));
+    const arrow = win.dataset.dir === 'up' ? '↑' : '↓';
+    document.getElementById('sb-text').textContent = win.dataset.state === 'listing'
+      ? `${arrow} finding files…` : `${arrow} ${done} / ${total}`;
+    const up = win.dataset.dir === 'up';
+    const name = up ? 'assets' : 'api';
+    const where = up ? 'new-ftp-server' : 'vega-merge-test';
+    const finished = win.dataset.state === 'done';
+    document.getElementById('t-title').textContent = up
+      ? `${finished ? 'Uploaded' : 'Uploading'} ${name} to ${where}`
+      : `${finished ? 'Downloaded' : 'Downloading'} ${name} to ${where}`;
+    document.getElementById('t-done').textContent = `${total} files ${up ? 'uploaded' : 'downloaded'} in 31 s`;
+    document.getElementById('t-failed').textContent =
+      `${total - 2} ${up ? 'uploaded' : 'downloaded'}, 2 failed: permission denied`;
+    const mb = (done / total * 4.8).toFixed(1);
+    const left = Math.max(1, Math.round((total - done) / 4));
+    document.getElementById('t-copying').textContent =
+      `${done} of ${total} files · ${mb} MB of 4.8 MB · about ${left} s left`;
+  }
+
+  function setState(state) {
+    win.dataset.state = state;
+    if (state === 'copying' && (done === 0 || done === total)) done = 34;
+    if (state === 'done') done = total;
+    if (state === 'failed') done = 118;
+    document.querySelectorAll('#states button').forEach(b => b.setAttribute('aria-pressed', b.dataset.state === state));
+    update();
+  }
+
+  document.getElementById('states').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    clearInterval(timer);
+    setState(b.dataset.state);
+  });
+  document.getElementById('direction').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    win.dataset.dir = b.dataset.dir;
+    document.querySelectorAll('#direction button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    render();
+  });
+  document.getElementById('play').addEventListener('click', () => {
+    clearInterval(timer);
+    done = 0;
+    setState('listing');
+    let tick = 0;
+    timer = setInterval(() => {
+      tick++;
+      if (tick === 6) { setState('copying'); done = 0; update(); }
+      if (tick > 6) {
+        done = Math.min(total, done + 4 + Math.round(Math.random() * 6));
+        update();
+        if (done === total) { clearInterval(timer); setState('done'); }
+      }
+    }, 220);
+  });
+
+  render();
+</script>
+</body>
+</html>

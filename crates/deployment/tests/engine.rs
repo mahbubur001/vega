@@ -454,3 +454,71 @@ async fn notices_files_changed_on_the_server_since_the_last_transfer() {
     bump_mtime(&remote, 500);
     assert!(f.engine.deployed_copy_changed(&local).await.unwrap());
 }
+
+#[tokio::test]
+async fn pastes_folders_between_the_server_and_any_local_folder() {
+    let f = fixture(|_, _| {});
+    write(&f.remote.join("www/api/v1/users.php"), "users");
+    write(&f.remote.join("www/api/index.php"), "index");
+    std::fs::create_dir_all(f.remote.join("www/api/empty")).unwrap();
+    let root = slash(&f.remote.join("www"));
+    let outside = f._dir.path().join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let summary = f
+        .engine
+        .remote_download_to(
+            "local",
+            &[(format!("{root}/api"), outside.join("api"))],
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+    assert_eq!(
+        std::fs::read_to_string(outside.join("api/v1/users.php")).unwrap(),
+        "users"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("api/index.php")).unwrap(),
+        "index"
+    );
+    assert!(outside.join("api/empty").is_dir());
+    assert!(f.remote.join("www/api").is_dir());
+
+    let summary = f
+        .engine
+        .remote_upload_to(
+            "local",
+            &[(outside.join("api"), format!("{root}/api copy"))],
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+    assert_eq!(
+        std::fs::read_to_string(f.remote.join("www/api copy/v1/users.php")).unwrap(),
+        "users"
+    );
+    assert!(f.remote.join("www/api copy/empty").is_dir());
+    assert!(
+        !outside.join("api").exists(),
+        "a move deletes the local folder"
+    );
+
+    let summary = f
+        .engine
+        .remote_download_to(
+            "local",
+            &[(format!("{root}/api copy"), outside.join("moved"))],
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+    assert!(outside.join("moved/v1/users.php").is_file());
+    assert!(
+        !f.remote.join("www/api copy").exists(),
+        "a move deletes the server folder"
+    );
+}

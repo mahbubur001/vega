@@ -21,8 +21,8 @@ use gpui::{App, ClipboardEntry, ClipboardItem, Global, Window};
 use gpui_tokio::Tokio;
 use project_panel::{ForeignPaste, ProjectPanel};
 use workspace::Toast;
-use workspace::Workspace;
 use workspace::notifications::NotificationId;
+use workspace::{MultiWorkspace, Workspace};
 
 /// Server items marked by Remote Host's Cut or Copy.
 #[derive(Clone)]
@@ -130,7 +130,10 @@ fn paste_into_local(dir: PathBuf, window: &mut Window, cx: &mut App) {
     if clipboard.cut {
         clear_remote(cx);
     }
-    let workspace = window.root::<Workspace>().flatten();
+    let workspace = window
+        .root::<MultiWorkspace>()
+        .flatten()
+        .map(|multi_workspace| multi_workspace.read(cx).workspace().clone());
     let download = Tokio::spawn(cx, async move {
         let existing: Vec<String> = std::fs::read_dir(&dir)?
             .flatten()
@@ -157,10 +160,12 @@ fn paste_into_local(dir: PathBuf, window: &mut Window, cx: &mut App) {
     cx.spawn(async move |cx| {
         // Failed transfers are reported by the engine; this shows the rest.
         let message = match download.await {
+            Ok(Err(error)) if error.code == ErrorCode::Cancelled => return,
             Ok(Ok(_)) => return,
             Ok(Err(error)) => error.to_string(),
             Err(error) => error.to_string(),
         };
+        log::error!("pasting from the server failed: {message}");
         if let Some(workspace) = workspace {
             workspace.update(cx, |workspace, cx| {
                 workspace.show_toast(

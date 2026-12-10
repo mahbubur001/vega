@@ -17,7 +17,7 @@ use crate::known_hosts::HostKeyTrust;
 use crate::manager::{ConnectContext, ConnectionSettings, ServerManager, TestStep};
 use crate::mapper::{PathMapper, join_remote, rebase_remote, remote_name, remote_parent};
 use crate::prompt::{Level, Prompter};
-use crate::protocol::{RemoteEntry, RemoteStat};
+use crate::protocol::{EntryType, RemoteEntry, RemoteStat};
 use crate::queue::{TaskKind, TaskOutcome, TaskSpec, TransferQueue};
 use crate::state::StateCache;
 use crate::sync::{CompareMode, CompareRequest, SyncAction, SyncItem};
@@ -1414,8 +1414,9 @@ impl Engine {
     }
 
     /// Pastes local files or folders onto the server: `copies` are `(local
-    /// source, remote destination)` pairs, mapping not needed. Empty folders
-    /// are created too. With `move_items`, the local sources are deleted
+    /// source, remote destination)` pairs, mapping not needed. Uploads start
+    /// right away (each creates its folder); empty folders are created
+    /// afterwards. With `move_items`, the local sources are deleted
     /// afterwards, but only when every upload succeeded.
     pub async fn remote_upload_to(
         self: &Arc<Self>,
@@ -1426,13 +1427,15 @@ impl Engine {
         let t = Arc::new(self.target_by_id(server_id)?);
         let pool = self.manager.pool(&t.server);
         let mut receivers = Vec::new();
+        let mut empty_dirs = Vec::new();
         for (local, dest_root) in copies {
             let (files, dirs) = walk_local(local);
             for dir in dirs {
-                let Some(dest) = rebase_local(local, dest_root, &dir) else {
-                    continue;
-                };
-                with_client!(pool, |c| deploy::ensure_remote_dir(c, &t, &dest))?;
+                if !files.iter().any(|file| file.starts_with(&dir))
+                    && let Some(dest) = rebase_local(local, dest_root, &dir)
+                {
+                    empty_dirs.push(dest);
+                }
             }
             for file in files {
                 let Some(dest) = rebase_local(local, dest_root, &file) else {
@@ -1445,6 +1448,12 @@ impl Engine {
             }
         }
         let mut summary = Self::collect(receivers).await;
+        for dir in empty_dirs {
+            let created = with_client!(pool, |c| deploy::ensure_remote_dir(c, &t, &dir));
+            if let Err(error) = created {
+                summary.absorb(&dir, Err(error));
+            }
+        }
         if move_items && summary.failed.is_empty() {
             for (local, _) in copies {
                 let removed = if local.is_dir() {
@@ -1463,9 +1472,11 @@ impl Engine {
     }
 
     /// Pastes server files or folders into local folders: `copies` are
-    /// `(remote source, local destination)` pairs, mapping not needed. Empty
-    /// folders are created too. With `move_items`, the server's items are
-    /// deleted afterwards, but only when every download succeeded.
+    /// `(remote source, local destination)` pairs, mapping not needed.
+    /// Folders are listed one at a time and each file starts downloading as
+    /// soon as it's found, so a big folder shows progress from the start.
+    /// With `move_items`, the server's items are deleted afterwards, but only
+    /// when every download succeeded.
     pub async fn remote_download_to(
         self: &Arc<Self>,
         server_id: &str,
@@ -1475,23 +1486,51 @@ impl Engine {
         let t = Arc::new(self.target_by_id(server_id)?);
         let pool = self.manager.pool(&t.server);
         let mut receivers = Vec::new();
+        let mut list_errors = Vec::new();
         for (src, dest_root) in copies {
-            let (files, dirs) = with_client!(pool, |c| collect_remote(c, &t, src))?;
-            for dir in dirs {
-                let Some(dest) = rebase_to_local(src, dest_root, &dir) else {
-                    continue;
-                };
-                self.mark_own_write(&dest);
-                tokio::fs::create_dir_all(&dest).await?;
+            let Some(stat) = with_client!(pool, |c| c.stat(src))? else {
+                return Err(RemoteError::new(
+                    ErrorCode::NotFound,
+                    format!("{src} is no longer on {}.", t.server.name),
+                ));
+            };
+            if !stat.is_dir() {
+                receivers.push((
+                    src.clone(),
+                    self.queue_download(t.clone(), src.clone(), dest_root.clone()),
+                ));
+                continue;
             }
-            for (file, _) in files {
-                let Some(dest) = rebase_to_local(src, dest_root, &file) else {
-                    continue;
+            let mut folders = vec![(src.clone(), dest_root.clone())];
+            while let Some((dir, local)) = folders.pop() {
+                self.mark_own_write(&local);
+                tokio::fs::create_dir_all(&local).await?;
+                let entries = match with_client!(pool, |c| c.list(&dir)) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        list_errors.push((dir, error));
+                        continue;
+                    }
                 };
-                receivers.push((file.clone(), self.queue_download(t.clone(), file, dest)));
+                for entry in entries {
+                    let path = join_remote(&dir, &entry.name);
+                    if t.mapper.is_remote_excluded(&path) {
+                        continue;
+                    }
+                    let target = local.join(&entry.name);
+                    if !entry.stat.is_dir() {
+                        receivers
+                            .push((path.clone(), self.queue_download(t.clone(), path, target)));
+                    } else if entry.stat.kind != EntryType::Symlink {
+                        folders.push((path, target));
+                    }
+                }
             }
         }
         let mut summary = Self::collect(receivers).await;
+        for (dir, error) in list_errors {
+            summary.absorb(&dir, Err(error));
+        }
         let _ = self.state.flush();
         if move_items && summary.failed.is_empty() {
             let receivers = copies
@@ -1981,21 +2020,6 @@ fn rebase_local(from: &Path, to: &str, path: &Path) -> Option<String> {
     })
 }
 
-/// `path` (inside the remote `from`) moved under the local folder `to`.
-fn rebase_to_local(from: &str, to: &Path, path: &str) -> Option<PathBuf> {
-    let from = from.trim_end_matches('/');
-    let rest = if path == from {
-        ""
-    } else {
-        path.strip_prefix(from)?.strip_prefix('/')?
-    };
-    Some(if rest.is_empty() {
-        to.to_path_buf()
-    } else {
-        to.join(rest)
-    })
-}
-
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -2030,23 +2054,6 @@ mod tests {
         );
         assert_eq!(
             rebase_local(from, "/var/www", Path::new("/elsewhere")),
-            None
-        );
-    }
-
-    #[test]
-    fn rebases_server_paths_into_local_folders() {
-        let to = Path::new("/home/me/site/public");
-        assert_eq!(
-            rebase_to_local("/var/www/public", to, "/var/www/public"),
-            Some(to.to_path_buf())
-        );
-        assert_eq!(
-            rebase_to_local("/var/www/public/", to, "/var/www/public/js/a.js"),
-            Some(to.join("js/a.js"))
-        );
-        assert_eq!(
-            rebase_to_local("/var/www/public", to, "/var/www/public-old/a.js"),
             None
         );
     }

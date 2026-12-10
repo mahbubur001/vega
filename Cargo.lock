@@ -5067,6 +5067,7 @@ dependencies = [
  "gpui",
  "gpui_tokio",
  "language",
+ "log",
  "menu",
  "picker",
  "platform_title_bar",
