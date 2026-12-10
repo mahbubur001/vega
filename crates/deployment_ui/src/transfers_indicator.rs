@@ -4,10 +4,11 @@
 
 use deployment::config::AutoUpload;
 use gpui::{Entity, Subscription, WeakEntity};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{CommonAnimationExt as _, ProgressBar, Tooltip, prelude::*};
 use workspace::{HideStatusItem, ItemHandle, StatusItemView, Workspace};
-use zed_actions::deployment::CancelTransfers;
+use zed_actions::deployment::{CancelTransfers, ToggleFileTransfers};
 
+use crate::paste_progress::{self, PasteJobs};
 use crate::server_picker::{self, ServerPicker};
 use crate::servers_modal::server_type_icon;
 use crate::store::DeploymentStore;
@@ -15,7 +16,7 @@ use crate::store::DeploymentStore;
 pub struct TransfersIndicator {
     store: Entity<DeploymentStore>,
     workspace: WeakEntity<Workspace>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl TransfersIndicator {
@@ -25,10 +26,11 @@ impl TransfersIndicator {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.observe(&store, |_, _, cx| cx.notify());
+        let pastes = cx.observe(&PasteJobs::entity(cx), |_, _, cx| cx.notify());
         Self {
             store,
             workspace,
-            _subscription: subscription,
+            _subscriptions: [subscription, pastes],
         }
     }
 
@@ -64,6 +66,33 @@ impl TransfersIndicator {
 
 impl Render for TransfersIndicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((label, fraction)) = paste_progress::status_bar_summary(cx) {
+            return h_flex()
+                .id("deployment-pastes")
+                .gap_1()
+                .px_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+                .child(
+                    Icon::new(IconName::ArrowCircle)
+                        .size(IconSize::Small)
+                        .color(Color::Muted)
+                        .with_rotate_animation(2),
+                )
+                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    div().w(px(60.)).child(
+                        ProgressBar::new("deployment-pastes-bar", fraction, 1., cx)
+                            .fg_color(cx.theme().colors().text_accent),
+                    ),
+                )
+                .tooltip(Tooltip::text("Pasting files. Click to see every transfer."))
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(ToggleFileTransfers), cx);
+                })
+                .into_any_element();
+        }
         let transfers = self.store.read(cx).transfers().clone();
         if transfers.active == 0 {
             let Some(engine) = self.store.read(cx).engines().into_iter().next() else {

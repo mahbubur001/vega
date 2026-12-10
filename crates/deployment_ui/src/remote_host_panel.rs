@@ -38,6 +38,7 @@ use zed_actions::deployment::{OpenDeploymentServers, ToggleRemoteHost};
 
 use crate::clipboard;
 use crate::name_modal::NameModal;
+use crate::paste_progress::{self, PasteJobs};
 use crate::permissions_modal::{PermissionsChoice, PermissionsModal};
 use crate::store::DeploymentStore;
 
@@ -259,6 +260,7 @@ impl RemoteHostPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.observe(&store, |this, _, cx| this.refresh_servers(cx));
+        let pastes = cx.observe(&PasteJobs::entity(cx), |_, _, cx| cx.notify());
         let position = KeyValueStore::global(cx)
             .read_kvp(DOCK_POSITION_KEY)
             .log_err()
@@ -291,7 +293,7 @@ impl RemoteHostPanel {
             scroll_handle: UniformListScrollHandle::new(),
             context_menu: None,
             _tasks: Vec::new(),
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, pastes],
         };
         this.refresh_servers(cx);
         this
@@ -1064,37 +1066,93 @@ impl RemoteHostPanel {
         cut: bool,
         cx: &mut Context<Self>,
     ) {
-        self.run(
-            vec![dir.clone()],
-            move |engine, id| {
-                async move {
-                    let existing: Vec<String> = engine
-                        .remote_list(&id, &dir)
-                        .await?
-                        .into_iter()
-                        .map(|item| item.name)
-                        .collect();
-                    let names: Vec<String> = locals
-                        .iter()
-                        .map(|local| {
-                            local
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default()
-                        })
-                        .collect();
-                    let names = clipboard::paste_names(&names, &existing, cut)
-                        .map_err(|message| RemoteError::new(ErrorCode::Exists, message))?;
-                    let copies: Vec<(PathBuf, String)> = locals
-                        .into_iter()
-                        .zip(names.iter().map(|name| remote_join(&dir, name)))
-                        .collect();
-                    summary_result(engine.remote_upload_to(&id, &copies, cut).await?)
+        let Some(choice) = self.server().cloned() else {
+            return;
+        };
+        let workspace = self.workspace.upgrade();
+        let list = Tokio::spawn(cx, {
+            let (engine, id, dir) = (choice.engine.clone(), choice.id.clone(), dir.clone());
+            async move { engine.remote_list(&id, &dir).await }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let existing: Vec<String> = match list.await {
+                Ok(Ok(items)) => items.into_iter().map(|item| item.name).collect(),
+                Ok(Err(error)) => {
+                    this.update(cx, |this, cx| this.show_error(error, cx)).ok();
+                    return;
                 }
-                .boxed()
-            },
-            cx,
-        );
+                Err(error) => {
+                    this.update(cx, |this, cx| this.show_error(error, cx)).ok();
+                    return;
+                }
+            };
+            let names: Vec<String> = locals
+                .iter()
+                .map(|local| {
+                    local
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let names = match clipboard::paste_names(&names, &existing, cut) {
+                Ok(names) => names,
+                Err(message) => {
+                    this.update(cx, |this, cx| this.show_error(message, cx))
+                        .ok();
+                    return;
+                }
+            };
+            let copies: Vec<(PathBuf, String)> = locals
+                .into_iter()
+                .zip(names.iter().map(|name| remote_join(&dir, name)))
+                .collect();
+            let Ok(done) = this.update(cx, |this, cx| {
+                this.show_pending(&dir, &copies, cx);
+                paste_progress::upload(
+                    choice.engine.clone(),
+                    choice.id.clone(),
+                    copies,
+                    cut,
+                    choice.label.to_string(),
+                    workspace,
+                    cx,
+                )
+            }) else {
+                return;
+            };
+            done.await;
+            this.update(cx, |this, cx| this.load_dir(dir, cx)).ok();
+        });
+        self._tasks.push(task);
+    }
+
+    /// Shows pasted items in `dir` right away, before the server has them.
+    fn show_pending(&mut self, dir: &str, copies: &[(PathBuf, String)], cx: &mut Context<Self>) {
+        let children = self.children.entry(dir.to_string()).or_default();
+        for (local, remote) in copies {
+            if children.iter().any(|item| &item.path == remote) {
+                continue;
+            }
+            let stat = if local.is_dir() {
+                RemoteStat::dir(0)
+            } else {
+                RemoteStat::file(std::fs::metadata(local).map_or(0, |m| m.len()), 0)
+            };
+            children.push(RemoteItem {
+                name: remote_name(remote).to_string(),
+                path: remote.clone(),
+                stat,
+                local: None,
+                local_exists: false,
+                excluded: false,
+            });
+        }
+        if self.root.as_deref() != Some(dir) {
+            self.expanded.insert(dir.to_string());
+        }
+        self.update_rows();
+        cx.notify();
     }
 
     /// Copies (or, for `cut`, moves) items from another server into the
@@ -1574,6 +1632,7 @@ impl RemoteHostPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let server = self.server().map(ServerChoice::key);
+        let choice_for_status = self.server().cloned();
         let cut_paths: Vec<String> = clipboard::last_remote(cx)
             .filter(|clipboard| {
                 clipboard.cut
@@ -1656,7 +1715,11 @@ impl RemoteHostPanel {
                 } else {
                     Color::Default
                 };
+                let paste_status = choice_for_status.as_ref().and_then(|choice| {
+                    paste_progress::remote_row_status(&choice.engine, &choice.id, &row.path, cx)
+                });
                 let details = item
+                    .filter(|_| paste_status.is_none())
                     .map(|item| entry_details(&item.stat, options, now, self.local_offset))
                     .unwrap_or_default();
                 let dir = dir_of(&row);
@@ -1697,6 +1760,7 @@ impl RemoteHostPanel {
                                 )
                             }),
                     )
+                    .when_some(paste_status, |item, status| item.end_slot(status))
                     .when(loading || !details.is_empty(), |item| {
                         item.end_slot(
                             h_flex()

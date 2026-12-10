@@ -199,8 +199,17 @@ impl TransferQueue {
     }
 
     pub fn enqueue(self: &Arc<Self>, spec: TaskSpec) -> oneshot::Receiver<Result<TaskOutcome>> {
+        self.enqueue_tracked(spec).1
+    }
+
+    /// Like [`Self::enqueue`], also returning the task's id (for progress and
+    /// cancelling). A coalesced upload or download returns the queued task's id.
+    pub fn enqueue_tracked(
+        self: &Arc<Self>,
+        spec: TaskSpec,
+    ) -> (u64, oneshot::Receiver<Result<TaskOutcome>>) {
         let (tx, rx) = oneshot::channel();
-        {
+        let id = {
             let mut st = self.lock();
             if matches!(spec.kind, TaskKind::Upload | TaskKind::Download)
                 && let Some(dup) = st
@@ -211,7 +220,7 @@ impl TransferQueue {
                 // A newer save of the same file supersedes the queued one; both callers wait for it.
                 dup.job = spec.job;
                 dup.waiters.push(tx);
-                return rx;
+                return (dup.id, rx);
             }
             let id = self.next_id.fetch_add(1, Ordering::SeqCst);
             let info = TaskInfo {
@@ -250,9 +259,10 @@ impl TransferQueue {
             });
             drop(st);
             self.emit_task(&info);
-        }
+            id
+        };
         self.pump();
-        rx
+        (id, rx)
     }
 
     fn pump(self: &Arc<Self>) {

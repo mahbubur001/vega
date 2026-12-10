@@ -7,10 +7,11 @@
 //! [`ProjectPanel::vega_clipboard`]. Kept in its own file so the upstream panel
 //! changes stay a few lines.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, Context, Global, Window};
+use gpui::{AnyElement, App, Context, Global, Window};
+use project::ProjectEntryId;
 
 use crate::{ClipboardEntry, ProjectPanel};
 
@@ -27,6 +28,19 @@ impl Global for ForeignPaste {}
 
 pub fn set_foreign_paste(paste: ForeignPaste, cx: &mut App) {
     cx.set_global(paste);
+}
+
+/// An add-on's status at the end of an entry's row (e.g. a paste copying
+/// into that folder), by the entry's absolute path.
+#[derive(Clone)]
+pub struct ForeignRowStatus {
+    pub status: Rc<dyn Fn(&Path, &App) -> Option<AnyElement>>,
+}
+
+impl Global for ForeignRowStatus {}
+
+pub fn set_foreign_row_status(status: ForeignRowStatus, cx: &mut App) {
+    cx.set_global(status);
 }
 
 impl ProjectPanel {
@@ -80,6 +94,15 @@ impl ProjectPanel {
             (foreign.paste)(dir, window, cx);
         }
         true
+    }
+
+    pub(crate) fn vega_row_status(&self, entry_id: ProjectEntryId, cx: &App) -> Option<AnyElement> {
+        let status = cx.try_global::<ForeignRowStatus>()?;
+        let project = self.project.read(cx);
+        let worktree = project.worktree_for_entry(entry_id, cx)?;
+        let worktree = worktree.read(cx);
+        let entry = worktree.entry_for_id(entry_id)?;
+        (status.status)(&worktree.abs_path().join(entry.path.as_std_path()), cx)
     }
 
     fn vega_paste_dir(&self, cx: &App) -> Option<PathBuf> {

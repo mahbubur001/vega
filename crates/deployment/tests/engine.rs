@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use deployment::config::{AutoUpload, ConfigStore, Mapping, OverwriteCheck, Server, ServerType};
 use deployment::credentials::Credentials;
-use deployment::engine::Engine;
+use deployment::engine::{Engine, PasteProgress};
 use deployment::prompt::*;
 use deployment::sync::{CompareMode, SyncAction, SyncState};
 
@@ -465,16 +465,25 @@ async fn pastes_folders_between_the_server_and_any_local_folder() {
     let outside = f._dir.path().join("elsewhere");
     std::fs::create_dir_all(&outside).unwrap();
 
+    let progress = PasteProgress::new();
     let summary = f
         .engine
         .remote_download_to(
             "local",
             &[(format!("{root}/api"), outside.join("api"))],
             false,
+            &progress,
         )
         .await
         .unwrap();
     assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+    let state = progress.state();
+    assert_eq!(
+        (state.files, state.done, state.bytes, state.done_bytes),
+        (2, 2, 10, 10)
+    );
+    assert!(state.finished && !state.listing && !state.cancelled);
+    assert_eq!(state.task_ids.len(), 2);
     assert_eq!(
         std::fs::read_to_string(outside.join("api/v1/users.php")).unwrap(),
         "users"
@@ -492,6 +501,7 @@ async fn pastes_folders_between_the_server_and_any_local_folder() {
             "local",
             &[(outside.join("api"), format!("{root}/api copy"))],
             true,
+            &PasteProgress::new(),
         )
         .await
         .unwrap();
@@ -512,6 +522,7 @@ async fn pastes_folders_between_the_server_and_any_local_folder() {
             "local",
             &[(format!("{root}/api copy"), outside.join("moved"))],
             true,
+            &PasteProgress::new(),
         )
         .await
         .unwrap();
@@ -520,5 +531,35 @@ async fn pastes_folders_between_the_server_and_any_local_folder() {
     assert!(
         !f.remote.join("www/api copy").exists(),
         "a move deletes the server folder"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_paste_stops_and_never_moves() {
+    let f = fixture(|_, _| {});
+    for i in 0..20 {
+        write(&f.remote.join(format!("www/many/{i}.txt")), "x");
+    }
+    let root = slash(&f.remote.join("www"));
+    let outside = f._dir.path().join("elsewhere");
+    let progress = PasteProgress::new();
+    f.engine.cancel_paste(&progress);
+    let summary = f
+        .engine
+        .remote_download_to(
+            "local",
+            &[(format!("{root}/many"), outside.join("many"))],
+            true,
+            &progress,
+        )
+        .await
+        .unwrap();
+    let state = progress.state();
+    assert!(state.finished && state.cancelled);
+    assert_eq!(state.done, 0);
+    assert!(summary.failed.is_empty());
+    assert!(
+        f.remote.join("www/many/0.txt").exists(),
+        "a cancelled move keeps the source"
     );
 }

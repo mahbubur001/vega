@@ -16,9 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use collections::HashSet;
 use deployment::engine::Engine;
 use deployment::mapper::remote_name;
-use deployment::{ErrorCode, RemoteError};
 use gpui::{App, ClipboardEntry, ClipboardItem, Global, Window};
-use gpui_tokio::Tokio;
 use project_panel::{ForeignPaste, ProjectPanel};
 use workspace::Toast;
 use workspace::notifications::NotificationId;
@@ -127,57 +125,60 @@ fn paste_into_local(dir: PathBuf, window: &mut Window, cx: &mut App) {
     let Some(clipboard) = read_remote(cx) else {
         return;
     };
-    if clipboard.cut {
-        clear_remote(cx);
-    }
     let workspace = window
         .root::<MultiWorkspace>()
         .flatten()
         .map(|multi_workspace| multi_workspace.read(cx).workspace().clone());
-    let download = Tokio::spawn(cx, async move {
-        let existing: Vec<String> = std::fs::read_dir(&dir)?
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        let names: Vec<String> = clipboard
-            .paths
-            .iter()
-            .map(|path| remote_name(path).to_string())
-            .collect();
-        let names = paste_names(&names, &existing, clipboard.cut)
-            .map_err(|message| RemoteError::new(ErrorCode::Exists, message))?;
-        let copies: Vec<(String, PathBuf)> = clipboard
-            .paths
-            .iter()
-            .cloned()
-            .zip(names.iter().map(|name| dir.join(name)))
-            .collect();
-        clipboard
-            .engine
-            .remote_download_to(&clipboard.server_id, &copies, clipboard.cut)
-            .await
-    });
-    cx.spawn(async move |cx| {
-        // Failed transfers are reported by the engine; this shows the rest.
-        let message = match download.await {
-            Ok(Err(error)) if error.code == ErrorCode::Cancelled => return,
-            Ok(Ok(_)) => return,
-            Ok(Err(error)) => error.to_string(),
-            Err(error) => error.to_string(),
-        };
-        log::error!("pasting from the server failed: {message}");
-        if let Some(workspace) = workspace {
-            workspace.update(cx, |workspace, cx| {
-                workspace.show_toast(
-                    Toast::new(
-                        NotificationId::unique::<PasteErrorToast>(),
-                        format!("Paste failed: {message}"),
-                    ),
-                    cx,
-                );
-            });
+    let existing: Vec<String> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    let names: Vec<String> = clipboard
+        .paths
+        .iter()
+        .map(|path| remote_name(path).to_string())
+        .collect();
+    let names = match paste_names(&names, &existing, clipboard.cut) {
+        Ok(names) => names,
+        Err(message) => {
+            if let Some(workspace) = workspace {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.show_toast(
+                        Toast::new(
+                            NotificationId::unique::<PasteErrorToast>(),
+                            format!("Can't paste: {message}"),
+                        ),
+                        cx,
+                    );
+                });
+            }
+            return;
         }
-    })
+    };
+    if clipboard.cut {
+        clear_remote(cx);
+    }
+    let copies: Vec<(String, PathBuf)> = clipboard
+        .paths
+        .iter()
+        .cloned()
+        .zip(names.iter().map(|name| dir.join(name)))
+        .collect();
+    let destination = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string());
+    crate::paste_progress::download(
+        clipboard.engine,
+        clipboard.server_id,
+        copies,
+        clipboard.cut,
+        destination,
+        workspace,
+        cx,
+    )
     .detach();
 }
 

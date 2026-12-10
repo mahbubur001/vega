@@ -92,7 +92,9 @@ use zed_actions::{
 pub use crate::extra_rows::{
     ExtraRowState, ProjectPanelExtraRows, extra_row_container, extra_row_item,
 };
-pub use crate::vega_paste::{ForeignPaste, set_foreign_paste};
+pub use crate::vega_paste::{
+    ForeignPaste, ForeignRowStatus, set_foreign_paste, set_foreign_row_status,
+};
 use crate::{
     project_panel_settings::ProjectPanelScrollbarProxy,
     undo::{Change, UndoManager, already_exists_error, project_path_display},
@@ -6777,6 +6779,10 @@ impl ProjectPanel {
                             )
                         },
                     )
+                    // VEGA: a paste copying into this entry (Remote Host).
+                    .when_some(self.vega_row_status(entry_id, cx), |this, status| {
+                        this.end_slot(status)
+                    })
                     .map(|this| {
                         let decoration_color =
                             entry_diagnostic_aware_icon_decoration_and_color(diagnostic_severity)

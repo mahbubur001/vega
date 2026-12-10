@@ -4,6 +4,7 @@
 
 mod clipboard;
 mod deployment_window;
+mod paste_progress;
 mod permissions_modal;
 mod prompter;
 mod remote_edit_bar;
@@ -78,6 +79,7 @@ const CONFIG_TEMPLATE: &str = r#"{
 struct DeploymentToast;
 
 pub fn init(cx: &mut App) {
+    paste_progress::init(cx);
     clipboard::init(cx);
     cx.observe_new(|workspace: &mut Workspace, window, cx| {
         let Some(window) = window else {
