@@ -6,6 +6,8 @@
 
 <p align="center"><strong>Code Beyond Limits.</strong><br>An independent, open-source, AI-powered code editor.</p>
 
+![Zed screenshot](./assets/readme/screenshot.png)
+
 ---
 
 VEGA is a fast, GPU-accelerated code editor built on the [Zed](https://github.com/zed-industries/zed) codebase. It keeps Zed's editor core and adds its own take on AI, sync and remote work, without any hosted service of its own:
