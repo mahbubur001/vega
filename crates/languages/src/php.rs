@@ -6,7 +6,9 @@
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use futures::StreamExt as _;
-use github_releases::{GitHubLspBinaryVersion, download_server_raw_binary, latest_github_release};
+use github_releases::{
+    GitHubLspBinaryVersion, ServerAsset, download_server_asset, latest_github_release,
+};
 use gpui::AsyncApp;
 use language::{LanguageServerName, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
 use lsp::{LanguageServerBinary, Uri};
@@ -228,13 +230,13 @@ impl LspInstaller for PhpactorLspAdapter {
                 container_dir.join(format!("{}{}", Self::VERSION_DIR_PREFIX, version.name));
             let phar = version_dir.join(Self::PHAR);
             if !phar.is_file() {
-                download_server_raw_binary(
+                download_server_asset(
                     delegate.background_executor(),
                     delegate.http_client(),
                     &version.url,
                     version.digest.as_deref(),
                     &version_dir,
-                    Self::PHAR,
+                    ServerAsset::RawBinary(Self::PHAR.into()),
                 )
                 .await?;
                 remove_matching(&container_dir, |entry| entry != version_dir).await;

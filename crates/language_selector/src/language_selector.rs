@@ -156,7 +156,7 @@ pub struct LanguageSelectorDelegate {
     target: Target,
     language_registry: Arc<LanguageRegistry>,
     current_language_name: Option<String>,
-    candidates: Vec<StringMatchCandidate>,
+    candidates: Arc<Vec<StringMatchCandidate>>,
     matches: Vec<StringMatch>,
     selected_index: usize,
     current_language_candidate_index: Option<usize>,
@@ -199,7 +199,7 @@ impl LanguageSelectorDelegate {
             target,
             language_registry,
             current_language_name,
-            candidates,
+            candidates: Arc::new(candidates),
             matches: vec![],
             selected_index: current_language_candidate_index.unwrap_or(0),
             current_language_candidate_index,
@@ -370,12 +370,12 @@ impl PickerDelegate for LanguageSelectorDelegate {
                     .collect()
             } else {
                 match_strings(
-                    &candidates,
+                    candidates,
                     &query,
                     false,
                     true,
                     100,
-                    &Default::default(),
+                    Default::default(),
                     background,
                 )
                 .await

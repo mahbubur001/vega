@@ -10,7 +10,8 @@
 //! Every method of [`Platform`] is forwarded, including the ones with a
 //! default body: a default that isn't forwarded would silently replace the real
 //! platform's behaviour. When the GPUI revision changes, compare this file with
-//! the `Platform` trait and forward any new method.
+//! the `Platform` trait and forward any new method. Deprecated methods are left
+//! to their defaults, which call the forwarded replacements.
 
 use std::{
     ffi::OsString,
@@ -23,12 +24,11 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
-    BackgroundExecutor, ClipboardItem, ClipboardReadError, CursorStyle, ForegroundExecutor,
-    GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformGestures, PlatformInfo, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, ScreenCaptureSource,
-    SystemNotification, SystemNotificationResponse, Task, ThermalState, WindowAppearance,
-    WindowButtonLayout, WindowParams, WindowingRequest,
+    ClipboardImagePreferences, ClipboardItem, ClipboardReadError, CursorStyle, ForegroundExecutor,
+    GraphicalEnvironment, Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformGestures, PlatformInfo, PlatformKeyboardLayout, PlatformTextSystem, PlatformWindow,
+    PowerMode, SystemNotification, SystemNotificationResponse, Task, ThermalState,
+    WindowAppearance, WindowButtonLayout, WindowParams, WindowingRequest,
 };
 use release_channel::vega_docs::rewrite_docs_url;
 use smallvec::SmallVec;
@@ -46,10 +46,6 @@ impl VegaPlatform {
 impl Platform for VegaPlatform {
     fn platform_info(&self) -> PlatformInfo {
         self.inner.platform_info()
-    }
-
-    fn background_executor(&self) -> BackgroundExecutor {
-        self.inner.background_executor()
     }
 
     fn foreground_executor(&self) -> ForegroundExecutor {
@@ -118,16 +114,6 @@ impl Platform for VegaPlatform {
 
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         self.inner.window_stack()
-    }
-
-    fn is_screen_capture_supported(&self) -> bool {
-        self.inner.is_screen_capture_supported()
-    }
-
-    fn screen_capture_sources(
-        &self,
-    ) -> oneshot::Receiver<Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        self.inner.screen_capture_sources()
     }
 
     fn open_window(
@@ -226,12 +212,8 @@ impl Platform for VegaPlatform {
         self.inner.gestures()
     }
 
-    fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap) {
-        self.inner.set_menus(menus, keymap)
-    }
-
-    fn get_menus(&self) -> Option<Vec<OwnedMenu>> {
-        self.inner.get_menus()
+    fn install_menus(&self, menus: &[Menu], keymap: &Keymap) {
+        self.inner.install_menus(menus, keymap)
     }
 
     fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap) {
@@ -345,6 +327,10 @@ impl Platform for VegaPlatform {
         self.inner.read_from_clipboard()
     }
 
+    fn set_clipboard_image_preferences(&self, preferences: ClipboardImagePreferences) {
+        self.inner.set_clipboard_image_preferences(preferences)
+    }
+
     fn write_to_clipboard(&self, item: ClipboardItem) {
         self.inner.write_to_clipboard(item)
     }
@@ -398,10 +384,6 @@ impl Platform for VegaPlatform {
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         self.inner.keyboard_layout()
-    }
-
-    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
-        self.inner.keyboard_mapper()
     }
 
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
