@@ -63,6 +63,7 @@ pub mod stash_picker;
 pub mod text_diff_view;
 pub mod unstaged_diff;
 pub mod vega_commit_check;
+pub mod vega_compare;
 
 pub use blame_ui::GitBlameStatus;
 pub use conflict_view::MergeConflictIndicator;

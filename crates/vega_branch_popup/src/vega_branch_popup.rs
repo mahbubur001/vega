@@ -2,20 +2,24 @@
 //! branches and actions; Update Project, Commit and Push; New Branch and
 //! Checkout Tag or Revision; then Recent, Local, Remote and Tags groups. Each
 //! branch shows its incoming and outgoing commits and its upstream, and has a
-//! menu (›) with Checkout, New Branch from…, Merge, Rebase, Rename, Delete.
+//! menu (›) with Checkout, New Branch from…, Compare, Merge, Rebase, Rename,
+//! Delete and favorites (★, listed first; see `favorites.rs`).
 //!
-//! Tags, recent checkouts, checking out a remote branch or a revision, merge
-//! and rebase run `git` in the repository folder, so they are only offered for
+//! Tags, recent checkouts, checking out a remote branch or a revision, compare,
+//! merge and rebase run `git` in the repository folder, so they are only offered for
 //! local projects.
 
 mod entries;
+mod favorites;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use collections::HashSet;
 use entries::{ActionKind, BranchInfo, Data, Entry, Group};
 use futures::channel::oneshot;
+use git_ui::vega_compare::{self, Side};
 use gpui::{
     Action, AnyElement, App, AsyncApp, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
     Focusable, Render, SharedString, Subscription, Task, WeakEntity, Window, prelude::*, rems,
@@ -209,6 +213,39 @@ impl Ops {
         self.run_git(vec!["rebase".into(), name.to_string()], cx);
     }
 
+    /// Opens a tab with what `target` changes compared with the current branch.
+    fn compare_with_current(
+        &self,
+        target: &MenuTarget,
+        current_label: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let current = Side {
+            revision: "HEAD".to_string(),
+            label: current_label,
+        };
+        let other = Side {
+            revision: target.full_ref(),
+            label: target.name(),
+        };
+        let opened = vega_compare::open(
+            current,
+            other,
+            self.repository.clone(),
+            self.workspace.clone(),
+            window,
+            cx,
+        );
+        let ops = self.clone();
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                cx.update(|cx| ops.show_error(format!("Compare failed: {error:#}"), cx));
+            }
+        })
+        .detach();
+    }
+
     fn delete(&self, name: &str, cx: &mut App) {
         let job = self.repository.update(cx, |repository, _| {
             repository.delete_branch(false, name.to_string(), false)
@@ -355,6 +392,7 @@ impl BranchPopupDelegate {
             .repository
             .update(cx, |repository, _| repository.branches());
         let work_dir = ops.work_dir.clone();
+        let favorites = favorites::load(&ops.repository, cx);
         cx.spawn_in(window, async move |picker, cx| {
             let branches = branches
                 .await
@@ -371,7 +409,10 @@ impl BranchPopupDelegate {
                 None => (String::new(), String::new()),
             };
             let data = Data {
-                branches: branches.iter().map(branch_info).collect(),
+                branches: branches
+                    .iter()
+                    .map(|branch| branch_info(branch, &favorites))
+                    .collect(),
                 recent: entries::parse_recent(&recent),
                 tags: tags
                     .lines()
@@ -393,6 +434,18 @@ impl BranchPopupDelegate {
     fn rebuild(&mut self) {
         self.rows = entries::entries(&self.data, &self.query, &self.expanded);
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+    }
+
+    fn toggle_favorite(&mut self, name: &SharedString, cx: &mut Context<Picker<Self>>) {
+        let Some(ops) = &self.ops else {
+            return;
+        };
+        let favorites = favorites::toggle(&ops.repository, name, cx);
+        for branch in &mut self.data.branches {
+            branch.is_favorite = favorites.contains(branch.name.as_ref());
+        }
+        self.rebuild();
+        cx.notify();
     }
 
     fn current_branch(&self) -> Option<&BranchInfo> {
@@ -420,6 +473,7 @@ impl BranchPopupDelegate {
     fn branch_menu(
         &self,
         target: MenuTarget,
+        picker: WeakEntity<Picker<Self>>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<ContextMenu>> {
@@ -460,6 +514,19 @@ impl BranchPopupDelegate {
                 );
             }
             if !is_current && local {
+                menu = menu.separator();
+                {
+                    let ops = ops.clone();
+                    let target = target.clone();
+                    let current_label = current_label.clone();
+                    menu = menu.entry(
+                        format!("Compare with '{current_label}'"),
+                        None,
+                        move |window, cx| {
+                            ops.compare_with_current(&target, current_label.clone(), window, cx)
+                        },
+                    );
+                }
                 menu = menu.separator();
                 {
                     let ops = ops.clone();
@@ -511,6 +578,19 @@ impl BranchPopupDelegate {
                     menu = menu.entry("Delete", None, move |_, cx| ops.delete(&name, cx));
                 }
             }
+            if let MenuTarget::Branch(branch) = &target {
+                let name = branch.name.clone();
+                let label = if branch.is_favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                menu = menu.separator().entry(label, None, move |_, cx| {
+                    picker
+                        .update(cx, |picker, cx| picker.delegate.toggle_favorite(&name, cx))
+                        .ok();
+                });
+            }
             menu
         }))
     }
@@ -530,9 +610,20 @@ impl MenuTarget {
             MenuTarget::Tag(tag) => tag.clone(),
         }
     }
+
+    /// The unambiguous name git resolves, e.g. `refs/heads/dev`.
+    fn full_ref(&self) -> String {
+        match self {
+            MenuTarget::Branch(branch) if branch.is_remote => {
+                format!("refs/remotes/{}", branch.name)
+            }
+            MenuTarget::Branch(branch) => format!("refs/heads/{}", branch.name),
+            MenuTarget::Tag(tag) => format!("refs/tags/{tag}"),
+        }
+    }
 }
 
-fn branch_info(branch: &git::repository::Branch) -> BranchInfo {
+fn branch_info(branch: &git::repository::Branch, favorites: &BTreeSet<String>) -> BranchInfo {
     let tracking = branch
         .upstream
         .as_ref()
@@ -541,6 +632,7 @@ fn branch_info(branch: &git::repository::Branch) -> BranchInfo {
         name: branch.name().to_string().into(),
         is_current: branch.is_head,
         is_remote: branch.is_remote(),
+        is_favorite: favorites.contains(branch.name()),
         behind: tracking.map_or(0, |tracking| tracking.behind),
         ahead: tracking.map_or(0, |tracking| tracking.ahead),
         upstream: branch.upstream.as_ref().map(|upstream| {
@@ -731,6 +823,10 @@ impl PickerDelegate for BranchPopupDelegate {
                     .into_any_element(),
                 Entry::Branch(group, branch, positions) => {
                     let icon = if branch.is_current {
+                        Icon::new(IconName::Check)
+                            .size(IconSize::Small)
+                            .color(Color::Accent)
+                    } else if branch.is_favorite {
                         Icon::new(IconName::StarFilled)
                             .size(IconSize::Small)
                             .color(Color::Warning)
@@ -821,8 +917,9 @@ impl BranchPopupDelegate {
         .menu(move |window, cx| {
             let picker = picker.upgrade()?;
             let target = target.clone();
+            let weak_picker = picker.downgrade();
             picker.update(cx, |picker, cx| {
-                picker.delegate.branch_menu(target, window, cx)
+                picker.delegate.branch_menu(target, weak_picker, window, cx)
             })
         })
     }
@@ -847,6 +944,27 @@ mod tests {
             ])
         );
         assert_eq!(update_args("main", "main"), None);
+    }
+
+    #[test]
+    fn compares_full_refs_so_a_tag_cannot_shadow_a_branch() {
+        let branch = |name: &'static str, is_remote| {
+            MenuTarget::Branch(BranchInfo {
+                name: name.into(),
+                is_current: false,
+                is_remote,
+                is_favorite: false,
+                behind: 0,
+                ahead: 0,
+                upstream: None,
+            })
+        };
+        assert_eq!(branch("dev", false).full_ref(), "refs/heads/dev");
+        assert_eq!(
+            branch("origin/dev", true).full_ref(),
+            "refs/remotes/origin/dev"
+        );
+        assert_eq!(MenuTarget::Tag("v1".into()).full_ref(), "refs/tags/v1");
     }
 
     #[test]

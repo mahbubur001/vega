@@ -70,6 +70,8 @@ pub(crate) struct BranchInfo {
     pub name: SharedString,
     pub is_current: bool,
     pub is_remote: bool,
+    /// Starred by the user; listed first in its group.
+    pub is_favorite: bool,
     /// Commits on the upstream that aren't here (to pull).
     pub behind: u32,
     /// Commits here that aren't on the upstream (to push).
@@ -123,6 +125,7 @@ impl Data {
                 branches.sort_by(|a, b| {
                     b.is_current
                         .cmp(&a.is_current)
+                        .then_with(|| b.is_favorite.cmp(&a.is_favorite))
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 });
                 branches
@@ -228,6 +231,7 @@ mod tests {
             name: name.to_string().into(),
             is_current,
             is_remote,
+            is_favorite: false,
             behind: 0,
             ahead: 0,
             upstream: None,
@@ -297,6 +301,26 @@ mod tests {
             "v Remote".to_string(),
             "  Remote origin/dev".to_string(),
             "  Remote origin/main".to_string(),
+            "> Tags".to_string(),
+        ]));
+    }
+
+    #[test]
+    fn favorites_come_right_after_the_current_branch() {
+        let mut data = data();
+        for branch in &mut data.branches {
+            branch.is_favorite = matches!(branch.name.as_ref(), "main" | "origin/main");
+        }
+        let expanded = HashSet::from_iter([Group::Local, Group::Remote]);
+        let rows = describe(&entries(&data, "", &expanded));
+        assert!(rows.ends_with(&[
+            "v Local".to_string(),
+            "  Local dev".to_string(),
+            "  Local main".to_string(),
+            "  Local formBuilderUpdate".to_string(),
+            "v Remote".to_string(),
+            "  Remote origin/main".to_string(),
+            "  Remote origin/dev".to_string(),
             "> Tags".to_string(),
         ]));
     }

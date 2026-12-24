@@ -11,7 +11,7 @@ _Drafted 2026-11-19 from HANDOFF, ROADMAP, PROMPTS, SETTINGS_SYNC, BRAND and spo
 | A3 | Hidden Zed cloud/collab/plan copy (unreachable without sign-in) | S | leave it + guard test? |
 | A4 | Owner checks VEGA Dark (P06) and the AI Provider onboarding (P07) in the app | S | — |
 | U1 | `script/vega-upstream-check`: fails on new `.zed` project paths, new `build_zed_*_url` calls, `zed.dev` literals in non-test code, changed VEGA guards; run after each upstream merge and in CI | S | no |
-| C1 | ~~Turn off the active upstream workflows~~ Done 2026-11-20: all 12 disabled on GitHub, files kept. A workflow file added by a later upstream merge registers as active and needs disabling too | S | done |
+| C1 | ~~Turn off the active upstream workflows~~ Done 2026-11-20: all 12 disabled on GitHub, files kept (4 more on 2026-12-24). A workflow file added by a later upstream merge registers as active and needs disabling too | S | done |
 | M1 | Markdown view, edit and preview (IntelliJ parity): steps 1 to 5 built 2026-11-20 (ROADMAP M1–M4); owner's app check, then leftovers (ROADMAP M5) | M | ⌘B key, default layout |
 | C2 | CI: clippy on VEGA crates + the check script now; tagged release workflow (macOS DMG, Linux + musl remote server, Windows) later | M | depends on R1 |
 | R1 | Repository visibility | — | **yes, first** |
