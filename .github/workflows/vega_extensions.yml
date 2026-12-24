@@ -1,0 +1,73 @@
+# VEGA: builds the extension catalogue (vega/extensions.txt) and publishes it as
+# the files of the "extensions" release, where VEGA reads it. Only runs by hand.
+name: VEGA extensions
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the catalogue (otherwise it is only built)
+        type: boolean
+        default: false
+
+concurrency:
+  group: vega-extensions
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  # Runs third-party build scripts, so it has no write access and no secrets.
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Build the extension CLI
+        run: cargo build -p extension_cli
+      - name: Build the extensions
+        run: script/vega-extensions-catalogue --cli target/debug/zed-extension --output catalogue
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue
+          path: catalogue
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalogue
+          path: catalogue
+      - name: Upload the packages, then the index
+        run: |
+          gh release view extensions > /dev/null 2>&1 ||
+            gh release create extensions --latest=false --title "Extension catalogue" \
+              --notes "The files behind VEGA's Extensions page; not a release of VEGA. Each package is built from its author's public source and includes its licence; index.json names both."
+          # The index goes last, so it never names a package that isn't there.
+          gh release upload extensions catalogue/*.tar.gz --clobber
+          gh release upload extensions catalogue/index.json --clobber

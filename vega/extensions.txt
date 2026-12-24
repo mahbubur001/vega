@@ -1,0 +1,51 @@
+# The extensions in VEGA's catalogue, one id per line, from the public list at
+# https://github.com/zed-industries/extensions. Built from each author's source
+# by script/vega-extensions-catalogue; one whose licence doesn't clearly allow
+# redistribution is skipped (latex and vitesse had none on 2026-12-24). PHP isn't
+# here: it is built in.
+
+# Languages and file formats
+astro
+blade
+csv
+docker-compose
+dockerfile
+env
+git-firefly
+graphql
+html
+ini
+log
+lua
+make
+nginx
+prisma
+ruby
+scss
+sql
+svelte
+swift
+terraform
+toml
+twig
+vue
+xml
+
+# Editing
+emmet
+
+# Themes
+catppuccin
+dracula
+github-dark-default
+gruvbox-material
+nord
+one-dark-pro
+rose-pine-theme
+tokyo-night
+
+# Icon themes
+catppuccin-icons
+material-icon-theme
+symbols
+vscode-icons

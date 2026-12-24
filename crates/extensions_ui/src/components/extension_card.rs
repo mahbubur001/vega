@@ -74,7 +74,8 @@ impl ExtensionCardSource {
 
     fn download_count(&self) -> Option<u64> {
         match self {
-            Self::Remote { download_count, .. } => Some(*download_count),
+            // VEGA's catalogue doesn't count downloads.
+            Self::Remote { download_count, .. } => (*download_count > 0).then_some(*download_count),
             Self::Dev | Self::Installed => None,
         }
     }

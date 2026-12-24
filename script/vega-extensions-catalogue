@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""VEGA: builds the extension catalogue that `extension_host::vega_catalogue` reads.
+
+    cargo build -p extension_cli
+    script/vega-extensions-catalogue --cli target/debug/zed-extension \\
+        --output <dir> [--only toml,nord]
+
+Takes the ids in vega/extensions.txt, looks up each one's source repository and
+commit in github.com/zed-industries/extensions, builds it with the extension
+CLI, and writes <dir>/index.json and one <id>-<version>.tar.gz per extension.
+
+This runs the build scripts of third-party extensions. Run it in CI (the "VEGA
+extensions" workflow), or locally only with --only and themes, which have no
+code. An extension that can't be built, or whose licence isn't recognised, is
+left out and reported.
+
+To try a catalogue without publishing it:
+    python3 -m http.server --directory <dir> 8123
+    VEGA_EXTENSIONS_URL=http://localhost:8123 script/vega-dev-app <project>
+"""
+
+import argparse
+import configparser
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LIST_REPOSITORY = "https://github.com/zed-industries/extensions"
+BUILD_TIMEOUT_SECONDS = 20 * 60
+
+LICENSES = {
+    "Apache-2.0": r"apache license,?\s+version 2\.0",
+    "MIT": r"permission is hereby granted, free of charge, to any person obtaining a copy",
+    "BSD": r"redistribution and use in source and binary forms",
+    "AGPL": r"gnu affero general public license",
+    "LGPL": r"gnu lesser general public license",
+    "GPL": r"gnu general public license",
+    "MPL-2.0": r"mozilla public license,? version 2\.0",
+    "ISC": r"permission to use, copy, modify, and/?(or)? distribute this software for any purpose",
+    "Unlicense": r"this is free and unencumbered software released into the public domain",
+    "CC0": r"cc0 1\.0 universal",
+}
+
+
+class Skipped(Exception):
+    pass
+
+
+def git(*args, cwd=None):
+    command = ["git", "-c", "core.hooksPath=/dev/null", *args]
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Skipped(f"git {args[0]} failed: {result.stderr.strip()[-300:]}")
+    return result.stdout
+
+
+def wanted_ids():
+    lines = (ROOT / "vega/extensions.txt").read_text().splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+def load_list(directory):
+    git("clone", "--quiet", "--depth=1", LIST_REPOSITORY, str(directory))
+    extensions = tomllib.loads((directory / "extensions.toml").read_text())
+    modules = configparser.ConfigParser()
+    text = (directory / ".gitmodules").read_text()
+    modules.read_string("\n".join(line.strip() for line in text.splitlines()))
+    urls = {modules[name]["path"]: modules[name]["url"] for name in modules.sections()}
+    return extensions, urls
+
+
+def check_out(list_dir, listed, urls, directory):
+    submodule = listed["submodule"]
+    url = urls.get(submodule, "")
+    if not url.startswith("https://"):
+        raise Skipped(f"unexpected source address {url!r}")
+    commit = git("ls-tree", "HEAD", submodule, cwd=list_dir).split()[2]
+    directory.mkdir()
+    git("init", "--quiet", cwd=directory)
+    git("remote", "add", "origin", url, cwd=directory)
+    git("fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", commit, cwd=directory)
+    subpath = listed.get("path", "").strip("/")
+    if subpath:
+        # Files at the top (the licence) and the extension's own folder.
+        git("sparse-checkout", "set", subpath, cwd=directory)
+    git("checkout", "--quiet", "FETCH_HEAD", cwd=directory)
+    source = (directory / subpath).resolve()
+    if not source.is_relative_to(directory.resolve()):
+        raise Skipped(f"unexpected path {subpath!r}")
+    published_at = git("show", "-s", "--format=%cI", "HEAD", cwd=directory).strip()
+    return source, commit, published_at
+
+
+def find_licenses(source, top):
+    """The recognised licence files, from the extension's folder or, if it has
+    none, from the top of its repository."""
+    for directory in dict.fromkeys([source, top]):
+        found = {}
+        for path in sorted(directory.iterdir()):
+            if re.match(r"(licen[sc]e|copying|unlicense)", path.name, re.I) and path.is_file():
+                text = re.sub(r"\s+", " ", path.read_text(errors="replace").lower())
+                kind = next((k for k, rule in LICENSES.items() if re.search(rule, text)), None)
+                if kind:
+                    found[path] = kind
+        if found:
+            return found
+    raise Skipped("no recognised licence file")
+
+
+def add_licenses(archive, licenses, output):
+    """Copies `archive` to `output` with the licence files at its top."""
+    with tarfile.open(archive, "r:gz") as old, tarfile.open(output, "w:gz") as new:
+        names = set()
+        for member in old:
+            names.add(member.name.removeprefix("./"))
+            new.addfile(member, old.extractfile(member) if member.isfile() else None)
+        for path in licenses:
+            if path.name not in names:
+                content = path.read_bytes()
+                info = tarfile.TarInfo(f"./{path.name}")
+                info.size = len(content)
+                new.addfile(info, io.BytesIO(content))
+
+
+def build(extension_id, list_dir, extensions, urls, cli, work, output):
+    listed = extensions.get(extension_id)
+    if listed is None:
+        raise Skipped("not in the public list")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", extension_id):
+        raise Skipped("unexpected id")
+    source, commit, published_at = check_out(list_dir, listed, urls, work / extension_id)
+    licenses = find_licenses(source, work / extension_id)
+
+    packaged = work / f"{extension_id}-package"
+    packaged.mkdir()
+    command = [
+        str(cli),
+        f"--source-dir={source}",
+        f"--output-dir={packaged}",
+        f"--scratch-dir={work / 'scratch'}",
+    ]
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=BUILD_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        raise Skipped("build timed out") from None
+    if result.returncode != 0:
+        raise Skipped(f"build failed: {result.stderr.strip()[-600:]}")
+
+    manifest = json.loads((packaged / "manifest.json").read_text())
+    version = manifest["version"]
+    if not re.fullmatch(r"[A-Za-z0-9.+-]+", version):
+        raise Skipped(f"unexpected version {version!r}")
+    archive = f"{extension_id}-{version}.tar.gz"
+    add_licenses(packaged / "archive.tar.gz", licenses, output / archive)
+    return {
+        "id": extension_id,
+        **manifest,
+        "published_at": published_at,
+        "download_count": 0,
+        "archive": archive,
+        "sha256": hashlib.sha256((output / archive).read_bytes()).hexdigest(),
+        "license": " OR ".join(sorted(set(licenses.values()))),
+        "source": f"{urls[listed['submodule']].removesuffix('.git')}/tree/{commit}",
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--cli", type=Path, required=True, help="the built zed-extension")
+    parser.add_argument("--output", type=Path, required=True, help="a new or empty folder")
+    parser.add_argument("--only", help="comma-separated ids, instead of the whole list")
+    args = parser.parse_args()
+
+    cli = args.cli.resolve(strict=True)
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        sys.exit(f"{output} isn't empty")
+
+    ids = args.only.split(",") if args.only else wanted_ids()
+    entries, skipped = [], {}
+    with tempfile.TemporaryDirectory(prefix="vega-extensions-") as temp:
+        work = Path(temp)
+        list_dir = work / "list"
+        try:
+            extensions, urls = load_list(list_dir)
+        except Skipped as error:
+            sys.exit(f"couldn't load the public list: {error}")
+        for extension_id in ids:
+            print(f"{extension_id}…", flush=True)
+            try:
+                entry = build(extension_id, list_dir, extensions, urls, cli, work, output)
+                entries.append(entry)
+                print(f"  {entry['version']} ({entry['license']})", flush=True)
+            except (Skipped, OSError, KeyError, ValueError, tarfile.TarError) as error:
+                skipped[extension_id] = str(error) or repr(error)
+                print(f"  skipped: {skipped[extension_id]}", flush=True)
+
+    index = json.dumps({"extensions": entries}, indent=1, ensure_ascii=False)
+    (output / "index.json").write_text(index + "\n")
+
+    lines = [f"{len(entries)} of {len(ids)} extensions built."]
+    lines += [f"- skipped `{name}`: {why.splitlines()[-1]}" for name, why in skipped.items()]
+    print("\n".join(lines))
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as file:
+            file.write("\n".join(lines) + "\n")
+    # A few broken extensions are normal; most of them failing means that the
+    # build itself is broken, and publishing would empty the catalogue.
+    if len(entries) * 2 < len(ids):
+        sys.exit("too many extensions failed")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,7 @@
 mod capability_granter;
 pub mod extension_settings;
 pub mod headless_host;
+mod vega_catalogue;
 pub mod wasm_host;
 
 #[cfg(test)]
@@ -9,8 +10,8 @@ mod extension_store_test;
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_compression::futures::bufread::GzipDecoder;
 use async_tar::Archive;
-use client::{Client, proto, telemetry::Telemetry, zed_urls::ApiUrlExt as _};
-use cloud_api_types::{ExtensionMetadata, ExtensionProvides, GetExtensionsResponse};
+use client::{Client, proto, telemetry::Telemetry};
+use cloud_api_types::{ExtensionMetadata, ExtensionProvides};
 use collections::{BTreeMap, BTreeSet, FxHashSet, HashMap, HashSet, btree_map};
 pub use extension::ExtensionManifest;
 use extension::extension_builder::{CompileExtensionOptions, ExtensionBuilder};
@@ -22,7 +23,7 @@ use extension::{
 use fs::{Fs, RemoveOptions, RenameOptions};
 use futures::future::{Shared, join_all};
 use futures::{
-    AsyncReadExt as _, Future, FutureExt as _, StreamExt as _,
+    Future, FutureExt as _, StreamExt as _,
     channel::{
         mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
         oneshot,
@@ -34,7 +35,7 @@ use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EntityId, EventEmitter, Global, Subscription,
     Task, TaskExt, UpdateGlobal as _, WeakEntity, actions,
 };
-use http_client::{AsyncBody, HttpClient, HttpClientWithUrl};
+use http_client::{HttpClient, HttpClientWithUrl};
 use language::{
     LanguageConfig, LanguageMatcher, LanguageName, LanguageQueries, LoadedLanguage, QueryFile,
     QueryFileContents, QueryFiles, Rope,
@@ -57,15 +58,11 @@ use std::{
     time::{Duration, Instant},
 };
 use task::TaskTemplates;
-use url::Url;
 use util::{
     PathExt, ResultExt,
     paths::{PathStyle, RemotePathBuf},
 };
-use wasm_host::{
-    WasmExtension, WasmHost,
-    wit::{is_supported_wasm_api_version, wasm_api_version_range},
-};
+use wasm_host::{WasmExtension, WasmHost, wit::is_supported_wasm_api_version};
 
 pub use extension::{
     ExtensionLibraryKind, GrammarManifestEntry, OldExtensionManifest, SchemaVersion,
@@ -690,53 +687,33 @@ impl ExtensionStore {
         provides_filter: Option<&BTreeSet<ExtensionProvides>>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let version = SchemaVersion::CURRENT.to_string();
-        let mut query = vec![("max_schema_version", version.as_str())];
-        if let Some(search) = search {
-            query.push(("filter", search));
-        }
-
-        let provides_filter = provides_filter.map(|provides_filter| {
-            provides_filter
-                .iter()
-                .map(|provides| provides.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-        if let Some(provides_filter) = provides_filter.as_deref() {
-            query.push(("provides", provides_filter));
-        }
-
-        self.fetch_extensions_from_api("/extensions", &query, cx)
+        let search = search.map(ToOwned::to_owned);
+        let provides_filter = provides_filter.cloned();
+        self.fetch_from_catalogue(
+            move |catalogue| catalogue.search(search.as_deref(), provides_filter.as_ref()),
+            cx,
+        )
     }
 
     pub fn fetch_extensions_with_update_available(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let schema_versions = schema_version_range();
-        let wasm_api_versions = wasm_api_version_range(ReleaseChannel::global(cx));
+        let release_channel = ReleaseChannel::global(cx);
         let extension_settings = ExtensionSettings::get_global(cx);
         let extension_ids = self
             .extension_index
             .extensions
             .iter()
             .filter(|(id, entry)| !entry.dev && extension_settings.should_auto_update(id))
-            .map(|(id, _)| id.as_ref())
-            .collect::<Vec<_>>()
-            .join(",");
-        let task = self.fetch_extensions_from_api(
-            "/extensions/updates",
-            &[
-                ("min_schema_version", &schema_versions.start().to_string()),
-                ("max_schema_version", &schema_versions.end().to_string()),
-                (
-                    "min_wasm_api_version",
-                    &wasm_api_versions.start().to_string(),
-                ),
-                ("max_wasm_api_version", &wasm_api_versions.end().to_string()),
-                ("ids", &extension_ids),
-            ],
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let task = self.fetch_from_catalogue(
+            move |catalogue| {
+                let mut extensions = catalogue.with_ids(&extension_ids);
+                extensions.retain(|extension| is_version_compatible(release_channel, extension));
+                extensions
+            },
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -762,7 +739,8 @@ impl ExtensionStore {
         extension_id: &str,
         cx: &mut Context<Self>,
     ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        self.fetch_extensions_from_api(&format!("/extensions/{extension_id}"), &[], cx)
+        let extension_id: Arc<str> = extension_id.into();
+        self.fetch_from_catalogue(move |catalogue| catalogue.with_ids(&[extension_id]), cx)
     }
 
     /// Installs any extensions that should be included with Zed by default.
@@ -840,41 +818,18 @@ impl ExtensionStore {
         anyhow::Ok(())
     }
 
-    fn fetch_extensions_from_api(
+    /// VEGA: reads VEGA's catalogue instead of Zed's registry.
+    fn fetch_from_catalogue(
         &self,
-        path: &str,
-        query: &[(&str, &str)],
+        select: impl FnOnce(vega_catalogue::Catalogue) -> Vec<ExtensionMetadata> + 'static,
         cx: &mut Context<ExtensionStore>,
     ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let url = self.http_client.build_api_url(path, query);
         let http_client = self.http_client.clone();
         cx.spawn(async move |_, _| {
-            let mut response = http_client
-                .get(url?.as_ref(), AsyncBody::empty(), true)
-                .await?;
-
-            let mut body = Vec::new();
-            response
-                .body_mut()
-                .read_to_end(&mut body)
-                .await
-                .context("error reading extensions")?;
-
-            if response.status().is_client_error() {
-                let text = String::from_utf8_lossy(body.as_slice());
-                bail!(
-                    "status error {}, response: {text:?}",
-                    response.status().as_u16()
-                );
-            }
-
-            let mut response: GetExtensionsResponse = serde_json::from_slice(&body)?;
-
-            response
-                .data
-                .retain(|extension| !SUPPRESSED_EXTENSIONS.contains(extension.id.as_ref()));
-
-            Ok(response.data)
+            let catalogue = vega_catalogue::Catalogue::fetch(http_client.as_ref()).await?;
+            let mut extensions = select(catalogue);
+            extensions.retain(|extension| !SUPPRESSED_EXTENSIONS.contains(extension.id.as_ref()));
+            Ok(extensions)
         })
     }
 
@@ -888,10 +843,10 @@ impl ExtensionStore {
             .detach_and_log_err(cx);
     }
 
-    fn install_or_upgrade_extension_at_endpoint(
+    fn install_or_upgrade_extension_from_catalogue(
         &mut self,
         extension_id: Arc<str>,
-        url: Url,
+        version: Option<Arc<str>>,
         operation: ExtensionOperation,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
@@ -899,6 +854,8 @@ impl ExtensionStore {
         let staging_dir = self.staging_dir.clone();
         let http_client = self.http_client.clone();
         let fs = self.fs.clone();
+        let release_channel = ReleaseChannel::global(cx);
+        let catalogue_id = extension_id.clone();
 
         match self.outstanding_operations.entry(extension_id.clone()) {
             btree_map::Entry::Occupied(_) => return Task::ready(Ok(())),
@@ -916,29 +873,13 @@ impl ExtensionStore {
             });
 
             cx.background_spawn(async move {
-                let mut response = http_client
-                    .get(url.as_ref(), Default::default(), true)
-                    .await
-                    .context("downloading extension")?;
-
-                let content_length = response
-                    .headers()
-                    .get(http_client::http::header::CONTENT_LENGTH)
-                    .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
-
-                let mut body = BufReader::new(response.body_mut());
-                let mut tar_gz_bytes = Vec::new();
-                body.read_to_end(&mut tar_gz_bytes).await?;
-
-                if let Some(content_length) = content_length {
-                    let actual_len = tar_gz_bytes.len();
-                    if content_length != actual_len {
-                        bail!(
-                            "downloaded extension size {actual_len} \
-                        does not match content length {content_length}"
-                        );
-                    }
-                }
+                let tar_gz_bytes = vega_catalogue::download(
+                    http_client.as_ref(),
+                    &catalogue_id,
+                    version.as_deref(),
+                    |extension| is_version_compatible(release_channel, extension),
+                )
+                .await?;
 
                 let decompressed_bytes = GzipDecoder::new(BufReader::new(tar_gz_bytes.as_slice()));
                 let archive = Archive::new(decompressed_bytes);
@@ -1005,31 +946,9 @@ impl ExtensionStore {
     pub fn install_latest_extension(&mut self, extension_id: Arc<str>, cx: &mut Context<Self>) {
         log::info!("installing extension {extension_id} latest version");
 
-        let schema_versions = schema_version_range();
-        let wasm_api_versions = wasm_api_version_range(ReleaseChannel::global(cx));
-
-        let Some(url) = self
-            .http_client
-            .build_api_url(
-                &format!("/extensions/{extension_id}/download"),
-                &[
-                    ("min_schema_version", &schema_versions.start().to_string()),
-                    ("max_schema_version", &schema_versions.end().to_string()),
-                    (
-                        "min_wasm_api_version",
-                        &wasm_api_versions.start().to_string(),
-                    ),
-                    ("max_wasm_api_version", &wasm_api_versions.end().to_string()),
-                ],
-            )
-            .log_err()
-        else {
-            return;
-        };
-
-        self.install_or_upgrade_extension_at_endpoint(
+        self.install_or_upgrade_extension_from_catalogue(
             extension_id,
-            url,
+            None,
             ExtensionOperation::Install,
             cx,
         )
@@ -1053,18 +972,7 @@ impl ExtensionStore {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         log::info!("installing extension {extension_id} {version}");
-        let Some(url) = self
-            .http_client
-            .build_api_url(
-                &format!("/extensions/{extension_id}/{version}/download"),
-                &[],
-            )
-            .log_err()
-        else {
-            return Task::ready(Ok(()));
-        };
-
-        self.install_or_upgrade_extension_at_endpoint(extension_id, url, operation, cx)
+        self.install_or_upgrade_extension_from_catalogue(extension_id, Some(version), operation, cx)
     }
 
     pub fn uninstall_extension(
