@@ -53,3 +53,15 @@ Side-by-side passes (2026-12-27 afternoon, commits 04402c8 … latest), PhpStorm
 - Fixed along the way: stale menu bar, root not opening after a failed first connection, click vs double-click, root folding on click, picker rows spilling, Sync toolbar and columns, WebDAV/Local forms, PhpStorm's conflict wording, excluded counts.
 - Seen in PhpStorm: screen 22 automatic upload log ("Automatic upload … completed"); its conflict prompt never appeared for me; screen 26 copy/paste logs "Copy Remote Items"; screen 28 Upload Here uploads through the mapping; screen 29 "Select Host to Connect".
 - Still open: screen 30 (commit window: needs a change to show), 31 shortcuts, the SSH terminal itself in VEGA (not seen; Chrome took the screen).
+
+Shortcuts (screen 31), from PhpStorm's webDeployment plugin.xml, its macOS keymap and the owner's "Mahbubur keys":
+| PhpStorm | Key | VEGA |
+|---|---|---|
+| Upload To… | ⌥⇧⌘X | ✓ default and JetBrains keymaps |
+| Upload Current Remote File | ⌥⇧Q | ✓ default and JetBrains keymaps |
+| Owner: Upload to Default Server | ⌃S | ✓ owner's keymap.json |
+| Owner: Upload Current Remote File | ⇧⌃S | ✓ owner's keymap.json |
+| Owner: Remote Host window | ⌘3 | ✓ owner's keymap.json |
+| Remote Host: Upload Here (owner ⌃S), Rename ⇧F6, Delete ⌦, Cut/Copy/Paste, Edit Local File ⌘↓/F4, Copy Absolute Path ⇧⌘C, Refresh ⌘R, Collapse All ⌘− | | ✓ |
+| Folder diff: Refresh ⌘R, Synchronize Selected ↩, Synchronize All ⌘↩, Space changes the action | | ✓ (⌘R added) |
+Retry after a failed login: VEGA already asks for the password again (the "Login failed" seen earlier came from the agent pressing Escape on the prompt).

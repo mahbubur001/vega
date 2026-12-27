@@ -37,6 +37,8 @@ actions!(
         SynchronizeSelected,
         /// Runs every chosen action.
         SynchronizeAll,
+        /// Compares again (PhpStorm's Refresh, ⌘R).
+        Refresh,
     ]
 );
 
@@ -905,7 +907,10 @@ impl SyncView {
                         IconButton::new("sync-refresh", IconName::RotateCw)
                             .icon_size(IconSize::Small)
                             .icon_color(teal)
-                            .tooltip(Tooltip::text("Refresh"))
+                            .tooltip({
+                                let focus = self.focus_handle.clone();
+                                move |_, cx| Tooltip::for_action_in("Refresh", &Refresh, &focus, cx)
+                            })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.compare(window, cx))),
                     )
@@ -1221,6 +1226,7 @@ impl Render for SyncView {
             .on_action(cx.listener(Self::cycle_selected))
             .on_action(cx.listener(Self::synchronize_selected))
             .on_action(cx.listener(Self::synchronize_all))
+            .on_action(cx.listener(|this, _: &Refresh, window, cx| this.compare(window, cx)))
             .child(self.render_toolbar(window, cx))
             .children(self.render_status())
             .child(self.render_header(cx))

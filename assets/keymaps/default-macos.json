@@ -1094,6 +1094,9 @@
     "bindings": {
       "alt-cmd-u": "deployment::UploadToDefaultServer",
       "alt-shift-cmd-u": "deployment::UploadTo",
+      // PhpStorm's own defaults: Upload To… and Upload Current Remote File.
+      "alt-shift-cmd-x": "deployment::UploadTo",
+      "alt-shift-q": "deployment::UploadCurrentRemoteFile",
       // PhpStorm: New Scratch File (takes over New Window, which stays in the File menu).
       "cmd-shift-n": "scratches::NewScratchFile",
       "ctrl-shift-r": "scratches::RunScratch",
@@ -1106,6 +1109,7 @@
       "space": "deployment_sync::CycleAction",
       "enter": "deployment_sync::SynchronizeSelected",
       "cmd-enter": "deployment_sync::SynchronizeAll",
+      "cmd-r": "deployment_sync::Refresh",
     },
   },
   {
