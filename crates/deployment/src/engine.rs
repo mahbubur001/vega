@@ -79,6 +79,8 @@ pub struct Failure {
 pub struct Summary {
     pub transferred: u32,
     pub skipped: u32,
+    /// Left out because excluded (Excluded Paths, exclude by name).
+    pub excluded: u32,
     pub failed: Vec<Failure>,
     pub cancelled: bool,
 }
@@ -99,6 +101,7 @@ impl Summary {
     fn merge(&mut self, o: Summary) {
         self.transferred += o.transferred;
         self.skipped += o.skipped;
+        self.excluded += o.excluded;
         self.failed.extend(o.failed);
         self.cancelled |= o.cancelled;
     }
@@ -112,10 +115,16 @@ impl Summary {
         } else {
             format!("Upload to {server}")
         };
-        let mut parts = vec![match self.transferred {
+        let mut parts = Vec::new();
+        match self.excluded {
+            0 => {}
+            1 => parts.push("1 item excluded".to_string()),
+            n => parts.push(format!("{n} items excluded")),
+        }
+        parts.push(match self.transferred {
             1 => "1 file transferred".to_string(),
             n => format!("{n} files transferred"),
-        }];
+        });
         if self.skipped > 0 {
             parts.push(format!("{} skipped", self.skipped));
         }
@@ -596,7 +605,7 @@ impl Engine {
         paths: &[PathBuf],
         explicit: bool,
     ) -> Result<Summary> {
-        let (files, dirs) = collect_local(&t, paths);
+        let (files, dirs, excluded) = crate::deploy::collect_local_counting(&t, paths);
         if files.is_empty() && dirs.is_empty() {
             let unmapped = paths.iter().find(|p| t.mapper.to_remote(p).is_none());
             return Err(RemoteError::new(
@@ -635,6 +644,7 @@ impl Engine {
         let check = t.options.warn_on_newer_remote != OverwriteCheck::None;
         let mut summary = Summary::default();
         let mut receivers = Vec::new();
+        summary.excluded = excluded;
         let started = Instant::now();
         let name = t.server.name.clone();
         self.log_for(&name, Level::Info, format!("Upload to {name}"));
@@ -664,6 +674,7 @@ impl Engine {
                 files.iter().filter_map(|f| f.parent()).collect();
             for d in dirs.iter().filter(|d| !with_files.contains(d.as_path())) {
                 if let Some(remote) = t.mapper.to_remote(d) {
+                    self.log_for(&name, Level::Info, format!("Create folder '{remote}'"));
                     receivers.push((d.display().to_string(), self.queue_mkdir(&t, remote)));
                 }
             }

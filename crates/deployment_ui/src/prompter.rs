@@ -216,18 +216,19 @@ impl Prompter for WindowPrompter {
     }
 
     async fn conflict(&self, question: &ConflictQuestion, allow_compare: bool) -> ConflictDecision {
-        let message = format!(
-            "{} on {} is newer than your local copy.",
+        // PhpStorm's "Upload to <server>" question (WDBundle overwrite.remote.dialog.*);
+        // VEGA compares instead of merging.
+        let message = format!("Upload to {}", question.server_name);
+        let detail = format!(
+            "File '{}' was changed on '{}' server.",
             question.remote_path, question.server_name
         );
         let answers: &[&str] = if allow_compare {
-            &["Overwrite", "Compare", "Skip", "Cancel"]
+            &["Overwrite", "Compare", "Skip this file", "Cancel"]
         } else {
-            &["Overwrite", "Skip", "Cancel"]
+            &["Overwrite", "Skip this file", "Cancel"]
         };
-        let choice = self
-            .choose(Level::Warning, message, question.reason.clone(), answers)
-            .await;
+        let choice = self.choose(Level::Warning, message, detail, answers).await;
         match (choice, allow_compare) {
             (Some(0), _) => ConflictDecision::Overwrite,
             (Some(1), true) => ConflictDecision::Compare,

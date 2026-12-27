@@ -954,6 +954,29 @@ impl RemoteHostPanel {
         let Some(dir) = self.target_dir() else {
             return;
         };
+        // PhpStorm: on a mapped file or folder, Upload Here uploads its project
+        // counterpart through the mapping (with Confirm Uploading); elsewhere it
+        // asks which local items to put there.
+        let mapped: Vec<PathBuf> = self
+            .selected_paths()
+            .iter()
+            .filter_map(|path| self.item(path).and_then(|item| item.local.clone()))
+            .collect();
+        if !mapped.is_empty() {
+            let Some(id) = self.server().map(|choice| choice.id.clone()) else {
+                return;
+            };
+            let reload = Self::parents_of(&self.selected_paths());
+            self.run(
+                reload,
+                move |engine, _| {
+                    async move { summary_result(engine.upload(Some(&id), &mapped, true).await?) }
+                        .boxed()
+                },
+                cx,
+            );
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,

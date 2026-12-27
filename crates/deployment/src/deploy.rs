@@ -329,12 +329,24 @@ pub async fn download_to(
 
 /// Deployable files (and directories, for empty-dir creation) under the given local paths.
 pub fn collect_local(t: &Target, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (files, dirs, _) = collect_local_counting(t, roots);
+    (files, dirs)
+}
+
+/// Like [`collect_local`], also counting the items left out because they are
+/// excluded (PhpStorm's "1 item excluded").
+pub fn collect_local_counting(t: &Target, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>, u32) {
+    let mut excluded = 0;
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut stack: Vec<PathBuf> = roots.iter().rev().cloned().collect();
     while let Some(p) = stack.pop() {
-        if t.mapper.is_local_excluded(&p) || t.mapper.to_remote(&p).is_none() {
+        if t.mapper.to_remote(&p).is_none() {
+            continue;
+        }
+        if t.mapper.is_local_excluded(&p) {
+            excluded += 1;
             continue;
         }
         let Ok(meta) = std::fs::metadata(&p) else {
@@ -358,7 +370,7 @@ pub fn collect_local(t: &Target, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBu
             files.push(p);
         }
     }
-    (files, dirs)
+    (files, dirs, excluded)
 }
 
 /// Remote files (with stats) and directories under `root`, honoring remote excludes. Doesn't follow directory
