@@ -58,18 +58,23 @@ pub fn reload_window(workspace: &mut Workspace, window: &mut Window, cx: &mut Co
     let bounds = window.window_bounds();
     let display = window.display(cx).and_then(|display| display.uuid().ok());
 
-    let this = cx.entity();
-    let mut saving = vec![workspace.flush_serialization(window, cx)];
+    let flushed = workspace.flush_serialization(window, cx);
     let hooks = cx
         .try_global::<ReloadHooks>()
         .map(|hooks| hooks.0.clone())
         .unwrap_or_default();
-    for hook in hooks {
-        saving.push(hook(&this, window, cx));
-    }
+    let this = cx.entity();
 
     let db = WorkspaceDb::global(cx);
     cx.spawn(async move |_, cx| {
+        // The hooks run once this action's update of the workspace is over,
+        // so they can read it.
+        let mut saving = vec![flushed];
+        old_window.update(cx, |_, window, cx| {
+            for hook in &hooks {
+                saving.push(hook(&this, window, cx));
+            }
+        })?;
         futures::future::join_all(saving).await;
         let serialized = db.workspace_for_id(workspace_id);
         let mut options = cx.update(|cx| (app_state.build_window_options)(display, cx));
