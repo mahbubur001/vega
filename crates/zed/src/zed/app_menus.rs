@@ -361,12 +361,28 @@ fn deployment_menu(cx: &App) -> Menu {
         Some(name) => format!("{with} {name}"),
         None => without.to_string(),
     };
-    Menu::new("Deployment").items([
+    let mut items = vec![
         MenuItem::action(
             named("Upload to", "Upload to Default Server"),
             deploy::UploadToDefaultServer,
         ),
         MenuItem::action("Upload To…", deploy::UploadTo),
+    ];
+    // PhpStorm lists these while editors are open.
+    if state.has_open_files {
+        items.push(MenuItem::action(
+            named(
+                "Upload All Opened Files to",
+                "Upload All Opened Files to Default Server",
+            ),
+            deploy::UploadAllOpenFilesToDefaultServer,
+        ));
+        items.push(MenuItem::action(
+            "Upload All Open Files To…",
+            deploy::UploadAllOpenFilesTo,
+        ));
+    }
+    items.extend([
         MenuItem::action(
             named("Download from", "Download from Default Server"),
             deploy::DownloadFromDefaultServer,
@@ -392,9 +408,16 @@ fn deployment_menu(cx: &App) -> Menu {
         MenuItem::separator(),
         MenuItem::action("Configuration…", deploy::OpenDeploymentServers),
         MenuItem::action("Options…", deploy::OpenDeploymentOptions),
-        MenuItem::action("Automatic Upload", deploy::ToggleAutomaticUpload)
-            .checked(state.automatic_upload),
+        MenuItem::action(
+            match &state.automatic_upload_mode {
+                Some(mode) if state.automatic_upload => format!("Automatic Upload ({mode})"),
+                _ => "Automatic Upload".to_string(),
+            },
+            deploy::ToggleAutomaticUpload,
+        )
+        .checked(state.automatic_upload),
         MenuItem::separator(),
         MenuItem::action("Browse Remote Host", deploy::ToggleRemoteHost),
-    ])
+    ]);
+    Menu::new("Deployment").items(items)
 }

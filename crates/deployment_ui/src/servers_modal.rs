@@ -247,6 +247,9 @@ enum ExcludedSide {
 /// Width of the labels in front of the fields.
 const LABEL_WIDTH: f32 = 7.5;
 
+/// PhpStorm's dark-theme selection blue for list rows.
+pub(crate) const PHPSTORM_SELECTION: u32 = 0x2e436e;
+
 pub(crate) struct ServersModal {
     root: PathBuf,
     draft: Draft,
@@ -2106,13 +2109,13 @@ impl ServersModal {
                 |o, v| o.confirm_upload = v,
                 cx,
             ))
-            .child(wide_row(
+            .child(long_row(
                 "Upload changed files automatically to the default server",
                 dialog::combo_box(
                     "auto-upload",
                     None,
                     choice_label(&AUTO_UPLOAD, &options.auto_upload),
-                    Some(rems(14.)),
+                    Some(rems(17.)),
                     {
                         let this = this.clone();
                         move |window, cx| {
@@ -2160,7 +2163,7 @@ impl ServersModal {
                 )
                 .into_any_element(),
             ))
-            .child(wide_row(
+            .child(long_row(
                 "Preserve original file permissions",
                 h_flex()
                     .gap_4()
@@ -2193,13 +2196,13 @@ impl ServersModal {
                 &form.folder_permissions,
                 cx,
             ))
-            .child(wide_row(
+            .child(long_row(
                 "Warn when uploading over newer file:",
                 dialog::combo_box(
                     "warn-newer",
                     None,
                     choice_label(&OVERWRITE_CHECKS, &options.warn_on_newer_remote),
-                    Some(rems(14.)),
+                    Some(rems(17.)),
                     {
                         let this = this.clone();
                         move |window, cx| {
@@ -2450,7 +2453,7 @@ impl ServersModal {
 
         let colors = cx.theme().colors();
         let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
-        let selected_bg = colors.text_accent.opacity(0.28);
+        let selected_bg: gpui::Hsla = gpui::rgb(PHPSTORM_SELECTION).into();
         let missing_local = form
             .mappings
             .iter()
@@ -2609,7 +2612,7 @@ impl ServersModal {
                     })),
             );
         let colors = cx.theme().colors();
-        let selected_bg = colors.text_accent.opacity(0.28);
+        let selected_bg: gpui::Hsla = gpui::rgb(PHPSTORM_SELECTION).into();
         let list = if form.excluded.is_empty() {
             v_flex()
                 .flex_1()
@@ -3349,6 +3352,21 @@ fn wide_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
         .child(div().flex_1().min_w_0().child(field))
 }
 
+/// An Options row whose label needs one long line ("Upload changed files
+/// automatically to the default server"); the field follows it, as in PhpStorm.
+fn long_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .gap_3()
+        .child(
+            div()
+                .w(rems(23.))
+                .flex_none()
+                .child(Label::new(label).single_line()),
+        )
+        .child(div().flex_1().min_w_0().child(field))
+}
+
 /// The icon and color a server type gets in lists and menus.
 pub(crate) fn server_type_icon(kind: ServerType) -> (IconName, Color) {
     match kind {
@@ -3546,7 +3564,7 @@ impl RenderOnce for ListItemButton {
         let (icon, color) = server_type_icon(self.kind);
         let colors = cx.theme().colors();
         // PhpStorm marks the selected server with an accent-blue fill.
-        let selected_bg = colors.text_accent.opacity(0.28);
+        let selected_bg: gpui::Hsla = gpui::rgb(PHPSTORM_SELECTION).into();
         let hover_bg = colors.ghost_element_hover;
         h_flex()
             .id(("deployment-server", self.index))

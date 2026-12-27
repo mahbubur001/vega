@@ -1939,16 +1939,12 @@ impl RemoteHostPanel {
                             }),
                     )
                     .child(
-                        tool(
-                            "remote-host-collapse",
-                            IconName::ListCollapse,
-                            "Collapse All",
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+                        tool("remote-host-collapse", IconName::Minimize, "Collapse All")
+                            .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
                     )
                     .child(
                         tool("remote-host-refresh", IconName::RotateCw, "Refresh")
-                            .icon_color(Color::Accent)
+                            .icon_color(Color::Custom(gpui::rgb(0x3fb7a9).into()))
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                     .child(

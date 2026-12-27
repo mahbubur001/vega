@@ -98,17 +98,31 @@ pub fn init(cx: &mut App) {
         show_requests(requests, window, cx);
 
         // The menu bar's Tools › Deployment follows the active window's project.
-        cx.observe_in(&store, window, |_, store, window, cx| {
-            if window.is_window_active() {
-                update_menu_state(&store, cx);
+        cx.observe_in(&store, window, |workspace, store, window, cx| {
+            // Also when nothing has set the menu yet (the first window at launch).
+            if window.is_window_active() || !cx.has_global::<zed_actions::deployment::MenuState>() {
+                let open = workspace.active_item(cx).is_some();
+                update_menu_state(&store, open, cx);
             }
         })
         .detach();
         cx.observe_window_activation(window, {
             let store = store.clone();
-            move |_, window, cx| {
+            move |workspace, window, cx| {
                 if window.is_window_active() {
-                    update_menu_state(&store, cx);
+                    let open = workspace.active_item(cx).is_some();
+                    update_menu_state(&store, open, cx);
+                }
+            }
+        })
+        .detach();
+        cx.subscribe_in(&cx.entity(), window, {
+            let store = store.clone();
+            move |workspace, _, event: &workspace::Event, window, cx| {
+                if matches!(event, workspace::Event::ActiveItemChanged) && window.is_window_active()
+                {
+                    let open = workspace.active_item(cx).is_some();
+                    update_menu_state(&store, open, cx);
                 }
             }
         })
@@ -264,15 +278,23 @@ fn register_actions(workspace: &mut Workspace, store: Entity<DeploymentStore>) {
     });
 }
 
-fn update_menu_state(store: &Entity<DeploymentStore>, cx: &mut App) {
+fn update_menu_state(store: &Entity<DeploymentStore>, has_open_files: bool, cx: &mut App) {
     let engine = store.read(cx).engines().into_iter().next();
+    let mode = engine
+        .as_ref()
+        .map(|engine| engine.config().options().auto_upload);
     let state = zed_actions::deployment::MenuState {
         default_server: engine
             .as_ref()
             .and_then(|engine| engine.default_server())
             .map(|server| server.server.name),
-        automatic_upload: engine
-            .is_some_and(|engine| engine.config().options().auto_upload != AutoUpload::Never),
+        automatic_upload: mode.is_some_and(|mode| mode != AutoUpload::Never),
+        automatic_upload_mode: match mode {
+            Some(AutoUpload::Always) => Some("Always".into()),
+            Some(AutoUpload::OnExplicitSave) => Some("On explicit save action".into()),
+            _ => None,
+        },
+        has_open_files,
     };
     zed_actions::deployment::set_menu_state(state, cx);
 }

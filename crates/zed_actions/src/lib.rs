@@ -1119,6 +1119,10 @@ pub mod deployment {
     pub struct MenuState {
         pub default_server: Option<String>,
         pub automatic_upload: bool,
+        /// PhpStorm's mode label after "Automatic Upload" ("Always", "On explicit save action").
+        pub automatic_upload_mode: Option<String>,
+        /// An editor is open, so "Upload All Opened Files" applies.
+        pub has_open_files: bool,
     }
 
     impl Global for MenuState {}

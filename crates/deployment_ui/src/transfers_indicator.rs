@@ -152,14 +152,7 @@ impl Render for TransfersIndicator {
                         Label::new(default.server.name)
                             .size(LabelSize::Small)
                             .color(Color::Muted),
-                    )
-                    .when(auto_upload != AutoUpload::Never, |row| {
-                        row.child(
-                            Icon::new(IconName::ArrowUp)
-                                .size(IconSize::XSmall)
-                                .color(Color::Accent),
-                        )
-                    }),
+                    ),
             );
             return self.default_server_popover(trigger, tooltip);
         }

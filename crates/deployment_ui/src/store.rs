@@ -183,8 +183,13 @@ impl DeploymentStore {
                     match self.engines.get(worktree_id) {
                         Some(engine) => {
                             let engine = engine.clone();
-                            cx.background_spawn(async move { engine.reload_config() })
-                                .detach();
+                            // Observers (menu bar, status bar) refresh once it is reloaded.
+                            let reload = cx.background_spawn(async move { engine.reload_config() });
+                            cx.spawn(async move |this, cx| {
+                                reload.await;
+                                this.update(cx, |_, cx| cx.notify()).ok();
+                            })
+                            .detach();
                         }
                         None => self.load_engine(*worktree_id, cx),
                     }

@@ -7,7 +7,7 @@ use gpui::{
     Bounds, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Pixels, TitlebarOptions,
     WindowBounds, WindowKind, WindowOptions,
 };
-use ui::{Callout, Checkbox, Modal, ModalHeader, Section, Severity, ToggleState, prelude::*};
+use ui::{Callout, Checkbox, Severity, ToggleState, prelude::*};
 use ui_input::InputField;
 
 use crate::dialog;
@@ -29,8 +29,8 @@ pub(crate) fn open_window(
     cx: &mut App,
 ) {
     // Taller when it has to show why the last attempt failed.
-    let height = if request.error.is_some() { 330. } else { 250. };
-    let size = gpui::size(px(440.), px(height));
+    let height = if request.error.is_some() { 340. } else { 260. };
+    let size = gpui::size(px(380.), px(height));
     let origin = parent.center() - gpui::point(size.width / 2., size.height / 2.);
     cx.open_window(
         WindowOptions {
@@ -76,16 +76,13 @@ impl SecretModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let label = match request.kind {
-            SecretKind::Password => "Password",
-            SecretKind::Passphrase => "Key passphrase",
-        };
-        let input = cx.new(|cx| InputField::new(window, cx, "").label(label).masked(true));
+        let input = cx.new(|cx| InputField::new(window, cx, "").masked(true));
         input.read(cx).editor().focus_handle(cx).focus(window, cx);
         Self {
             request,
             input,
-            save: true,
+            // PhpStorm's "Save" starts unticked.
+            save: false,
             reply: Some(reply),
             focus_handle: cx.focus_handle(),
         }
@@ -118,17 +115,38 @@ impl Focusable for SecretModal {
 }
 
 impl Render for SecretModal {
+    /// PhpStorm's "Login to <server>": Host and Username (read-only), Password,
+    /// "Save (?)", Cancel and OK.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = theme_settings::setup_ui_font(window, cx);
-        let (headline, icon) = match self.request.kind {
-            SecretKind::Password => (
-                format!("Sign in to {}", self.request.server_name),
-                IconName::Lock,
-            ),
-            SecretKind::Passphrase => ("Unlock SSH key".to_string(), IconName::Lock),
-        };
         let focus = self.focus_handle.clone();
-
+        let (user, host) = match self.request.target.split_once('@') {
+            Some((user, host)) => (user.to_string(), host.to_string()),
+            None => (String::new(), self.request.target.clone()),
+        };
+        let passphrase = matches!(self.request.kind, SecretKind::Passphrase);
+        let title = if passphrase {
+            "Enter Passphrase".to_string()
+        } else {
+            format!("Login to {}", self.request.server_name)
+        };
+        let colors = cx.theme().colors();
+        let row = |label: &'static str, field: AnyElement| {
+            h_flex()
+                .gap_3()
+                .child(div().w(rems(5.5)).flex_none().child(Label::new(label)))
+                .child(div().flex_1().min_w_0().child(field))
+        };
+        let read_only = |text: String| {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(colors.border_variant)
+                .child(Label::new(text).color(Color::Disabled).single_line())
+                .into_any_element()
+        };
         v_flex()
             .key_context("DeploymentSecretModal")
             .track_focus(&self.focus_handle)
@@ -136,51 +154,67 @@ impl Render for SecretModal {
             .on_action(cx.listener(Self::cancel))
             .size_full()
             .pt_6()
+            .px_4()
+            .pb_3()
+            .gap_2()
             .font(ui_font)
-            .text_color(cx.theme().colors().text)
-            .bg(cx.theme().colors().elevated_surface_background)
+            .text_color(colors.text)
+            .bg(colors.elevated_surface_background)
+            .child(Label::new(title).weight(gpui::FontWeight::SEMIBOLD))
+            .when_some(self.request.error.clone(), |column, error| {
+                column.child(
+                    Callout::new()
+                        .severity(Severity::Error)
+                        .icon(IconName::Warning)
+                        .title("The server rejected the login")
+                        .description(error),
+                )
+            })
+            .map(|column| {
+                if passphrase {
+                    column.child(row("Key file:", read_only(self.request.target.clone())))
+                } else {
+                    column
+                        .child(row("Host:", read_only(host)))
+                        .child(row("Username:", read_only(user)))
+                }
+            })
+            .child(row(
+                if passphrase { "Passphrase:" } else { "Password:" },
+                self.input.clone().into_any_element(),
+            ))
             .child(
-                Modal::new("deployment-secret", None)
-                    .header(
-                        ModalHeader::new()
-                            .icon(Icon::new(icon).color(Color::Muted))
-                            .headline(headline)
-                            .description(self.request.target.clone()),
+                h_flex()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        Checkbox::new("save-secret", ToggleState::from(self.save))
+                            .label("Save")
+                            .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                                this.save = state.selected();
+                                cx.notify();
+                            })),
                     )
-                    .section(
-                        Section::new().child(
-                            v_flex()
-                                .gap_3()
-                                .when_some(self.request.error.clone(), |column, error| {
-                                    column.child(
-                                        Callout::new()
-                                            .severity(Severity::Error)
-                                            .icon(IconName::Warning)
-                                            .title("The server rejected the login")
-                                            .description(error),
-                                    )
-                                })
-                                .child(self.input.clone())
-                                .child(
-                                    Checkbox::new("save-secret", ToggleState::from(self.save))
-                                        .label("Remember in Keychain")
-                                        .on_click(cx.listener(
-                                            |this, state: &ToggleState, _, cx| {
-                                                this.save = state.selected();
-                                                cx.notify();
-                                            },
-                                        )),
-                                ),
-                        ),
-                    )
-                    .footer(dialog::footer(
+                    .child(
+                        IconButton::new("save-secret-help", IconName::CircleHelp)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Error)
+                            .tooltip(ui::Tooltip::text(
+                                "Saved passwords go to the macOS keychain; otherwise VEGA forgets them when it quits.",
+                            )),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
                         dialog::cancel_button("cancel", &focus, cx)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                        dialog::primary_button("connect", "Connect", &focus, cx).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.confirm(&menu::Confirm, window, cx)
-                            }),
-                        ),
+                    )
+                    .child(dialog::primary_button("connect", "OK", &focus, cx).on_click(
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                     )),
             )
     }
