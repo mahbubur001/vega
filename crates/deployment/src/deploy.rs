@@ -276,12 +276,12 @@ impl Uploader<'_> {
             remote.to_string()
         };
         if let Err(e) = c.upload(local, &dest, progress).await {
-            // Servers report a missing parent as "no such file" or a generic failure; retry only when it's missing.
-            if !matches!(e.code, ErrorCode::NotFound | ErrorCode::Unknown)
-                || c.stat(&remote_parent(remote)).await?.is_some()
-            {
+            // Servers report a missing parent as "no such file" or a generic failure.
+            if !matches!(e.code, ErrorCode::NotFound | ErrorCode::Unknown) {
                 return Err(e);
             }
+            // Create the folder if it's still missing, then try once more. A parallel upload
+            // into the same new folder may have created it since this one failed.
             ensure_remote_dir(c, t, &remote_parent(remote)).await?;
             c.upload(local, &dest, progress).await?;
         }
