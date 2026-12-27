@@ -585,3 +585,35 @@ async fn remote_host_starts_at_the_root_path_not_the_mapping() {
         deployment::mapper::norm_remote(&slash(&f.remote))
     );
 }
+
+/// "After commit, upload changed files to": the files the commit touched go up; others don't.
+#[tokio::test]
+async fn uploads_the_files_a_commit_changed() {
+    let f = fixture(|_, _| {});
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&f.project)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    write(&f.project.join("src/a.php"), "a1");
+    write(&f.project.join("src/b.php"), "b1");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "first"]);
+    write(&f.project.join("src/a.php"), "a2");
+    write(&f.project.join("src/b.php"), "b2 (not committed)");
+    git(&["add", "src/a.php"]);
+    git(&["commit", "-qm", "second"]);
+
+    let s = f.engine.upload_commit(Some("local"), "HEAD").await.unwrap();
+    assert_eq!(s.transferred, 1, "{s:?}");
+    assert_eq!(
+        std::fs::read_to_string(f.remote.join("www/src/a.php")).unwrap(),
+        "a2"
+    );
+    assert!(!f.remote.join("www/src/b.php").exists());
+}

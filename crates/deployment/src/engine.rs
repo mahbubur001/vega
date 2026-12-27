@@ -1965,6 +1965,24 @@ impl Engine {
             .ok()
             .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
             .unwrap_or_else(|| self.root.clone());
+        // Git reports the resolved path (macOS: /private/var/… for /var/…); express it
+        // under the project root as the mappings know it.
+        let top = match (
+            std::fs::canonicalize(&top),
+            std::fs::canonicalize(&self.root),
+        ) {
+            (Ok(real_top), Ok(real_root)) => match real_root.strip_prefix(&real_top) {
+                Ok(inside) => {
+                    let mut root = self.root.clone();
+                    for _ in inside.components() {
+                        root.pop();
+                    }
+                    root
+                }
+                Err(_) => top,
+            },
+            _ => top,
+        };
         let mut uploads = Vec::new();
         let mut summary = Summary::default();
         let delete = self.config().options().delete_remote_on_local_delete;
