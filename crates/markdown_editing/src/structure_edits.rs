@@ -139,11 +139,16 @@ pub(crate) fn table_of_contents_edit(text: &str, cursor: usize) -> Replacement {
     } else {
         line.end
     };
-    let block = if insert == line.end && insert > 0 {
-        format!("\n\n{toc}\n")
+    // One blank line between the text above and the table of contents.
+    let before = &text[..insert];
+    let gap = if before.is_empty() || before.ends_with("\n\n") {
+        ""
+    } else if before.ends_with('\n') {
+        "\n"
     } else {
-        format!("{toc}\n")
+        "\n\n"
     };
+    let block = format!("{gap}{toc}\n");
     Replacement {
         range: insert..insert,
         selection: block.len()..block.len(),
@@ -228,6 +233,14 @@ mod tests {
         let updated = apply(&with_toc, &table_of_contents_edit(&with_toc, 0));
         assert!(!table_of_contents_is_outdated(&updated));
         assert!(updated.contains("* [Intro](#intro)"));
+
+        let toc = "<!-- TOC -->\n* [A](#a)\n<!-- TOC -->\n";
+        for (text, cursor) in [("# A", 3), ("# A\n", 4), ("# A\n\n", 5)] {
+            assert_eq!(
+                apply(text, &table_of_contents_edit(text, cursor)),
+                format!("# A\n\n{toc}")
+            );
+        }
     }
 
     #[test]

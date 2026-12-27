@@ -14,11 +14,15 @@ use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
 use workspace::{ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 use crate::{
-    InsertLink, RemoveLink, ToggleBold, ToggleCheckmarkList, ToggleCode, ToggleItalic,
-    ToggleOrderedList, ToggleStrikethrough, ToggleUnorderedList,
+    AlignTableColumnCenter, AlignTableColumnLeft, AlignTableColumnRight, InsertLink,
+    InsertTableColumnLeft, InsertTableColumnRight, InsertTableRowAbove, InsertTableRowBelow,
+    MoveTableColumnLeft, MoveTableColumnRight, MoveTableRowDown, MoveTableRowUp, ReformatTable,
+    RemoveLink, RemoveTableColumn, RemoveTableRow, ToggleBold, ToggleCheckmarkList, ToggleCode,
+    ToggleItalic, ToggleOrderedList, ToggleStrikethrough, ToggleUnorderedList,
     folding::heading_level,
     line_edits::{self, ListKind},
-    set_header_level,
+    set_header_level, table_column_alignment,
+    table_edits::Alignment,
     text_edits::{InlineStyle, is_inline_styled},
 };
 
@@ -52,6 +56,7 @@ struct Formatting {
     code: bool,
     link: bool,
     list: Option<ListKind>,
+    table: bool,
 }
 
 impl Formatting {
@@ -65,6 +70,7 @@ impl Formatting {
             code: styled(InlineStyle::Code),
             link: line_edits::link_at(text, &selection).is_some(),
             list: line_edits::list_kind(text, &selection),
+            table: text.trim_start().starts_with('|'),
         }
     }
 
@@ -282,6 +288,77 @@ impl MarkdownFormattingToolbar {
                 }))
             })
     }
+
+    fn table_menu(editor: &Entity<Editor>, cx: &App) -> impl IntoElement {
+        let focus_handle = editor.focus_handle(cx);
+        let editor = editor.downgrade();
+        PopoverMenu::new("markdown-table")
+            .trigger_with_tooltip(
+                IconButton::new("markdown-table-button", IconName::Table)
+                    .icon_size(IconSize::Small)
+                    .style(ButtonStyle::Subtle)
+                    .aria_label("Edit Table"),
+                Tooltip::text("Edit Table"),
+            )
+            .anchor(Anchor::TopLeft)
+            .menu(move |window, cx| {
+                let focus_handle = focus_handle.clone();
+                let alignment = editor
+                    .update(cx, |editor, cx| table_column_alignment(editor, cx))
+                    .ok()
+                    .flatten();
+                Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                    let menu = menu
+                        .context(focus_handle.clone())
+                        .action("Insert Row Above", Box::new(InsertTableRowAbove))
+                        .action("Insert Row Below", Box::new(InsertTableRowBelow))
+                        .action("Move Row Up", Box::new(MoveTableRowUp))
+                        .action("Move Row Down", Box::new(MoveTableRowDown))
+                        .action("Remove Row", Box::new(RemoveTableRow))
+                        .separator()
+                        .action("Insert Column Left", Box::new(InsertTableColumnLeft))
+                        .action("Insert Column Right", Box::new(InsertTableColumnRight))
+                        .action("Move Column Left", Box::new(MoveTableColumnLeft))
+                        .action("Move Column Right", Box::new(MoveTableColumnRight))
+                        .action("Remove Column", Box::new(RemoveTableColumn))
+                        .separator();
+                    let alignments: [(&str, Alignment, Box<dyn Action>); 3] = [
+                        (
+                            "Align Column Left",
+                            Alignment::Left,
+                            Box::new(AlignTableColumnLeft),
+                        ),
+                        (
+                            "Center Column",
+                            Alignment::Center,
+                            Box::new(AlignTableColumnCenter),
+                        ),
+                        (
+                            "Align Column Right",
+                            Alignment::Right,
+                            Box::new(AlignTableColumnRight),
+                        ),
+                    ];
+                    alignments
+                        .into_iter()
+                        .fold(menu, |menu, (label, column_alignment, action)| {
+                            let focus_handle = focus_handle.clone();
+                            menu.toggleable_entry(
+                                label,
+                                alignment == Some(column_alignment),
+                                IconPosition::Start,
+                                Some(action.boxed_clone()),
+                                move |window, cx| {
+                                    window.focus(&focus_handle, cx);
+                                    focus_handle.dispatch_action(action.as_ref(), window, cx);
+                                },
+                            )
+                        })
+                        .separator()
+                        .action("Reformat Table", Box::new(ReformatTable))
+                }))
+            })
+    }
 }
 
 /// PhpStorm's names for the header levels.
@@ -419,6 +496,10 @@ impl Render for MarkdownFormattingToolbar {
             ))
             .child(link)
             .child(self.list_menu(&editor, cx))
+            // Last, so that nothing moves when it comes and goes.
+            .when(formatting.table, |strip| {
+                strip.child(Self::table_menu(&editor, cx))
+            })
             .into_any_element()
     }
 }

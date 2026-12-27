@@ -5,6 +5,7 @@ mod folding;
 mod formatting_strip;
 mod line_edits;
 mod structure_edits;
+mod table_edits;
 mod text_edits;
 
 use std::ops::Range;
@@ -12,6 +13,7 @@ use std::ops::Range;
 use editor::{Editor, MultiBufferOffset, SelectionEffects};
 use gpui::{Action, App, Context, Focusable as _, WeakEntity, Window, actions};
 use line_edits::ListKind;
+use table_edits::{Alignment, TableEdit};
 use text_edits::{CellDirection, InlineStyle, Replacement};
 
 pub use formatting_strip::MarkdownFormattingToolbar;
@@ -45,6 +47,34 @@ actions!(
         PreviousTableCell,
         /// Adds an empty row below the table row under the cursor.
         InsertTableRow,
+        /// Adds an empty table row above the one under the cursor.
+        InsertTableRowAbove,
+        /// Adds an empty table row below the one under the cursor.
+        InsertTableRowBelow,
+        /// Moves the table row under the cursor up.
+        MoveTableRowUp,
+        /// Moves the table row under the cursor down.
+        MoveTableRowDown,
+        /// Removes the table row under the cursor.
+        RemoveTableRow,
+        /// Adds an empty table column to the left of the cursor.
+        InsertTableColumnLeft,
+        /// Adds an empty table column to the right of the cursor.
+        InsertTableColumnRight,
+        /// Moves the table column under the cursor left.
+        MoveTableColumnLeft,
+        /// Moves the table column under the cursor right.
+        MoveTableColumnRight,
+        /// Removes the table column under the cursor.
+        RemoveTableColumn,
+        /// Aligns the table column under the cursor to the left.
+        AlignTableColumnLeft,
+        /// Centers the table column under the cursor.
+        AlignTableColumnCenter,
+        /// Aligns the table column under the cursor to the right.
+        AlignTableColumnRight,
+        /// Lines up the columns of the table under the cursor.
+        ReformatTable,
         /// Makes the line under the cursor a heading one level deeper (`#` → `##`).
         IncreaseHeaderLevel,
         /// Makes the heading under the cursor one level higher (`##` → `#`, `#` → text).
@@ -112,6 +142,48 @@ pub fn init(cx: &mut App) {
             move_table_cell(editor, CellDirection::Previous, window, cx)
         });
         register::<InsertTableRow>(editor, &handle, insert_table_row);
+        register::<InsertTableRowAbove>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::InsertRowAbove, window, cx)
+        });
+        register::<InsertTableRowBelow>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::InsertRowBelow, window, cx)
+        });
+        register::<MoveTableRowUp>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::MoveRowUp, window, cx)
+        });
+        register::<MoveTableRowDown>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::MoveRowDown, window, cx)
+        });
+        register::<RemoveTableRow>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::RemoveRow, window, cx)
+        });
+        register::<InsertTableColumnLeft>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::InsertColumnLeft, window, cx)
+        });
+        register::<InsertTableColumnRight>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::InsertColumnRight, window, cx)
+        });
+        register::<MoveTableColumnLeft>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::MoveColumnLeft, window, cx)
+        });
+        register::<MoveTableColumnRight>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::MoveColumnRight, window, cx)
+        });
+        register::<RemoveTableColumn>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::RemoveColumn, window, cx)
+        });
+        register::<AlignTableColumnLeft>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::Align(Alignment::Left), window, cx)
+        });
+        register::<AlignTableColumnCenter>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::Align(Alignment::Center), window, cx)
+        });
+        register::<AlignTableColumnRight>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::Align(Alignment::Right), window, cx)
+        });
+        register::<ReformatTable>(editor, &handle, |editor, window, cx| {
+            edit_table(editor, TableEdit::Reformat, window, cx)
+        });
         register::<IncreaseHeaderLevel>(editor, &handle, |editor, window, cx| {
             change_heading_level(editor, 1, window, cx)
         });
@@ -418,6 +490,29 @@ fn insert_table_row(editor: &mut Editor, window: &mut Window, cx: &mut Context<E
     };
     apply(editor, vec![row], window, cx);
     true
+}
+
+fn edit_table(
+    editor: &mut Editor,
+    edit: TableEdit,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    if let [selection] = markdown.selections.as_slice()
+        && let Some(replacement) = table_edits::edit_table(&markdown.text, selection.start, edit)
+    {
+        apply(editor, vec![replacement], window, cx);
+    }
+    true
+}
+
+/// The alignment of the table column under the cursor.
+fn table_column_alignment(editor: &mut Editor, cx: &mut Context<Editor>) -> Option<Alignment> {
+    let markdown = markdown_text(editor, cx)?;
+    table_edits::alignment_at(&markdown.text, markdown.selections.first()?.start)
 }
 
 #[cfg(test)]

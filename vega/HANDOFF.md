@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget, Markdown formatting strip). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed, except one line in `crates/auto_update/Cargo.toml` (a `client` test-support dev-dependency) that was already there uncommitted; the owner decides._
+_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget, Markdown formatting strip). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -37,11 +37,12 @@ _Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpS
 - `cargo test -p vega_project_popup` doesn't compile: `recent_projects` doesn't handle `RemoteConnectionOptions::Mock`, which its test features switch on.
 
 **Markdown formatting strip (2026-12-27):** above every editable Markdown editor: Header Style (Normal, Title, Subtitle, Heading 3–6), Bold, Italic, Strikethrough, Code, Create/Remove Link, Create Or Change List (Unordered, Ordered, Checkmark). Buttons light up for what the cursor or selection already is. New actions `markdown_editing::RemoveLink`, `ToggleUnorderedList`, `ToggleOrderedList`, `ToggleCheckmarkList` (no default keys). Setting `markdown_preview.formatting_toolbar` (default true, also in the Settings window). Code: `crates/markdown_editing/src/formatting_strip.rs` (UI) and `line_edits.rs` (text edits). With only a cursor the whole list at that level changes; nested lines stay nested. Header style, lists, Link and the menus were seen working on screen; the other buttons call the commands that were already there.
+- **Table editing (P2 #8), same day:** a Table button appears at the end of the strip when the cursor is in a table: insert/move/remove rows and columns, column alignment, Reformat Table. 14 `markdown_editing::…Table…` actions, no default keys. Every command rewrites the table with its columns lined up. Code: `table_edits.rs`. Not built: keeping a table lined up while typing, selecting a row or column, moving rows by dragging.
 - Known limit: Bold, Italic, Strikethrough and Code light up only when the styled text is selected (or the cursor is in an empty pair), not when the cursor is merely inside it.
 
 **Reload Window (2026-12-27):** Window › Reload Window (`workspace::ReloadWindow`, `crates/workspace/src/vega_reload.rs`) rebuilds the window on the same project, like VS Code's. Running terminals are parked and picked up again (`crates/terminal_view/src/vega_reload.rs`), then extensions are reloaded and language servers restarted. Verified on screen: the shell process survived and its scrollback came back.
 
-**Markdown parity with PhpStorm (2026-12-27):** audit in `vega/MARKDOWN_AUDIT.md`. Built: folding (sections, code fences, front matter, TOC), Increase/Decrease Header Level, Generate/Update Table Of Contents, smart Backspace after list markers, Insert… ⌘N (Link, Table, Image…, TOC), Insert Image ⌘U, and Editor and Preview as the default layout. None of it has been checked on screen yet.
+**Markdown parity with PhpStorm (2026-12-27):** audit in `vega/MARKDOWN_AUDIT.md`. Built: folding (sections, code fences, front matter, TOC), Increase/Decrease Header Level, Generate/Update Table Of Contents, smart Backspace after list markers, Insert… ⌘N (Link, Table, Image…, TOC), Insert Image ⌘U, and Editor and Preview as the default layout. Seen working on screen 2026-12-27: split layout, folding a section, smart Backspace, Insert… ⌘N, Table Of Contents, and the ⌘U file picker opening. Not tried on screen: Increase/Decrease Header Level, inserting a table or an image, updating an existing TOC.
 
 **PhpStorm screen-by-screen audit (2026-12-27, afternoon):** checklist and findings in `vega/PHPSTORM_AUDIT.md` (31 screens, captured from the real PhpStorm on `~/dev/vega-deploy-test`, which also has a PhpStorm `.idea` deployment setup for the same Docker servers). Screens 1–21 and 23–25, 27 compared and their differences fixed in code (menus, server dialog, SSH Configuration dialog, Advanced, folder chooser, Mappings table, Excluded Paths, Options, server chooser, upload/download prompts and log, File Transfer window, Sync row menu, Remote Host menu/root/green band, Create/Delete/Permissions dialog titles, server-file banner). **Not yet compared:** 22 (automatic upload, conflict prompt), 26 (cut/paste/drag), 28–31, the WebDAV and Local forms. **None of the VEGA changes has been looked at on screen**; tests and clippy pass. The owner's other sessions kept taking the screen; ask before driving it.
 
@@ -170,7 +171,7 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 **Start here next session (2026-12-27):**
 1. Title bar leftovers on screen: right-click menu, comparison with PhpStorm. `~/dev/vega-deploy-test` no longer exists; use any project.
-2. Check the Markdown features on screen (folding, ⌘N, ⌘U, TOC, header levels, Backspace), then the P2 gaps in `MARKDOWN_AUDIT.md`.
+2. The next P2 gaps in `MARKDOWN_AUDIT.md`: link and anchor completion (#9), then toggle comment (#13), inspections (#10), rename header (#12).
 
 **Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
 1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.

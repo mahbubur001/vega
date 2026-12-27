@@ -217,13 +217,13 @@ pub(crate) enum CellDirection {
     Previous,
 }
 
-struct TableLine {
-    start: usize,
-    end: usize,
+pub(crate) struct TableLine {
+    pub start: usize,
+    pub end: usize,
 }
 
 impl TableLine {
-    fn text<'a>(&self, text: &'a str) -> &'a str {
+    pub fn text<'a>(&self, text: &'a str) -> &'a str {
         &text[self.start..self.end]
     }
 }
@@ -242,7 +242,7 @@ fn is_table_line(line: &str) -> bool {
 
 /// The raw cell spans of a table line, between its unescaped pipes, relative
 /// to the line's start.
-fn cell_spans(line: &str) -> Vec<Range<usize>> {
+pub(crate) fn cell_spans(line: &str) -> Vec<Range<usize>> {
     let bytes = line.as_bytes();
     let pipes = bytes
         .iter()
@@ -264,7 +264,7 @@ fn cell_spans(line: &str) -> Vec<Range<usize>> {
 
 /// Where the cursor goes inside a cell: around its text, or one space in when
 /// the cell is empty.
-fn cell_content(line: &str, span: &Range<usize>) -> Range<usize> {
+pub(crate) fn cell_content(line: &str, span: &Range<usize>) -> Range<usize> {
     let cell = &line[span.clone()];
     let trimmed = cell.trim();
     if trimmed.is_empty() {
@@ -275,7 +275,7 @@ fn cell_content(line: &str, span: &Range<usize>) -> Range<usize> {
     start..start + trimmed.len()
 }
 
-fn is_delimiter_row(line: &str) -> bool {
+pub(crate) fn is_delimiter_row(line: &str) -> bool {
     let spans = cell_spans(line);
     !spans.is_empty()
         && spans.iter().all(|span| {
@@ -287,7 +287,7 @@ fn is_delimiter_row(line: &str) -> bool {
 
 /// The lines of the table around `offset`, or `None` when `offset` is not in
 /// one. A table is a run of lines starting with `|` that has a delimiter row.
-fn table_lines(text: &str, offset: usize) -> Option<(Vec<TableLine>, usize)> {
+pub(crate) fn table_lines(text: &str, offset: usize) -> Option<(Vec<TableLine>, usize)> {
     let current = line_at(text, offset);
     if !is_table_line(current.text(text)) {
         return None;

@@ -33,13 +33,13 @@ first, P2 next, P3 later or skip.
 | 5 | **Folding** by header section, lists, block quotes, tables, code fences, front matter, TOC, link URLs (defaults: links, front matter, TOC collapsed) | P1 — Built: sections, code fences, front matter, TOC (no auto-collapse on open yet; lists, quotes, tables not folded). |
 | 6 | **Smart Backspace** in lists (removes the marker, then the indent); Tab/⇧Tab nest whole items | P1 — Built: Backspace after a marker. Tab nesting whole items not built. |
 | 7 | **Increase / Decrease Header Level** | P1 — Built. |
-| 8 | **Table editing**: insert/move/remove column and row, column alignment, reformat table, keep table aligned while typing | P2 |
+| 8 | **Table editing**: insert/move/remove column and row, column alignment, reformat table, keep table aligned while typing | P2 — Built 2026-12-27: rows, columns, alignment, reformat (Table button in the strip). Aligning while typing not built. |
 | 9 | **Link & anchor completion**: project file paths, `#header` anchors; ⌘-click to a header | P2 |
 | 10 | **Inspections**: unresolved file / header links, links with spaces, incorrectly numbered list items, table borders, unescaped `\|` in code spans | P2 |
 | 11 | **Insert Image** dialog ⌘U (path, width, height, convert to HTML, alt/title); drag-and-drop files/images as links | P2 — Partly: Insert Image ⌘U picks a file and links it (no dialog with width/height); drag-and-drop not built. |
 | 12 | **Rename header** updates its anchors; renaming/moving files updates links | P2 |
 | 13 | **Toggle comment** writes `[//]: # (text)` | P2 |
-| 14 | **Run commands** from shell fences (gutter Run, preview run icons with confirmation) | P2 |
+| 14 | **Run commands** from shell fences (gutter Run, preview run icons with confirmation) | P2 — Partly: the editor already shows a Run arrow next to shell fences (from upstream); what it runs was not checked. Preview icons not built. |
 | 15 | **Math** `$…$` / `$$…$$` (MathJax) | P3 (needs a renderer; M6 "wait for upstream") |
 | 16 | **Export** to HTML / PDF / Word, Import Word (Pandoc) | P3 |
 | 17 | **Code style / Reformat** for Markdown (blank lines, spaces, wrap, format tables) | P3 (Prettier exists) |
