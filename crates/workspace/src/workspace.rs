@@ -27,6 +27,7 @@ mod theme_preview;
 mod toast_layer;
 mod toolbar;
 pub mod vega_autosave;
+pub mod vega_reload;
 pub mod welcome;
 pub mod workspace_error;
 mod workspace_settings;
@@ -458,6 +459,10 @@ actions!(
         ResetPaneSizes,
         /// Reloads the application
         Reload,
+        /// Rebuilds this window without restarting VEGA: the project stays open,
+        /// unsaved edits and running terminals are kept, extensions and language
+        /// servers reload (VS Code's "Reload Window").
+        ReloadWindow,
         /// Formats and saves the current file, regardless of the format_on_save setting.
         FormatAndSave,
         /// Saves the current file with a new name.
@@ -8808,6 +8813,11 @@ impl Workspace {
                     workspace.reset_pane_sizes(cx);
                 },
             ))
+            .on_action(
+                cx.listener(|workspace: &mut Workspace, _: &ReloadWindow, window, cx| {
+                    crate::vega_reload::reload_window(workspace, window, cx);
+                }),
+            )
             .on_action(cx.listener(
                 |workspace: &mut Workspace, act: &IncreaseActiveDockSize, window, cx| {
                     adjust_active_dock_size_by_px(

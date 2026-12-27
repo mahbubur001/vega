@@ -331,6 +331,9 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 MenuItem::action("Minimize", super::Minimize),
                 MenuItem::action("Zoom", super::Zoom),
                 MenuItem::separator(),
+                // VEGA: VS Code's Reload Window; terminals and unsaved edits survive.
+                MenuItem::action("Reload Window", workspace::ReloadWindow),
+                MenuItem::separator(),
             ],
         },
         Menu {

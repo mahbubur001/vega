@@ -1046,6 +1046,15 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// VEGA: saves the panel now and finishes when it is written (Reload Window).
+    pub(crate) fn save_now(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.serialize(cx);
+        let pending = std::mem::replace(&mut self.pending_serialization, Task::ready(None));
+        cx.background_spawn(async move {
+            pending.await;
+        })
+    }
+
     fn serialize(&mut self, cx: &mut Context<Self>) {
         if self.restoring {
             return;

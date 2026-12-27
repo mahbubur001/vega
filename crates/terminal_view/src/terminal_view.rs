@@ -3,6 +3,7 @@ pub mod terminal_element;
 pub mod terminal_panel;
 mod terminal_path_like_target;
 pub mod terminal_scrollbar;
+mod vega_reload;
 
 use agent_settings::AgentSettings;
 use editor::{
@@ -96,6 +97,7 @@ pub struct RenameTerminal;
 
 pub fn init(cx: &mut App) {
     terminal_panel::init(cx);
+    vega_reload::init(cx);
 
     register_serializable_item::<TerminalView>(cx);
 
@@ -2001,9 +2003,19 @@ impl SerializableItem for TerminalView {
                 .ok()
                 .unwrap_or((None, None));
 
-            let terminal = project
-                .update(cx, |project, cx| project.create_terminal_shell(cwd, cx))
-                .await?;
+            // VEGA: after Reload Window, carry on with the same running terminal.
+            let parked = cx
+                .update(|_, cx| vega_reload::take_parked(workspace_id, item_id, cx))
+                .ok()
+                .flatten();
+            let terminal = match parked {
+                Some(terminal) => terminal,
+                None => {
+                    project
+                        .update(cx, |project, cx| project.create_terminal_shell(cwd, cx))
+                        .await?
+                }
+            };
             cx.update(|window, cx| {
                 cx.new(|cx| {
                     let mut view = TerminalView::new(
