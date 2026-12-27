@@ -245,3 +245,65 @@ mod tests {
         assert!(list_marker_backspace("text", 4).is_none());
     }
 }
+
+/// A new table (PhpStorm's Insert › Table): a header row, the delimiter row
+/// and `rows` empty rows; the cursor lands in the first header cell.
+pub(crate) fn table_template(
+    text: &str,
+    cursor: usize,
+    columns: usize,
+    rows: usize,
+) -> Replacement {
+    let columns = columns.max(1);
+    let width = 8;
+    let cell = |content: &str| format!(" {content:<width$} |");
+    let mut table = String::from("|");
+    for column in 1..=columns {
+        table.push_str(&cell(&format!("Column {column}")));
+    }
+    table.push_str("\n|");
+    for _ in 0..columns {
+        table.push_str(&format!("{}|", "-".repeat(width + 2)));
+    }
+    for _ in 0..rows {
+        table.push_str("\n|");
+        for _ in 0..columns {
+            table.push_str(&cell(""));
+        }
+    }
+    let line = line_range(text, cursor);
+    let (prefix, start) = if text[line.clone()].trim().is_empty() {
+        (String::new(), line.start)
+    } else {
+        ("\n\n".to_string(), line.end)
+    };
+    let block = format!("{prefix}{table}\n");
+    let first_cell = prefix.len() + 2;
+    Replacement {
+        range: if prefix.is_empty() {
+            line
+        } else {
+            start..start
+        },
+        selection: first_cell..first_cell + "Column 1".len(),
+        text: block,
+    }
+}
+
+#[cfg(test)]
+mod table_template_tests {
+    use super::*;
+
+    #[test]
+    fn inserts_a_table_with_the_header_selected() {
+        let replacement = table_template("", 0, 2, 1);
+        assert_eq!(
+            replacement.text,
+            "| Column 1 | Column 2 |\n|----------|----------|\n|          |          |\n"
+        );
+        assert_eq!(&replacement.text[replacement.selection.clone()], "Column 1");
+        let after_text = table_template("Intro", 5, 1, 0);
+        assert!(after_text.text.starts_with("\n\n| Column 1 |"));
+        assert_eq!(&after_text.text[after_text.selection.clone()], "Column 1");
+    }
+}

@@ -11237,10 +11237,13 @@ dependencies = [
  "editor",
  "gpui",
  "language",
+ "schemars 1.0.4",
+ "serde",
  "settings",
  "text",
  "theme",
  "theme_settings",
+ "ui",
 ]
 
 [[package]]

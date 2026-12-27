@@ -378,6 +378,9 @@
       "cmd-shift-s": "markdown_editing::ToggleStrikethrough",
       "cmd-shift-c": "markdown_editing::ToggleCode",
       "cmd-shift-u": "markdown_editing::InsertLink",
+      "cmd-n": "markdown_editing::InsertMenu",
+      "ctrl-enter": "markdown_editing::InsertMenu",
+      "cmd-u": "markdown_editing::InsertImage",
     },
   },
   {

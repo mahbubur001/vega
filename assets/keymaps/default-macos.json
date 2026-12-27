@@ -652,6 +652,9 @@
       "shift-tab": "markdown_editing::PreviousTableCell",
       "shift-enter": "markdown_editing::InsertTableRow",
       "backspace": "markdown_editing::Backspace",
+      // PhpStorm: Insert… and Insert Image in Markdown files.
+      "cmd-n": "markdown_editing::InsertMenu",
+      "cmd-u": "markdown_editing::InsertImage",
     },
   },
   {

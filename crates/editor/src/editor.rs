@@ -203,6 +203,7 @@ use lsp::{
 };
 use markdown::Markdown;
 use mouse_context_menu::MouseContextMenu;
+pub use mouse_context_menu::show_menu_at_cursor;
 use movement::TextLayoutDetails;
 use multi_buffer::{
     ExcerptBoundaryInfo, ExpandExcerptDirection, MultiBufferDiffHunk, MultiBufferPoint,

@@ -369,6 +369,30 @@ pub fn deploy_context_menu(
     cx.notify();
 }
 
+/// VEGA: shows `context_menu` just below the newest cursor, the way a
+/// keyboard-invoked context menu appears (Markdown's Insert… popup).
+pub fn show_menu_at_cursor(
+    editor: &mut Editor,
+    context_menu: Entity<ui::ContextMenu>,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) {
+    let source = editor.selections.newest_anchor().head();
+    let character_size = editor.character_dimensions(window, cx);
+    let position = MenuPosition::PinnedToEditor {
+        source,
+        offset: gpui::point(character_size.em_width, character_size.line_height),
+    };
+    editor.mouse_context_menu = Some(MouseContextMenu::new(
+        editor,
+        position,
+        context_menu,
+        window,
+        cx,
+    ));
+    cx.notify();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

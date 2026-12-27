@@ -8,7 +8,7 @@ mod text_edits;
 use std::ops::Range;
 
 use editor::{Editor, MultiBufferOffset, SelectionEffects};
-use gpui::{Action, App, Context, WeakEntity, Window, actions};
+use gpui::{Action, App, Context, Focusable as _, WeakEntity, Window, actions};
 use text_edits::{CellDirection, InlineStyle, Replacement};
 
 actions!(
@@ -40,8 +40,27 @@ actions!(
         GenerateTableOfContents,
         /// Backspace; right after a list marker it removes the marker.
         Backspace,
+        /// PhpStorm's Insert… popup: Link, Table, Image, Table Of Contents.
+        InsertMenu,
+        /// Inserts an image link to a file you choose.
+        InsertImage,
     ]
 );
+
+/// Inserts an empty table with this many columns and rows.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace = markdown_editing)]
+#[serde(deny_unknown_fields)]
+pub struct InsertTable {
+    #[serde(default = "default_table_size")]
+    pub columns: usize,
+    #[serde(default = "default_table_size")]
+    pub rows: usize,
+}
+
+fn default_table_size() -> usize {
+    3
+}
 
 pub fn init(cx: &mut App) {
     cx.observe_new(|editor: &mut Editor, _, cx| {
@@ -78,6 +97,24 @@ pub fn init(cx: &mut App) {
         });
         register::<GenerateTableOfContents>(editor, &handle, generate_table_of_contents);
         register::<Backspace>(editor, &handle, smart_backspace);
+        register::<InsertMenu>(editor, &handle, show_insert_menu);
+        register::<InsertImage>(editor, &handle, insert_image);
+        {
+            let handle = handle.clone();
+            editor
+                .register_action(move |action: &InsertTable, window, cx| {
+                    let (columns, rows) = (action.columns, action.rows);
+                    let handled = handle
+                        .update(cx, |editor, cx| {
+                            insert_table(editor, columns, rows, window, cx)
+                        })
+                        .unwrap_or(false);
+                    if !handled {
+                        cx.propagate();
+                    }
+                })
+                .detach();
+        }
         watch_folds(editor, cx);
     })
     .detach();
@@ -517,4 +554,114 @@ fn smart_backspace(editor: &mut Editor, window: &mut Window, cx: &mut Context<Ed
         }
         _ => false,
     }
+}
+
+fn insert_table(
+    editor: &mut Editor,
+    columns: usize,
+    rows: usize,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let cursor = markdown.selections.first().map_or(0, |s| s.start);
+    let replacement = structure_edits::table_template(&markdown.text, cursor, columns, rows);
+    apply(editor, vec![replacement], window, cx);
+    true
+}
+
+/// PhpStorm's Insert… (⌘N in Markdown): a small menu at the cursor.
+fn show_insert_menu(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    if markdown_text(editor, cx).is_none() {
+        return false;
+    }
+    let focus = editor.focus_handle(cx);
+    let menu = ui::ContextMenu::build(window, cx, move |menu, _, _| {
+        menu.context(focus)
+            .action("Link", Box::new(InsertLink))
+            .submenu("Table", |menu, _, _| {
+                [(2, 2), (3, 2), (3, 3), (4, 3), (5, 4)].into_iter().fold(
+                    menu,
+                    |menu, (columns, rows)| {
+                        menu.action(
+                            format!("{columns} × {rows}"),
+                            Box::new(InsertTable { columns, rows }),
+                        )
+                    },
+                )
+            })
+            .action("Image…", Box::new(InsertImage))
+            .action("Table Of Contents", Box::new(GenerateTableOfContents))
+    });
+    editor::show_menu_at_cursor(editor, menu, window, cx);
+    true
+}
+
+/// PhpStorm's Insert Image (⌘U): pick a file; it is linked relative to the
+/// Markdown file as `![name](path)`, with the name selected.
+fn insert_image(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    if markdown_text(editor, cx).is_none() {
+        return false;
+    }
+    let base = editor
+        .buffer()
+        .read(cx)
+        .as_singleton()
+        .and_then(|buffer| {
+            buffer
+                .read(cx)
+                .file()
+                .and_then(|file| file.as_local())
+                .map(|file| file.abs_path(cx))
+        })
+        .and_then(|path| path.parent().map(|parent| parent.to_path_buf()));
+    let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Insert".into()),
+    });
+    cx.spawn_in(window, async move |editor, cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        let relative = base
+            .as_ref()
+            .and_then(|base| pathdiff_simple(&path, base))
+            .unwrap_or_else(|| path.to_string_lossy().into_owned())
+            .replace(' ', "%20");
+        let name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        editor
+            .update_in(cx, |editor, window, cx| {
+                let Some(markdown) = markdown_text(editor, cx) else {
+                    return;
+                };
+                let selection = markdown.selections.first().cloned().unwrap_or(0..0);
+                let text = format!("![{name}]({relative})");
+                let replacement = text_edits::Replacement {
+                    range: selection,
+                    selection: 2..2 + name.len(),
+                    text,
+                };
+                apply(editor, vec![replacement], window, cx);
+            })
+            .ok();
+    })
+    .detach();
+    true
+}
+
+/// `path` relative to `base` when it is inside it, with `/` separators.
+fn pathdiff_simple(path: &std::path::Path, base: &std::path::Path) -> Option<String> {
+    path.strip_prefix(base)
+        .ok()
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
 }

@@ -16,7 +16,10 @@ doctest = false
 editor.workspace = true
 gpui.workspace = true
 language.workspace = true
+schemars.workspace = true
+serde.workspace = true
 text.workspace = true
+ui.workspace = true
 
 [dev-dependencies]
 editor = { workspace = true, features = ["test-support"] }
