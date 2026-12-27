@@ -47,3 +47,9 @@ Also seen in batch 2:
 - Also fixed: ⚠ on the list icon of a server with missing settings, a blue dot on project-only servers; In place shows only Type and Web server URL (already so). Not captured yet: WebDAV and Local or mounted folder forms (batch interrupted).
 - Permission dialog (Options › …): R W X header buttons, Owner/Group/Others row buttons, checkbox grid, Octal field, Cancel/OK; the field then reads rw-r--r-- (644).
 - When the default server's entries can't run for a file, PhpStorm hides them from the Deployment submenu (only the To… entries stay); with editors open it adds Upload All Open Files To….
+
+Side-by-side passes (2026-12-27 afternoon, commits 04402c8 … latest), PhpStorm and VEGA open together on the Docker test project:
+- Checked on screen in VEGA: Tools menu (server name, Automatic Upload (mode), Upload All Opened Files), Deployment dialog, Options, Remote Host tree/menus/shortcuts, login prompt, upload result line, File Transfer log, copy/paste/delete with log lines, delete question, Upload Here, server chooser width, Start SSH Session chooser.
+- Fixed along the way: stale menu bar, root not opening after a failed first connection, click vs double-click, root folding on click, picker rows spilling, Sync toolbar and columns, WebDAV/Local forms, PhpStorm's conflict wording, excluded counts.
+- Seen in PhpStorm: screen 22 automatic upload log ("Automatic upload … completed"); its conflict prompt never appeared for me; screen 26 copy/paste logs "Copy Remote Items"; screen 28 Upload Here uploads through the mapping; screen 29 "Select Host to Connect".
+- Still open: screen 30 (commit window: needs a change to show), 31 shortcuts, the SSH terminal itself in VEGA (not seen; Chrome took the screen).
