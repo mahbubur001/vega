@@ -65,7 +65,7 @@ use zed_actions::OpenRemote;
 pub use onboarding_banner::restore_banner;
 
 const MAX_PROJECT_NAME_LENGTH: usize = 40;
-const MAX_BRANCH_NAME_LENGTH: usize = 40;
+const MAX_BRANCH_NAME_LENGTH: usize = 80;
 const MAX_SHORT_SHA_LENGTH: usize = 8;
 
 actions!(
@@ -330,10 +330,31 @@ impl Render for TitleBar {
             }
         }
 
+        let show_version_control = is_git_enabled
+            && repository.is_none()
+            && project_name.is_some()
+            && title_bar_settings.show_branch_name;
+        // VEGA: the project colour fading out from the left, as in PhpStorm.
+        let project_gradient = self
+            .workspace
+            .upgrade()
+            .filter(|_| title_bar_settings.show_project_items)
+            .and_then(|workspace| vega_project_popup::title_bar_gradient(&workspace, cx));
         children.push(
             h_flex()
                 .h_full()
                 .gap_0p5()
+                .when_some(project_gradient, |title_bar, gradient| {
+                    title_bar.relative().child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(-96.))
+                            .w(vega_project_popup::gradient_width())
+                            .bg(gradient),
+                    )
+                })
                 .map(|title_bar| {
                     let mut render_project_items = title_bar_settings.show_branch_name
                         || title_bar_settings.show_project_items;
@@ -358,6 +379,11 @@ impl Render for TitleBar {
                                     title_bar
                                         .children(self.render_project_host(cx))
                                         .child(self.render_project_name(project_name, window, cx))
+                                })
+                                // VEGA: PhpStorm's "Version Control" button when
+                                // the project has no repository.
+                                .when(show_version_control, |title_bar| {
+                                    title_bar.child(vega_project_popup::version_control_widget())
                                 })
                                 .when_some(
                                     repository.filter(|_| is_git_enabled),
@@ -855,6 +881,11 @@ impl TitleBar {
                 .into_any_element();
         }
 
+        // VEGA: PhpStorm's Project widget (icon, name, ⌄ and its popup).
+        if is_project_selected && let Some(workspace) = workspace.upgrade() {
+            return vega_project_popup::widget(&workspace, display_name.into(), cx);
+        }
+
         let focus_handle = workspace
             .upgrade()
             .map(|w| w.read(cx).focus_handle(cx))
@@ -975,7 +1006,7 @@ impl TitleBar {
                 .branch
                 .as_ref()
                 .map(|branch| branch.name())
-                .map(|name| util::truncate_and_trailoff(name, MAX_BRANCH_NAME_LENGTH))
+                .map(|name| truncate_middle(name, MAX_BRANCH_NAME_LENGTH))
                 .or_else(|| {
                     repo.head_commit.as_ref().map(|commit| {
                         commit
@@ -1009,6 +1040,7 @@ impl TitleBar {
             )
         };
 
+        let is_merging = repository.read(cx).merge.message.is_some();
         let settings = TitleBarSettings::get_global(cx);
         let remote_job = self.remote_job.clone();
         let effective_repository = Some(repository);
@@ -1079,57 +1111,67 @@ impl TitleBar {
 
         let branch_picker = branch_name.and_then(|branch_name| {
             settings.show_branch_name.then(|| {
-                let branch_tooltip_label = branch_name.clone();
                 let (branch_icon, branch_icon_color) = if settings.show_branch_status_icon {
                     icon_info
                 } else {
                     (IconName::GitBranch, Color::Muted)
                 };
 
-                let trigger = if is_detached_head {
-                    Button::new("project_branch_trigger", "Create Branch")
-                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
-                        .tab_index(0isize)
-                        .start_icon(
-                            Icon::new(IconName::GitBranchPlus)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
+                // VEGA: PhpStorm's VCS widget: the branch (or the short hash of
+                // a detached HEAD, or "Merging main"), a blue ↓ for incoming and
+                // a green ↑ for outgoing commits, and a ⌄. While a pull, push or
+                // fetch runs, a spinner and "Pulling…" follow the name.
+                let label: SharedString = if is_merging {
+                    format!("Merging {branch_name}").into()
+                } else if let Some(job) = &remote_job {
+                    format!("{branch_name}  {}", remote_job_label(job)).into()
                 } else {
-                    // VEGA: incoming (↓) and outgoing (↑) commits and a ▾,
-                    // like PhpStorm.
-                    // While a pull, push or fetch runs, a spinner and
-                    // "Pulling…" take the place of the status icon and counts.
-                    let label: SharedString = match (&remote_job, tracking_label(tracking)) {
-                        (Some(job), _) => {
-                            format!("{branch_name}  {}", remote_job_label(job)).into()
-                        }
-                        (None, Some(counts)) => format!("{branch_name}  {counts}").into(),
-                        (None, None) => branch_name.into(),
-                    };
-                    let start_icon = if remote_job.is_some() {
-                        Icon::new(IconName::LoadCircle)
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent)
-                            .with_rotate_animation(2)
-                    } else {
-                        Icon::new(branch_icon)
-                            .size(IconSize::XSmall)
-                            .color(branch_icon_color)
-                    };
-                    Button::new("project_branch_trigger", label)
-                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .tab_index(0isize)
-                        .start_icon(start_icon)
-                        .end_icon(
-                            Icon::new(IconName::ChevronDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
+                    branch_name.clone().into()
                 };
+                let start_icon = if remote_job.is_some() {
+                    Icon::new(IconName::LoadCircle)
+                        .size(IconSize::XSmall)
+                        .color(Color::Accent)
+                        .with_rotate_animation(2)
+                } else if is_merging {
+                    Icon::new(IconName::Warning)
+                        .size(IconSize::XSmall)
+                        .color(Color::Warning)
+                } else {
+                    Icon::new(branch_icon)
+                        .size(IconSize::XSmall)
+                        .color(branch_icon_color)
+                };
+                let (behind, ahead) = tracking.unwrap_or_default();
+                let show_arrows = remote_job.is_none() && !is_detached_head;
+                let trigger = ButtonLike::new("project_branch_trigger")
+                    .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+                    .tab_index(0isize)
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(start_icon)
+                            .child(Label::new(label).size(LabelSize::Small))
+                            .when(show_arrows && behind > 0, |this| {
+                                this.child(
+                                    Icon::new(IconName::ArrowDown)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Accent),
+                                )
+                            })
+                            .when(show_arrows && ahead > 0, |this| {
+                                this.child(
+                                    Icon::new(IconName::ArrowUp)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Success),
+                                )
+                            })
+                            .child(
+                                Icon::new(IconName::ChevronDown)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            ),
+                    );
 
                 PopoverMenu::new("branch-menu")
                     .menu(move |window, cx| {
@@ -1142,19 +1184,33 @@ impl TitleBar {
                         ))
                     })
                     .trigger_with_tooltip(trigger, move |_window, cx| {
-                        let meta = if let Some(job) = &remote_job {
-                            format!("Running: {job}")
-                        } else if is_detached_head {
-                            format!("Detached HEAD: {}", branch_tooltip_label)
+                        let title = if is_detached_head {
+                            "Git: Detached HEAD doesn't point to any branch".to_string()
+                        } else if is_merging {
+                            "Git: Merge in progress".to_string()
                         } else {
-                            format!("Currently Checked Out: {}", branch_tooltip_label)
+                            format!("Git Branch: {branch_name}")
                         };
-                        Tooltip::with_meta(
-                            "Branch & Stash",
-                            Some(&zed_actions::git::Branch),
-                            meta,
-                            cx,
-                        )
+                        let mut meta = Vec::new();
+                        if let Some(job) = &remote_job {
+                            meta.push(format!("Running: {job}"));
+                        }
+                        if behind > 0 {
+                            meta.push(commit_count(behind, "incoming"));
+                        }
+                        if ahead > 0 {
+                            meta.push(commit_count(ahead, "outgoing"));
+                        }
+                        if meta.is_empty() {
+                            Tooltip::for_action(title, &zed_actions::git::Branch, cx)
+                        } else {
+                            Tooltip::with_meta(
+                                title,
+                                Some(&zed_actions::git::Branch),
+                                meta.join("\n"),
+                                cx,
+                            )
+                        }
                     })
                     .anchor(gpui::Anchor::TopLeft)
             })
@@ -1689,38 +1745,42 @@ fn remote_job_label(message: &str) -> &'static str {
     }
 }
 
-/// "↓3 ↑1": commits to pull and to push for the checked-out branch, from
-/// `(behind, ahead)` (`None` when it is in step with its upstream or has none).
-/// Counts over 99 read "99+".
-fn tracking_label(tracking: Option<(u32, u32)>) -> Option<String> {
-    let (behind, ahead) = tracking?;
-    let count = |n: u32| {
-        if n > 99 {
-            "99+".to_string()
-        } else {
-            n.to_string()
-        }
-    };
-    let mut parts = Vec::new();
-    if behind > 0 {
-        parts.push(format!("↓{}", count(behind)));
+/// PhpStorm shortens a long branch name in the middle, so the start and an
+/// issue number at the end stay readable.
+fn truncate_middle(name: &str, max_chars: usize) -> String {
+    let count = name.chars().count();
+    if count <= max_chars {
+        return name.to_string();
     }
-    if ahead > 0 {
-        parts.push(format!("↑{}", count(ahead)));
-    }
-    (!parts.is_empty()).then(|| parts.join(" "))
+    let keep = max_chars.saturating_sub(1);
+    let head: String = name.chars().take(keep / 2).collect();
+    let tail: String = name.chars().skip(count - (keep - keep / 2)).collect();
+    format!("{head}…{tail}")
+}
+
+/// "1 incoming commit", "3 outgoing commits" (the VCS widget's tooltip).
+fn commit_count(count: u32, direction: &str) -> String {
+    let noun = if count == 1 { "commit" } else { "commits" };
+    format!("{count} {direction} {noun}")
 }
 
 #[cfg(test)]
-mod tracking_label_tests {
-    use super::tracking_label;
+mod vcs_widget_tests {
+    use super::{commit_count, truncate_middle};
 
     #[test]
-    fn shows_commits_to_pull_and_push() {
-        assert_eq!(tracking_label(None), None);
-        assert_eq!(tracking_label(Some((0, 0))), None);
-        assert_eq!(tracking_label(Some((3, 0))).as_deref(), Some("↓3"));
-        assert_eq!(tracking_label(Some((0, 2))).as_deref(), Some("↑2"));
-        assert_eq!(tracking_label(Some((120, 1))).as_deref(), Some("↓99+ ↑1"));
+    fn long_branch_names_lose_their_middle() {
+        assert_eq!(truncate_middle("main", 80), "main");
+        assert_eq!(truncate_middle("feature/abcdefgh-123", 9), "feat…-123");
+        assert_eq!(
+            truncate_middle("feature/abcdefgh-123", 9).chars().count(),
+            9
+        );
+    }
+
+    #[test]
+    fn commit_counts() {
+        assert_eq!(commit_count(1, "incoming"), "1 incoming commit");
+        assert_eq!(commit_count(3, "outgoing"), "3 outgoing commits");
     }
 }

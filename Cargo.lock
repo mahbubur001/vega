@@ -20101,6 +20101,7 @@ dependencies = [
  "ui",
  "util",
  "vega_branch_popup",
+ "vega_project_popup",
  "workspace",
  "zed_actions",
 ]
@@ -21332,6 +21333,26 @@ dependencies = [
  "menu",
  "ui",
  "ui_input",
+ "workspace",
+]
+
+[[package]]
+name = "vega_project_popup"
+version = "0.1.0"
+dependencies = [
+ "collections",
+ "db",
+ "fs",
+ "git",
+ "gpui",
+ "picker",
+ "project",
+ "recent_projects",
+ "remote",
+ "settings",
+ "theme",
+ "ui",
+ "util",
  "workspace",
 ]
 

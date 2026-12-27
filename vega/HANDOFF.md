@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-24 (upstream merged to `51241d4560`). Before that, 2026-12-13 (upstream merged to `07bdb60c87`) and 2026-12-10, end of day (upstream merged with GPUI now external; Remote Host ⇄ project copy/paste with progress; Deployment path picker; PhpStorm-style menus). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -21,6 +21,22 @@ _Last updated: 2026-12-24 (upstream merged to `51241d4560`). Before that, 2026-1
 7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, so run `cargo fmt --all` before every push.
 
 ## Where things stand
+
+**PhpStorm title bar, left side (2026-12-27, evening; in progress):** the owner asked for PhpStorm's Project widget and VCS widget "with all functionality". PhpStorm 2026.2.3 was researched from its jars and bundles (labels, popup sections, initials algorithm, 9-colour palette). Built:
+- New crate `crates/vega_project_popup` (seam: a few lines in `title_bar.rs` `render_project_name` and the left group in `render`).
+  - Widget: a rounded square with the project's initials on its colour gradient (or `.idea/icon_dark.svg|png`, `icon.svg|png`, like PhpStorm), name, ⌄, tooltip = path.
+  - Popup: "Open…", "Clone Repository…", then "Open Projects" (every window) and "Recent Projects", each row with icon, path and branch (read from `.git/HEAD`). Typing filters (speed search: the field only appears once you type). ⇧/⌘-Enter flips new window vs this window.
+  - Right-click: Change Project Color ▸ (Amber…Plum, "(Current)"), Set Custom Project Icon… (copies to `.idea/icon.svg|png`), Remove Custom Project Icon, Show Project Gradient.
+  - Colours are assigned in a cycle on first sight and saved in the KVP store (`vega_project_colors`).
+  - "Version Control" button with "Create Git Repository…" when the project has no repo.
+- Branch button (`render_worktree_and_branch`): blue ↓ / green ↑ arrow icons instead of "↓3 ↑1" counts, tooltip "Git Branch: main" plus "N incoming/outgoing commits", detached HEAD shows the 8-char hash (was "Create Branch"), "Merging main" with a warning icon during a merge, names over 80 chars shortened in the middle.
+- Seen on screen: the "VT" icon, name and branch button look right.
+- **Open bug:** the project-colour gradient behind the left of the title bar does not show with the real colour (Ocean `#1D4744` on the dark bar). The layer is placed right: solid red and red→blue/red→transparent gradients all show. So the problem is in the colour/tint, not in the layout. Start there: compare the bar colour with the tint, maybe use the avatar start colour at ~30–40% alpha. Code: `looks::toolbar_gradient`.
+- **Not yet checked on screen:** the popup, the right-click menu, the Version Control button.
+
+**Reload Window (2026-12-27):** Window › Reload Window (`workspace::ReloadWindow`, `crates/workspace/src/vega_reload.rs`) rebuilds the window on the same project, like VS Code's. Running terminals are parked and picked up again (`crates/terminal_view/src/vega_reload.rs`), then extensions are reloaded and language servers restarted. Verified on screen: the shell process survived and its scrollback came back.
+
+**Markdown parity with PhpStorm (2026-12-27):** audit in `vega/MARKDOWN_AUDIT.md`. Built: folding (sections, code fences, front matter, TOC), Increase/Decrease Header Level, Generate/Update Table Of Contents, smart Backspace after list markers, Insert… ⌘N (Link, Table, Image…, TOC), Insert Image ⌘U, and Editor and Preview as the default layout. None of it has been checked on screen yet.
 
 **PhpStorm screen-by-screen audit (2026-12-27, afternoon):** checklist and findings in `vega/PHPSTORM_AUDIT.md` (31 screens, captured from the real PhpStorm on `~/dev/vega-deploy-test`, which also has a PhpStorm `.idea` deployment setup for the same Docker servers). Screens 1–21 and 23–25, 27 compared and their differences fixed in code (menus, server dialog, SSH Configuration dialog, Advanced, folder chooser, Mappings table, Excluded Paths, Options, server chooser, upload/download prompts and log, File Transfer window, Sync row menu, Remote Host menu/root/green band, Create/Delete/Permissions dialog titles, server-file banner). **Not yet compared:** 22 (automatic upload, conflict prompt), 26 (cut/paste/drag), 28–31, the WebDAV and Local forms. **None of the VEGA changes has been looked at on screen**; tests and clippy pass. The owner's other sessions kept taking the screen; ask before driving it.
 
@@ -146,6 +162,11 @@ Built but **not yet checked in the running app** (owner's manual check, screensh
 Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` "Running the server tests"; generate `fixtures/id_ed25519` first on a new machine). Test login `tester` / `pass` on `localhost:2222`.
 
 ## Next tasks, in order
+
+**Start here next session (2026-12-27):**
+1. Fix the title bar gradient colour (see "PhpStorm title bar" above). Then check the Project popup, its right-click menu and the branch button on screen, comparing with PhpStorm on `~/dev/vega-deploy-test`.
+2. Markdown formatting strip above Markdown editors (approved, option a): Header Style popup, Bold, Italic, Strikethrough, Code, Link/Remove Link, List popup.
+3. Check the Markdown features on screen (folding, ⌘N, ⌘U, TOC, header levels, Backspace, default split layout), then the P2 gaps in `MARKDOWN_AUDIT.md`.
 
 **Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
 1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.

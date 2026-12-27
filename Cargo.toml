@@ -230,6 +230,7 @@ members = [
     "crates/util",
     "crates/util_macros",
     "crates/vega_branch_popup",
+    "crates/vega_project_popup",
     "crates/vega_todo",
     "crates/vega_dialog",
     "crates/vim",
@@ -503,6 +504,7 @@ ui_prompt = { path = "crates/ui_prompt" }
 util = { path = "crates/util" }
 util_macros = { path = "crates/util_macros" }
 vega_branch_popup = { path = "crates/vega_branch_popup" }
+vega_project_popup = { path = "crates/vega_project_popup" }
 vega_todo = { path = "crates/vega_todo" }
 vega_dialog = { path = "crates/vega_dialog" }
 vim = { path = "crates/vim" }
