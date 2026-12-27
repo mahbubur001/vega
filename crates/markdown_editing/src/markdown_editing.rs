@@ -2,6 +2,7 @@
 //! a URL over a selection, and moving through table cells.
 
 mod folding;
+mod structure_edits;
 mod text_edits;
 
 use std::ops::Range;
@@ -31,6 +32,14 @@ actions!(
         PreviousTableCell,
         /// Adds an empty row below the table row under the cursor.
         InsertTableRow,
+        /// Makes the line under the cursor a heading one level deeper (`#` → `##`).
+        IncreaseHeaderLevel,
+        /// Makes the heading under the cursor one level higher (`##` → `#`, `#` → text).
+        DecreaseHeaderLevel,
+        /// Inserts a `<!-- TOC -->` table of contents, or updates the existing one.
+        GenerateTableOfContents,
+        /// Backspace; right after a list marker it removes the marker.
+        Backspace,
     ]
 );
 
@@ -61,6 +70,14 @@ pub fn init(cx: &mut App) {
             move_table_cell(editor, CellDirection::Previous, window, cx)
         });
         register::<InsertTableRow>(editor, &handle, insert_table_row);
+        register::<IncreaseHeaderLevel>(editor, &handle, |editor, window, cx| {
+            change_heading_level(editor, 1, window, cx)
+        });
+        register::<DecreaseHeaderLevel>(editor, &handle, |editor, window, cx| {
+            change_heading_level(editor, -1, window, cx)
+        });
+        register::<GenerateTableOfContents>(editor, &handle, generate_table_of_contents);
+        register::<Backspace>(editor, &handle, smart_backspace);
         watch_folds(editor, cx);
     })
     .detach();
@@ -439,5 +456,65 @@ mod tests {
         ));
         assert!(!rust.run(paste, cx));
         assert_eq!(rust.text(cx), "let x = 1;");
+    }
+}
+
+fn change_heading_level(
+    editor: &mut Editor,
+    delta: isize,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let replacements: Vec<_> = markdown
+        .selections
+        .iter()
+        .filter_map(|selection| {
+            structure_edits::change_heading_level(&markdown.text, selection.start, delta)
+        })
+        .collect();
+    if replacements.is_empty() {
+        return true;
+    }
+    apply(editor, replacements, window, cx);
+    true
+}
+
+fn generate_table_of_contents(
+    editor: &mut Editor,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let cursor = markdown.selections.first().map_or(0, |s| s.start);
+    let replacement = structure_edits::table_of_contents_edit(&markdown.text, cursor);
+    apply(editor, vec![replacement], window, cx);
+    true
+}
+
+/// Backspace right after a list marker removes the marker, like PhpStorm;
+/// anywhere else the key does its usual job.
+fn smart_backspace(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    if markdown.selections.iter().any(|s| !s.is_empty()) {
+        return false;
+    }
+    let replacements: Option<Vec<_>> = markdown
+        .selections
+        .iter()
+        .map(|selection| structure_edits::list_marker_backspace(&markdown.text, selection.start))
+        .collect();
+    match replacements {
+        Some(replacements) if !replacements.is_empty() => {
+            apply(editor, replacements, window, cx);
+            true
+        }
+        _ => false,
     }
 }

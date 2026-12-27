@@ -651,6 +651,7 @@
       "tab": "markdown_editing::NextTableCell",
       "shift-tab": "markdown_editing::PreviousTableCell",
       "shift-enter": "markdown_editing::InsertTableRow",
+      "backspace": "markdown_editing::Backspace",
     },
   },
   {

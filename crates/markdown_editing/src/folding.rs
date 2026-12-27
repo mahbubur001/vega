@@ -42,7 +42,7 @@ fn lines(text: &str) -> Vec<Line<'_>> {
 }
 
 /// The level of an ATX heading (`## Title` → 2).
-fn heading_level(line: &str) -> Option<usize> {
+pub(crate) fn heading_level(line: &str) -> Option<usize> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;
@@ -54,7 +54,7 @@ fn heading_level(line: &str) -> Option<usize> {
 }
 
 /// The fence a line opens (``` or ~~~, at least three), with its length.
-fn fence(line: &str) -> Option<(char, usize)> {
+pub(crate) fn fence(line: &str) -> Option<(char, usize)> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;
@@ -64,7 +64,7 @@ fn fence(line: &str) -> Option<(char, usize)> {
     (count >= 3).then_some((ch, count))
 }
 
-fn is_toc_marker(line: &str) -> bool {
+pub(crate) fn is_toc_marker(line: &str) -> bool {
     line.trim() == "<!-- TOC -->"
 }
 
