@@ -237,11 +237,13 @@ impl Prompter for WindowPrompter {
     }
 
     async fn confirm(&self, title: &str, message: &str, ok_label: &str) -> bool {
+        // PhpStorm answers its Yes questions with No, not Cancel.
+        let cancel = if ok_label == "Yes" { "No" } else { "Cancel" };
         self.choose(
             Level::Warning,
             title.to_string(),
             message.to_string(),
-            &[ok_label, "Cancel"],
+            &[ok_label, cancel],
         )
         .await
             == Some(0)

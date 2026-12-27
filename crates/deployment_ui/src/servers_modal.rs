@@ -1700,7 +1700,7 @@ impl ServersModal {
                                     .max_w(rems(18.))
                                     .child(form.username.clone()),
                             )
-                            .when(is_ftp, |row| {
+                            .when(is_ftp || server.kind == ServerType::Webdav, |row| {
                                 row.child(
                                     Checkbox::new(
                                         "ftp-anonymous",
@@ -1724,7 +1724,8 @@ impl ServersModal {
             })
             .when(!in_place, |column| {
                 column
-                    .child(field_row(
+                    // PhpStorm has no Test Connection for a local or mounted folder.
+                    .when(is_remote, |column| column.child(field_row(
                         "",
                         v_flex()
                             .gap_1()
@@ -1744,9 +1745,8 @@ impl ServersModal {
                                         this.test_connection(cx)
                                     }
                                 })),
-                            )
-
-                    ))
+                            ),
+                    )))
                     .child(div().h_2())
                     .child(field_row(
                         if is_remote { "Root path:" } else { "Folder:" },
@@ -1783,7 +1783,7 @@ impl ServersModal {
                                         )),
                                 )
                             })
-                            .when(is_remote, |row| {
+                            .when(is_remote && server.kind != ServerType::Webdav, |row| {
                                 row.child(
                                     dialog::secondary_button("autodetect-root", "Autodetect", cx)
                                         .on_click(cx.listener(|this, _, window, cx| {

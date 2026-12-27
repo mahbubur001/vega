@@ -519,14 +519,18 @@ impl RemoteHostPanel {
         &mut self,
         row: &Row,
         modifiers: gpui::Modifiers,
+        click_count: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
         if self.is_root(&row.path) {
+            // Selecting the root (to paste or upload into it) mustn't fold the tree.
             self.marked.clear();
             self.selected = Some(row.path.clone());
-            self.activate(row, window, cx);
+            if click_count >= 2 {
+                self.activate(row, window, cx);
+            }
         } else if modifiers.secondary(cx) {
             if let Some(selected) = self.selected.clone().filter(|_| self.marked.is_empty())
                 && !self.is_root(&selected)
@@ -557,7 +561,11 @@ impl RemoteHostPanel {
         } else {
             self.marked.clear();
             self.selected = Some(row.path.clone());
-            self.activate(row, window, cx);
+            // PhpStorm: a click selects a file, a double-click opens it; folders
+            // open and close on a click.
+            if row.is_dir || click_count >= 2 {
+                self.activate(row, window, cx);
+            }
         }
         cx.notify();
     }
@@ -1790,7 +1798,13 @@ impl RemoteHostPanel {
                     })
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            this.click_row(&click_row, event.modifiers(), window, cx)
+                            this.click_row(
+                                &click_row,
+                                event.modifiers(),
+                                event.click_count(),
+                                window,
+                                cx,
+                            )
                         }),
                     )
                     .on_secondary_mouse_down(cx.listener(

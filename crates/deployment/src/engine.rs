@@ -1174,6 +1174,11 @@ impl Engine {
 
     pub async fn remote_mkdir(self: &Arc<Self>, server_id: &str, path: &str) -> Result<()> {
         let t = self.target_by_id(server_id)?;
+        self.log_for(
+            &t.server.name,
+            Level::Info,
+            format!("Create directory '{path}'"),
+        );
         self.queue_mkdir(&t, path.to_string())
             .await
             .unwrap_or_else(|_| Err(RemoteError::cancelled()))
@@ -1182,6 +1187,7 @@ impl Engine {
 
     pub async fn remote_new_file(self: &Arc<Self>, server_id: &str, path: &str) -> Result<()> {
         let t = self.target_by_id(server_id)?;
+        self.log_for(&t.server.name, Level::Info, format!("Create file '{path}'"));
         let pool = self.manager.pool(&t.server);
         with_client!(pool, |c| async {
             if c.stat(path).await?.is_some() {
@@ -1243,7 +1249,12 @@ impl Engine {
         if t.options.confirm_remote_delete {
             // PhpStorm's "Delete Items on <server>" question.
             let msg = if paths.len() == 1 {
-                format!("Are you sure you want to delete '{}'?", paths[0])
+                let is_dir = self
+                    .remote_stat(server_id, &paths[0])
+                    .await
+                    .is_ok_and(|stat| stat.is_some_and(|stat| stat.is_dir()));
+                let what = if is_dir { "directory" } else { "file" };
+                format!("Are you sure you want to delete {what} '{}'?", paths[0])
             } else {
                 format!("Are you sure you want to delete {} items?", paths.len())
             };
@@ -1255,11 +1266,54 @@ impl Engine {
                 });
             }
         }
+        let started = Instant::now();
+        let name = t.server.name.clone();
         let receivers = paths
             .iter()
-            .map(|p| (p.clone(), self.queue_delete(&t, p.clone(), true)))
+            .map(|p| {
+                self.log_for(&name, Level::Info, format!("Delete '{p}'"));
+                (p.clone(), self.queue_delete(&t, p.clone(), true))
+            })
             .collect();
-        Ok(Self::collect(receivers).await)
+        let summary = Self::collect(receivers).await;
+        self.log_operation(&name, "Delete server items", "deleted", &summary, started);
+        Ok(summary)
+    }
+
+    /// PhpStorm's closing line for a Remote Host operation: "Copy Remote Items completed in
+    /// 49 ms: 1 item copied".
+    fn log_operation(
+        &self,
+        server: &str,
+        operation: &str,
+        verb: &str,
+        summary: &Summary,
+        started: Instant,
+    ) {
+        let ms = started.elapsed().as_millis();
+        let items = match summary.transferred {
+            1 => "1 item".to_string(),
+            n => format!("{n} items"),
+        };
+        if summary.failed.is_empty() {
+            self.log_for(
+                server,
+                Level::Info,
+                format!("{operation} completed in {ms} ms: {items} {verb}"),
+            );
+        } else {
+            for f in &summary.failed {
+                self.log_for(server, Level::Error, format!("{}: {}", f.path, f.error));
+            }
+            self.log_for(
+                server,
+                Level::Error,
+                format!(
+                    "{operation} failed in {ms} ms: {items} {verb}, {} failed",
+                    summary.failed.len()
+                ),
+            );
+        }
     }
 
     fn queue_rename(
@@ -1311,10 +1365,24 @@ impl Engine {
         to: &str,
     ) -> Result<()> {
         let t = self.target_by_id(server_id)?;
-        self.queue_rename(&t, from.into(), to.into())
+        self.log_for(
+            &t.server.name,
+            Level::Info,
+            format!("Rename '{from}' to '{to}'"),
+        );
+        let result = self
+            .queue_rename(&t, from.into(), to.into())
             .await
             .unwrap_or_else(|_| Err(RemoteError::cancelled()))
-            .map(|_| ())
+            .map(|_| ());
+        if let Err(error) = &result {
+            self.log_for(
+                &t.server.name,
+                Level::Error,
+                format!("Rename failed: {error}"),
+            );
+        }
+        result
     }
 
     /// Copies remote files or folders on the same server (Remote Host Copy/Paste). Each pair is a
@@ -1327,7 +1395,13 @@ impl Engine {
         let t = self.target_by_id(server_id)?;
         let pool = self.manager.pool(&t.server);
         let mut summary = Summary::default();
+        let started = Instant::now();
         for (src, dest_root) in copies {
+            self.log_for(
+                &t.server.name,
+                Level::Info,
+                format!("Copy file '{src}' to '{dest_root}'"),
+            );
             let (files, dirs) = with_client!(pool, |c| collect_remote(c, &t, src))?;
             for dir in dirs {
                 let Some(dest) = rebase_remote(src, dest_root, &dir) else {
@@ -1347,6 +1421,13 @@ impl Engine {
                 summary.absorb(&f, r.map(|_| TaskOutcome::Done));
             }
         }
+        self.log_operation(
+            &t.server.name,
+            "Copy Remote Items",
+            "copied",
+            &summary,
+            started,
+        );
         Ok(summary)
     }
 
