@@ -42,9 +42,9 @@ use workspace::{MultiWorkspace, OpenOptions, SaveIntent, Toast, Workspace};
 use zed_actions::deployment::{
     CancelTransfers, CompareWithDeployedTo, CompareWithDeployedVersion, DownloadFrom,
     DownloadFromDefaultServer, EditRemoteFile, OpenDeploymentConfig, OpenDeploymentOptions,
-    OpenDeploymentServers, SyncWithDeployed, SyncWithDeployedTo, ToggleAutomaticUpload,
-    ToggleFileTransfers, ToggleRemoteHost, UploadAllOpenFilesTo, UploadAllOpenFilesToDefaultServer,
-    UploadCurrentRemoteFile, UploadTo, UploadToDefaultServer,
+    OpenDeploymentServers, StartSshSession, SyncWithDeployed, SyncWithDeployedTo,
+    ToggleAutomaticUpload, ToggleFileTransfers, ToggleRemoteHost, UploadAllOpenFilesTo,
+    UploadAllOpenFilesToDefaultServer, UploadCurrentRemoteFile, UploadTo, UploadToDefaultServer,
 };
 
 use crate::server_picker::ServerPicker;
@@ -234,6 +234,12 @@ fn register_actions(workspace: &mut Workspace, store: Entity<DeploymentStore>) {
     });
     workspace.register_action({
         let store = store.clone();
+        move |workspace, _: &StartSshSession, window, cx| {
+            start_ssh_session(workspace, &store, window, cx);
+        }
+    });
+    workspace.register_action({
+        let store = store.clone();
         move |workspace, _: &UploadCurrentRemoteFile, window, cx| {
             upload_current_remote_file(workspace, &store, window, cx);
         }
@@ -384,6 +390,56 @@ fn pick_server_for(
                     _ => {
                         run_on_selection(workspace, &store, operation, Some(server_id), window, cx)
                     }
+                })
+                .ok();
+            },
+            window,
+            cx,
+        )
+    });
+}
+
+/// Tools › Start SSH Session…: PhpStorm's "Select Host to Connect" with the
+/// project's SFTP servers, then a terminal on the chosen one at its root path.
+fn start_ssh_session(
+    workspace: &mut Workspace,
+    store: &Entity<DeploymentStore>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some((_, engine)) = engine_for_selection(workspace, store, window, cx) else {
+        return;
+    };
+    let servers: Vec<deployment::config::Server> = engine
+        .servers()
+        .into_iter()
+        .map(|resolved| resolved.server)
+        .filter(|server| server.kind == deployment::config::ServerType::Sftp)
+        .collect();
+    if servers.is_empty() {
+        show_message(workspace, "This project has no SFTP servers.", cx);
+        return;
+    }
+    let entries: Vec<_> = server_picker::entries(&engine, false)
+        .into_iter()
+        .filter(|entry| servers.iter().any(|server| server.id == entry.id))
+        .collect();
+    let this = cx.weak_entity();
+    workspace.toggle_modal(window, cx, move |window, cx| {
+        ServerPicker::new(
+            "Select Host to Connect",
+            entries,
+            move |server_id, window, cx| {
+                let Some(server) = servers.into_iter().find(|server| server.id == server_id) else {
+                    return;
+                };
+                let dir = match server.root_path.trim() {
+                    "" => "~".to_string(),
+                    root => root.to_string(),
+                };
+                let spawn = crate::remote_host_panel::ssh_spawn(&server, &dir);
+                this.update(cx, |workspace, cx| {
+                    workspace.spawn_in_terminal(spawn, window, cx).detach();
                 })
                 .ok();
             },

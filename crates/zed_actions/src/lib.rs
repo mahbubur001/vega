@@ -1083,6 +1083,9 @@ pub mod deployment {
             UploadAllOpenFilesTo,
             /// Uploads the server copy being edited back to its server.
             UploadCurrentRemoteFile,
+            /// Opens an SSH session in the terminal on a server you choose (PhpStorm's
+            /// Tools › Start SSH Session…).
+            StartSshSession,
         ]
     );
 

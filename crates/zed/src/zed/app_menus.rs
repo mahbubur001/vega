@@ -318,6 +318,10 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 ),
                 MenuItem::separator(),
                 MenuItem::submenu(deployment_menu(cx)),
+                MenuItem::action(
+                    "Start SSH Session…",
+                    zed_actions::deployment::StartSshSession,
+                ),
             ],
         },
         Menu {

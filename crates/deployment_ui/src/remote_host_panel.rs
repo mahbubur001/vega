@@ -1404,22 +1404,7 @@ impl RemoteHostPanel {
             .map(|row| dir_of(&row))
             .or_else(|| self.root.clone())
             .unwrap_or_else(|| "~".into());
-        let args = ssh_args(&server, &dir);
-        let label = format!("SSH: {}", server.name);
-        let command_label = format!("ssh {}", args.join(" "));
-        let spawn = task::SpawnInTerminal {
-            id: task::TaskId(format!("vega-ssh-{}", server.id)),
-            full_label: label.clone(),
-            label,
-            command: Some("ssh".into()),
-            args,
-            command_label,
-            use_new_terminal: true,
-            allow_concurrent_runs: true,
-            show_command: true,
-            reveal: task::RevealStrategy::Always,
-            ..Default::default()
-        };
+        let spawn = ssh_spawn(&server, &dir);
         self.workspace
             .update(cx, |workspace, cx| {
                 workspace.spawn_in_terminal(spawn, window, cx).detach();
@@ -2326,6 +2311,26 @@ pub(crate) fn folders_between(root: &str, path: &str) -> Vec<String> {
 }
 
 /// `ssh` arguments that log in to `server` and open a shell in `dir`.
+/// The terminal task for an SSH session on `server`, in `dir` on the server.
+pub(crate) fn ssh_spawn(server: &deployment::config::Server, dir: &str) -> task::SpawnInTerminal {
+    let args = ssh_args(server, dir);
+    let label = format!("SSH: {}", server.name);
+    let command_label = format!("ssh {}", args.join(" "));
+    task::SpawnInTerminal {
+        id: task::TaskId(format!("vega-ssh-{}", server.id)),
+        full_label: label.clone(),
+        label,
+        command: Some("ssh".into()),
+        args,
+        command_label,
+        use_new_terminal: true,
+        allow_concurrent_runs: true,
+        show_command: true,
+        reveal: task::RevealStrategy::Always,
+        ..Default::default()
+    }
+}
+
 pub(crate) fn ssh_args(server: &deployment::config::Server, dir: &str) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(port) = server.port.filter(|port| *port != 22) {
