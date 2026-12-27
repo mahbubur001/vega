@@ -302,7 +302,7 @@ pub struct ProjectPopup {
 impl ProjectPopup {
     fn build(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let open = open_projects(cx);
+            let open = open_projects(window, cx);
             let fs = workspace
                 .upgrade()
                 .map(|workspace| workspace.read(cx).app_state().fs.clone());
@@ -365,14 +365,25 @@ struct RecentProject {
 }
 
 /// The projects open in any window.
-fn open_projects(cx: &App) -> Vec<OpenProject> {
+///
+/// `current` is the window being updated: it can't be read through its handle
+/// at this point, only through its root view.
+fn open_projects(current: &Window, cx: &App) -> Vec<OpenProject> {
     let mut open = Vec::new();
     for window in cx.windows() {
         let Some(window) = window.downcast::<MultiWorkspace>() else {
             continue;
         };
-        let Ok(multi) = window.read(cx) else {
-            continue;
+        let multi = if window.window_id() == current.window_handle().window_id() {
+            match current.root::<MultiWorkspace>().flatten() {
+                Some(root) => root.read(cx),
+                None => continue,
+            }
+        } else {
+            match window.read(cx) {
+                Ok(multi) => multi,
+                Err(_) => continue,
+            }
         };
         for workspace in multi.workspaces() {
             let project = Project::of_workspace(workspace.read(cx), cx);

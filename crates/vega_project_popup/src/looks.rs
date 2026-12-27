@@ -26,33 +26,27 @@ pub(crate) struct Swatch {
     pub name: &'static str,
     start: u32,
     end: u32,
-    toolbar: u32,
 }
 
 /// PhpStorm's `RecentProject.ColorN` palette (New UI dark).
 pub(crate) const PALETTE: [Swatch; 9] = [
-    swatch("Amber", 0xE08855, 0xE9806F, 0x654B40),
-    swatch("Rust", 0xB08B14, 0xBB7F19, 0x534C33),
-    swatch("Olive", 0xA1A359, 0x87AA59, 0x455038),
-    swatch("Sky", 0x3B92B8, 0x6183EC, 0x31515F),
-    swatch("Cobalt", 0x3574F0, 0x7A64F0, 0x344C7D),
-    swatch("Plum", 0xC84D8F, 0xA956CF, 0x5D354A),
-    swatch("Violet", 0x955AE0, 0xA84DE0, 0x4F3E65),
-    swatch("Ocean", 0x24A394, 0x279CCD, 0x1D4744),
-    swatch("Grass", 0x5FAD65, 0x3D968B, 0x3E5540),
+    swatch("Amber", 0xE08855, 0xE9806F),
+    swatch("Rust", 0xB08B14, 0xBB7F19),
+    swatch("Olive", 0xA1A359, 0x87AA59),
+    swatch("Sky", 0x3B92B8, 0x6183EC),
+    swatch("Cobalt", 0x3574F0, 0x7A64F0),
+    swatch("Plum", 0xC84D8F, 0xA956CF),
+    swatch("Violet", 0x955AE0, 0xA84DE0),
+    swatch("Ocean", 0x24A394, 0x279CCD),
+    swatch("Grass", 0x5FAD65, 0x3D968B),
 ];
 
 /// The order of "Change Project Color": Amber, Rust, Olive, Grass, Ocean,
 /// Sky, Cobalt, Violet, Plum.
 pub(crate) const MENU_ORDER: [usize; 9] = [0, 1, 2, 8, 7, 3, 4, 6, 5];
 
-const fn swatch(name: &'static str, start: u32, end: u32, toolbar: u32) -> Swatch {
-    Swatch {
-        name,
-        start,
-        end,
-        toolbar,
-    }
+const fn swatch(name: &'static str, start: u32, end: u32) -> Swatch {
+    Swatch { name, start, end }
 }
 
 #[derive(Default)]
@@ -283,13 +277,19 @@ pub(crate) fn avatar(
 
 /// The project colour fading out from the left of the title bar ("Show
 /// Project Gradient").
+///
+/// PhpStorm uses fixed dark colours made for its own `#2B2D30` bar. On a
+/// theme with a lighter bar those are as dark as the bar and can't be seen, so
+/// the avatar's colour is laid over the bar instead; at 40% it comes out close
+/// to PhpStorm's colours on a PhpStorm-like bar.
 pub(crate) fn toolbar_gradient(color: usize, cx: &App) -> Background {
     let swatch = &PALETTE[color % PALETTE.len()];
-    let tint = if cx.theme().appearance().is_light() {
-        hsla(swatch.start).opacity(0.22)
+    let opacity = if cx.theme().appearance().is_light() {
+        0.22
     } else {
-        hsla(swatch.toolbar)
+        0.4
     };
+    let tint = hsla(swatch.start).opacity(opacity);
     linear_gradient(
         90.,
         linear_color_stop(tint, 0.),

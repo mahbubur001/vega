@@ -344,17 +344,6 @@ impl Render for TitleBar {
             h_flex()
                 .h_full()
                 .gap_0p5()
-                .when_some(project_gradient, |title_bar, gradient| {
-                    title_bar.relative().child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(-96.))
-                            .w(vega_project_popup::gradient_width())
-                            .bg(gradient),
-                    )
-                })
                 .map(|title_bar| {
                     let mut render_project_items = title_bar_settings.show_branch_name
                         || title_bar_settings.show_project_items;
@@ -452,8 +441,10 @@ impl Render for TitleBar {
                 .into_any_element(),
         );
 
+        let gradient_width = vega_project_popup::gradient_width();
         if show_menus {
             self.platform_titlebar.update(cx, |this, _| {
+                this.set_backdrop(None);
                 this.set_button_layout(button_layout);
                 this.set_children(
                     self.application_menu
@@ -474,6 +465,17 @@ impl Render for TitleBar {
                     h_flex()
                         .bg(title_bar_color)
                         .h(height)
+                        .when_some(project_gradient, |row, gradient| {
+                            row.relative().child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w(gradient_width)
+                                    .bg(gradient),
+                            )
+                        })
                         .pl_2()
                         .justify_between()
                         .w_full()
@@ -482,6 +484,7 @@ impl Render for TitleBar {
                 .into_any_element()
         } else {
             self.platform_titlebar.update(cx, |this, _| {
+                this.set_backdrop(project_gradient.map(|gradient| (gradient, gradient_width)));
                 this.set_button_layout(button_layout);
                 this.set_children(children);
             });

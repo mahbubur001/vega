@@ -3,9 +3,9 @@ mod system_window_tabs;
 mod title_bar_settings;
 
 use gpui::{
-    Action, AnyElement, App, Context, Decorations, Entity, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, WeakEntity, Window,
-    WindowButtonLayout, WindowControlArea, div, px,
+    Action, AnyElement, App, Background, Context, Decorations, Entity, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, WindowButtonLayout, WindowControlArea, div, px,
 };
 use project::DisableAiSettings;
 use settings::Settings;
@@ -76,6 +76,8 @@ pub struct PlatformTitleBar {
     children: SmallVec<[AnyElement; 2]>,
     should_move: bool,
     system_window_tabs: Option<Entity<SystemWindowTabs>>,
+    /// VEGA: drawn from the left edge, this wide, behind the bar's content.
+    backdrop: Option<(Background, Pixels)>,
     button_layout: Option<WindowButtonLayout>,
     multi_workspace: Option<WeakEntity<MultiWorkspace>>,
 }
@@ -91,6 +93,7 @@ impl PlatformTitleBar {
             children: SmallVec::new(),
             should_move: false,
             system_window_tabs,
+            backdrop: None,
             button_layout: None,
             multi_workspace: None,
         }
@@ -127,6 +130,10 @@ impl PlatformTitleBar {
         T: IntoIterator<Item = AnyElement>,
     {
         self.children = children.into_iter().collect();
+    }
+
+    pub fn set_backdrop(&mut self, backdrop: Option<(Background, Pixels)>) {
+        self.backdrop = backdrop;
     }
 
     pub fn set_button_layout(&mut self, button_layout: Option<WindowButtonLayout>) {
@@ -291,6 +298,18 @@ impl Render for PlatformTitleBar {
                             })
                         },
                     )
+            })
+            // VEGA: behind everything else, window controls included.
+            .when_some(self.backdrop, |this, (background, width)| {
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(width)
+                        .bg(background),
+                )
             })
             .map(|this| {
                 let show_left_controls = !(sidebar.open && sidebar.side == SidebarSide::Left);
