@@ -153,14 +153,19 @@ impl Render for SecretModal {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .size_full()
-            .pt_6()
             .px_4()
             .pb_3()
             .gap_2()
             .font(ui_font)
             .text_color(colors.text)
             .bg(colors.elevated_surface_background)
-            .child(Label::new(title).weight(gpui::FontWeight::SEMIBOLD))
+            // PhpStorm puts the title in the title bar, after the window buttons.
+            .child(
+                h_flex()
+                    .h(px(28.))
+                    .pl(px(64.))
+                    .child(Label::new(title).weight(gpui::FontWeight::SEMIBOLD)),
+            )
             .when_some(self.request.error.clone(), |column, error| {
                 column.child(
                     Callout::new()

@@ -20,7 +20,7 @@ use gpui_tokio::Tokio;
 use time::UtcOffset;
 use ui::{
     ButtonLike, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition,
-    KeyBinding, TintColor, Tooltip, prelude::*,
+    Tooltip, prelude::*,
 };
 use ui_input::{ErasedEditorEvent, InputField};
 use workspace::Workspace;
@@ -182,15 +182,6 @@ impl Category {
             SyncState::LocalNewer | SyncState::RemoteNewer | SyncState::Conflict => {
                 Category::Different
             }
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Category::NewInProject => "New in project",
-            Category::Different => "Different",
-            Category::Equal => "Equal",
-            Category::NewOnServer => "New on server",
         }
     }
 }
@@ -853,16 +844,121 @@ impl SyncView {
         let busy = self.busy();
         let focus = self.focus_handle.clone();
 
+        let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
+        // PhpStorm's four "Show …" toggles, in its order and with its tooltips.
+        let toggles = Category::ALL
+            .iter()
+            .enumerate()
+            .map(|(position, category)| {
+                let shown = self.shown[position];
+                let (content, tooltip): (AnyElement, &str) = match category {
+                    Category::NewInProject => (
+                        Icon::new(IconName::ArrowRight)
+                            .size(IconSize::Small)
+                            .color(teal)
+                            .into_any_element(),
+                        "Show New Files on Left Side",
+                    ),
+                    Category::Different => (
+                        Icon::new(IconName::Diff)
+                            .size(IconSize::Small)
+                            .color(Color::Accent)
+                            .into_any_element(),
+                        "Show Difference",
+                    ),
+                    Category::Equal => (
+                        Label::new("=").color(Color::Accent).into_any_element(),
+                        "Show Equal Files",
+                    ),
+                    Category::NewOnServer => (
+                        Icon::new(IconName::ArrowLeft)
+                            .size(IconSize::Small)
+                            .color(teal)
+                            .into_any_element(),
+                        "Show New Files on Right Side",
+                    ),
+                };
+                let count = self.count(*category);
+                ButtonLike::new(("sync-filter", position))
+                    .child(div().px_1().child(content))
+                    .when(shown, |button| button.style(ButtonStyle::Filled))
+                    .tooltip(Tooltip::text(format!("{tooltip} ({count})")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shown[position] = !this.shown[position];
+                        this.update_visible(cx);
+                        cx.notify();
+                    }))
+            });
+
+        // PhpStorm's one-row toolbar: Refresh, the Show toggles, "Compare by:",
+        // Synchronize Selected / All, then the filter. Server and Set Directions are VEGA's.
         v_flex()
             .border_b_1()
             .border_color(cx.theme().colors().border_variant)
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap_2()
-                    .px_3()
-                    .pt_2()
-                    .pb_1()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .child(
+                        IconButton::new("sync-refresh", IconName::RotateCw)
+                            .icon_size(IconSize::Small)
+                            .icon_color(teal)
+                            .tooltip(Tooltip::text("Refresh"))
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.compare(window, cx))),
+                    )
+                    .children(toggles)
+                    .child(div().w_2())
+                    .child(Label::new("Compare by:").size(LabelSize::Small))
+                    .child(DropdownMenu::new(
+                        "sync-mode",
+                        mode_label(self.mode),
+                        mode_menu,
+                    ))
+                    .child(div().w_2())
+                    .child(
+                        IconButton::new("sync-selected", IconName::PlayOutlined)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Accent)
+                            .disabled(busy || self.selected.is_none())
+                            .tooltip(move |_, cx| {
+                                Tooltip::for_action_in(
+                                    "Synchronize Selected",
+                                    &SynchronizeSelected,
+                                    &focus,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.synchronize_selected(&SynchronizeSelected, window, cx)
+                            })),
+                    )
+                    .child({
+                        let focus = self.focus_handle.clone();
+                        IconButton::new("sync-all", IconName::PlayFilled)
+                            .icon_size(IconSize::Small)
+                            .icon_color(teal)
+                            .disabled(busy || pending == 0)
+                            .tooltip(move |_, cx| {
+                                Tooltip::for_action_in(
+                                    format!("Synchronize All ({pending})"),
+                                    &SynchronizeAll,
+                                    &focus,
+                                    cx,
+                                )
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.synchronize(None, window, cx)
+                                }),
+                            )
+                    })
+                    .child(div().w_2())
+                    .child(Label::new("Filter:").size(LabelSize::Small))
+                    .child(div().w(rems(12.)).child(self.filter.clone()))
+                    .child(div().flex_1())
                     .child(
                         h_flex()
                             .gap_1()
@@ -877,88 +973,10 @@ impl SyncView {
                             )),
                     )
                     .child(DropdownMenu::new(
-                        "sync-mode",
-                        format!("Compare: {}", mode_label(self.mode)),
-                        mode_menu,
-                    ))
-                    .child(DropdownMenu::new(
                         "sync-directions",
                         "Set Directions",
                         direction_menu,
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        IconButton::new("sync-refresh", IconName::RotateCw)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Compare Again"))
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.compare(window, cx))),
-                    )
-                    .child(
-                        Button::new("sync-selected", "Synchronize Selected")
-                            .style(ButtonStyle::Outlined)
-                            .disabled(busy || self.selected.is_none())
-                            .key_binding(
-                                KeyBinding::for_action_in(&SynchronizeSelected, &focus, cx)
-                                    .map(|binding| binding.size(rems_from_px(12_f32))),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.synchronize_selected(&SynchronizeSelected, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new(
-                            "sync-all",
-                            if pending == 0 {
-                                "Synchronize All".to_string()
-                            } else {
-                                format!("Synchronize All ({pending})")
-                            },
-                        )
-                        .style(ButtonStyle::Tinted(TintColor::Accent))
-                        .disabled(busy || pending == 0)
-                        .key_binding(
-                            KeyBinding::for_action_in(&SynchronizeAll, &focus, cx)
-                                .map(|binding| binding.size(rems_from_px(12_f32))),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.synchronize(None, window, cx)),
-                        ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .px_3()
-                    .pb_2()
-                    .children(
-                        Category::ALL
-                            .iter()
-                            .enumerate()
-                            .map(|(position, category)| {
-                                let shown = self.shown[position];
-                                Button::new(
-                                    ("sync-filter", position),
-                                    format!("{} · {}", category.label(), self.count(*category)),
-                                )
-                                .style(if shown {
-                                    ButtonStyle::Tinted(TintColor::Accent)
-                                } else {
-                                    ButtonStyle::Subtle
-                                })
-                                .label_size(LabelSize::Small)
-                                .toggle_state(shown)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.shown[position] = !this.shown[position];
-                                        this.update_visible(cx);
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
-                    )
-                    .child(div().flex_1())
-                    .child(div().w(rems(14.)).child(self.filter.clone())),
+                    )),
             )
     }
 
@@ -997,19 +1015,14 @@ impl SyncView {
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().colors().border_variant)
-            .child(div().flex_1().child(label("Project")))
-            .child(div().w(px(70.)).child(label("Size")))
-            .child(div().w(px(120.)).child(label("Date")))
-            .child(
-                div()
-                    .w(px(44.))
-                    .flex()
-                    .justify_center()
-                    .child(label("Action")),
-            )
-            .child(div().w(px(70.)).child(label("Size")))
-            .child(div().w(px(120.)).child(label("Date")))
-            .child(div().flex_1().child(label("Server")))
+            // PhpStorm's columns: Name Size Date * Date Size Name.
+            .child(div().flex_1().min_w(rems(8.)).child(label("Name")))
+            .child(div().w(px(64.)).child(label("Size")))
+            .child(div().w(px(112.)).child(label("Date")))
+            .child(div().w(px(32.)).flex().justify_center().child(label("*")))
+            .child(div().w(px(112.)).child(label("Date")))
+            .child(div().w(px(64.)).child(label("Size")))
+            .child(div().flex_1().min_w(rems(8.)).child(label("Name")))
     }
 
     fn render_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1077,11 +1090,16 @@ impl SyncView {
                                 this.deploy_row_menu(index, event.position, window, cx)
                             }),
                         )
-                        .child(div().flex_1().min_w_0().child(name(item.local.is_some())))
-                        .child(div().w(px(70.)).child(small(local_size)))
-                        .child(div().w(px(120.)).child(small(local_date)))
                         .child(
-                            div().w(px(44.)).flex().justify_center().child(
+                            div()
+                                .flex_1()
+                                .min_w(rems(8.))
+                                .child(name(item.local.is_some())),
+                        )
+                        .child(div().w(px(64.)).child(small(local_size)))
+                        .child(div().w(px(112.)).child(small(local_date)))
+                        .child(
+                            div().w(px(32.)).flex().justify_center().child(
                                 ButtonLike::new(("sync-action", index))
                                     .child(
                                         Label::new(symbol)
@@ -1097,9 +1115,14 @@ impl SyncView {
                                     })),
                             ),
                         )
-                        .child(div().w(px(70.)).child(small(remote_size)))
-                        .child(div().w(px(120.)).child(small(remote_date)))
-                        .child(div().flex_1().min_w_0().child(name(item.remote.is_some())))
+                        .child(div().w(px(112.)).child(small(remote_date)))
+                        .child(div().w(px(64.)).child(small(remote_size)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(rems(8.))
+                                .child(name(item.remote.is_some())),
+                        )
                         .into_any_element(),
                 )
             })
@@ -1211,12 +1234,13 @@ impl Render for SyncView {
                 .track_scroll(&self.scroll_handle),
             )
             .child(
-                h_flex().justify_center().py_0p5().child(
+                h_flex().px_3().py_0p5().min_w_0().child(
                     Label::new(
                         "Use Space button or mouse click to change operation for the selected elements. Enter to perform.",
                     )
                     .size(LabelSize::XSmall)
-                    .color(Color::Muted),
+                    .color(Color::Muted)
+                    .truncate(),
                 ),
             )
             .child(self.render_diff(cx))

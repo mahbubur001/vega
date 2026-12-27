@@ -489,14 +489,22 @@ impl RemoteHostPanel {
         for dir in dirs {
             self.load_dir(dir, cx);
         }
-        if self.children.is_empty()
-            && let Some(root) = self.root.clone()
-        {
-            self.load_dir(root, cx);
+        // Nothing loaded yet (the first connection failed, say on a missing
+        // password): start over like choosing the server again, so the root opens.
+        if self.children.is_empty() {
+            self.select_server(self.selected_server, cx);
         }
     }
 
     fn toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
+        // An open folder whose listing never arrived loads again instead of closing.
+        if self.expanded.contains(&path)
+            && !self.children.contains_key(&path)
+            && !self.loading.contains(&path)
+        {
+            self.load_dir(path, cx);
+            return;
+        }
         if !self.expanded.remove(&path) {
             self.expanded.insert(path.clone());
             if !self.children.contains_key(&path) {
@@ -1678,13 +1686,8 @@ impl RemoteHostPanel {
                 let icon = if is_root {
                     server_icon(server_kind)
                 } else if row.is_dir {
-                    // PhpStorm draws every server folder with the same plain folder icon.
-                    Icon::new(if expanded {
-                        IconName::FolderOpen
-                    } else {
-                        IconName::Folder
-                    })
-                    .color(Color::Muted)
+                    // PhpStorm draws every server folder, open or closed, with the same folder icon.
+                    Icon::new(IconName::Folder).color(Color::Muted)
                 } else {
                     FileIcons::get_icon(Path::new(&row.name), cx)
                         .map(Icon::from_path)
@@ -2202,7 +2205,7 @@ fn entry_details(
             details.push((format_size(stat.size), Color::Muted));
         }
         if options.show_date && stat.mtime > 0 {
-            details.push((format_mtime(stat.mtime, now, offset), Color::Default));
+            details.push((format_mtime(stat.mtime, now, offset), Color::Muted));
         }
     }
     if options.show_permissions

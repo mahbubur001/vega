@@ -127,8 +127,8 @@ impl ServerPicker {
 impl Render for ServerPicker {
     /// PhpStorm's chooser: a bold title ("Choose Server to Upload To") over numbered servers.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The picker owns its width (`initial_width`); the frame only wraps it.
         v_flex()
-            .w(rems(22.))
             .elevation_3(cx)
             .child(
                 div().px_3().pt_2().pb_1().child(
