@@ -827,6 +827,7 @@ mod tests {
     #[gpui::test]
     async fn switches_between_the_three_layouts(cx: &mut TestAppContext) {
         let test = markdown_workspace(cx).await;
+        set_default_layout(MarkdownDefaultLayout::Editor, cx);
         test.open_guide(cx).await;
         assert_eq!(test.visible_tabs(cx), "E");
         assert_eq!(test.layout(cx), Some(MarkdownLayout::EditorOnly));
@@ -886,6 +887,7 @@ mod tests {
     #[gpui::test]
     async fn editor_only_survives_open_markdown_files_in_preview(cx: &mut TestAppContext) {
         let test = markdown_workspace(cx).await;
+        set_default_layout(MarkdownDefaultLayout::Editor, cx);
         cx.update(|cx| {
             settings::SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {

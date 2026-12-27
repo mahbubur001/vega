@@ -1596,9 +1596,10 @@ pub struct MarkdownPreviewSettingsContent {
 #[serde(rename_all = "snake_case")]
 pub enum MarkdownDefaultLayout {
     /// Opens the source editor. `open_markdown_files_in_preview` still applies.
-    #[default]
     Editor,
-    /// Opens the source editor with its preview in the pane beside it.
+    /// Opens the source editor with its preview in the pane beside it (VEGA's
+    /// default, as PhpStorm's "Editor and Preview").
+    #[default]
     Split,
     /// Opens the preview in place of the source editor.
     Preview,

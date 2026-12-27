@@ -140,7 +140,8 @@
     //    "split"
     // 3. Open the preview in place of the source editor:
     //    "preview"
-    "default_layout": "editor",
+    // VEGA follows PhpStorm: Markdown opens as Editor and Preview.
+    "default_layout": "split",
     // Whether scrolling a Markdown editor also scrolls its previews.
     "scroll_preview_with_editor": true,
     // Whether scrolling a Markdown preview also scrolls its editor.
