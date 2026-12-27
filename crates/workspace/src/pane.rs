@@ -2549,6 +2549,12 @@ impl Pane {
             AutosaveSetting::AfterDelay { .. }
         );
         if item.can_autosave(cx) {
+            // VEGA: lets deployment tell this save from ⌘S.
+            for project_path in item.project_paths(cx) {
+                if let Some(path) = project.read(cx).absolute_path(&project_path, cx) {
+                    crate::vega_autosave::mark(path, cx);
+                }
+            }
             item.save(
                 SaveOptions {
                     format,

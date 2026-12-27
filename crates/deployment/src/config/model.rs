@@ -35,12 +35,12 @@ impl ServerType {
         match self {
             ServerType::Sftp => "SFTP",
             ServerType::Ftp => "FTP",
-            ServerType::Ftps => "FTPS (explicit)",
-            ServerType::FtpsImplicit => "FTPS (implicit)",
+            // PhpStorm has one FTPS type; explicit or implicit TLS is an Advanced option.
+            ServerType::Ftps | ServerType::FtpsImplicit => "FTPS",
             ServerType::Webdav => "WebDAV",
             ServerType::Local => "Local or mounted folder",
             ServerType::InPlace => "In place",
-            ServerType::Group => "Server group",
+            ServerType::Group => "Server Group",
         }
     }
 
@@ -197,6 +197,9 @@ pub struct Server {
     /// FTP: use LIST instead of MLSD.
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_list: bool,
+    /// Advanced › "Show and process hidden files": dot-files in Remote Host.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_hidden_files: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_alive_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,6 +254,7 @@ impl Server {
             auth: (kind == ServerType::Sftp).then_some(SftpAuth::Password),
             root_path: "/".into(),
             passive: true,
+            show_hidden_files: true,
             mappings: if kind.transfers() {
                 vec![Mapping::root()]
             } else {
@@ -355,6 +359,10 @@ pub struct Options {
     pub notify_remote_changes: bool,
     pub confirm_remote_delete: bool,
     pub concurrency: u32,
+    /// PhpStorm's commit option "After commit: Upload files to": a server or
+    /// group id; the files each commit changed go there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_after_commit: Option<String>,
 }
 
 impl Default for Options {
@@ -382,6 +390,7 @@ impl Default for Options {
             notify_remote_changes: true,
             confirm_remote_delete: true,
             concurrency: 4,
+            upload_after_commit: None,
         }
     }
 }

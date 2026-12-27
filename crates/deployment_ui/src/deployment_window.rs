@@ -67,10 +67,13 @@ pub(crate) fn open(
                 this.workspace = workspace;
                 window.activate_window();
                 this.focus_handle.focus(window, cx);
-                if options {
-                    this.servers
-                        .update(cx, |servers, cx| servers.show_options(window, cx));
-                }
+                this.servers.update(cx, |servers, cx| {
+                    if options {
+                        servers.show_options_only(window, cx)
+                    } else {
+                        servers.show_servers(window, cx)
+                    }
+                });
             })
             .ok();
         return;
@@ -139,7 +142,7 @@ pub(crate) fn open(
                     let requests = DeploymentWindow::handle_requests(requests, window, cx);
                     servers.focus_handle(cx).focus(window, cx);
                     if options {
-                        servers.update(cx, |servers, cx| servers.show_options(window, cx));
+                        servers.update(cx, |servers, cx| servers.show_options_only(window, cx));
                     }
                     DeploymentWindow {
                         workspace,

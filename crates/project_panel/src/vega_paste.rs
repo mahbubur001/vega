@@ -69,6 +69,22 @@ impl ProjectPanel {
         (!paths.is_empty() && text == joined).then(|| (paths, clipboard.is_cut()))
     }
 
+    /// Absolute paths of the selected entries (every marked entry when several
+    /// are), leaving out entries inside a selected folder. Deployment acts on these.
+    pub fn vega_selected_paths(&self, cx: &App) -> Vec<PathBuf> {
+        let entries = self.disjoint_entries(self.effective_entries(), cx);
+        let project = self.project.read(cx);
+        entries
+            .into_iter()
+            .filter_map(|entry| {
+                let worktree = project.worktree_for_id(entry.worktree_id, cx)?;
+                let worktree = worktree.read(cx);
+                let path = worktree.entry_for_id(entry.entry_id)?.path.clone();
+                Some(worktree.abs_path().join(path.as_std_path()))
+            })
+            .collect()
+    }
+
     /// After cut entries were pasted elsewhere, a later paste copies them (as
     /// the panel's own paste does).
     pub fn vega_cut_pasted(&mut self, cx: &mut Context<Self>) {

@@ -285,6 +285,7 @@
       "ctrl-d": "debugger::Start", // Debug
       "ctrl-shift-d": "debugger::Start", // Debug context configuration
       "cmd-alt-shift-x": "deployment::UploadTo", // Deployment: Upload to…
+      "alt-shift-q": "deployment::UploadCurrentRemoteFile", // Upload Current Remote File
     },
   },
   {

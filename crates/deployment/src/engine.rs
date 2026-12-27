@@ -104,37 +104,36 @@ impl Summary {
     }
 
     /// One-line result for notifications, e.g. "Uploaded 3 files to Production".
+    /// PhpStorm's result line: "Upload to Production completed: 2 files transferred".
+    /// `verb` is "Uploaded" or "Downloaded".
     pub fn describe(&self, verb: &str, server: &str) -> String {
-        let mut s = match self.transferred {
-            0 => format!("Nothing {} {server}", verb.to_lowercase()),
-            1 => format!(
-                "{verb} 1 file {} {server}",
-                if verb == "Downloaded" { "from" } else { "to" }
-            ),
-            n => format!(
-                "{verb} {n} files {} {server}",
-                if verb == "Downloaded" { "from" } else { "to" }
-            ),
+        let operation = if verb == "Downloaded" {
+            format!("Download from {server}")
+        } else {
+            format!("Upload to {server}")
         };
-        if self.transferred == 0 && verb == "Downloaded" {
-            s = format!("Nothing downloaded from {server}");
-        } else if self.transferred == 0 {
-            s = format!("Nothing uploaded to {server}");
-        }
+        let mut parts = vec![match self.transferred {
+            1 => "1 file transferred".to_string(),
+            n => format!("{n} files transferred"),
+        }];
         if self.skipped > 0 {
-            s.push_str(&format!(", {} skipped", self.skipped));
+            parts.push(format!("{} skipped", self.skipped));
         }
         if !self.failed.is_empty() {
-            s.push_str(&format!(
-                ", {} failed: {}",
+            parts.push(format!(
+                "{} failed: {}",
                 self.failed.len(),
                 self.failed[0].error
             ));
         }
-        if self.cancelled {
-            s.push_str(" (cancelled)");
-        }
-        s
+        let state = if self.cancelled {
+            "cancelled"
+        } else if self.failed.is_empty() {
+            "completed"
+        } else {
+            "failed"
+        };
+        format!("{operation} {state}: {}", parts.join(", "))
     }
 }
 
@@ -144,6 +143,8 @@ pub struct LogLine {
     pub at: i64,
     pub level: Level,
     pub message: String,
+    /// The server the line is about; the File Transfer window has a tab per server.
+    pub server: Option<String>,
 }
 
 /// A remote file opened for editing: its local cache copy maps back here.
@@ -381,7 +382,15 @@ impl Engine {
     }
 
     pub fn log_line(&self, level: Level, message: impl Into<String>) {
-        let message = message.into();
+        self.send_log(None, level, message.into());
+    }
+
+    /// A log line about `server` (its File Transfer tab).
+    pub fn log_for(&self, server: &str, level: Level, message: impl Into<String>) {
+        self.send_log(Some(server.to_string()), level, message.into());
+    }
+
+    fn send_log(&self, server: Option<String>, level: Level, message: String) {
         let configured = self.config().options().logging;
         let show = match level {
             Level::Error => true,
@@ -392,18 +401,36 @@ impl Engine {
                 at: crate::state::now_ms(),
                 level,
                 message,
+                server,
             });
         }
     }
 
-    fn report(&self, summary: &Summary, verb: &str, server: &str) {
+    /// Logs the result in PhpStorm's words ("Upload to X completed in 19 ms: 1 file transferred").
+    fn report(&self, summary: &Summary, verb: &str, server: &str, started: Option<Instant>) {
         let text = summary.describe(verb, server);
+        let logged = match started {
+            Some(started) => {
+                let ms = started.elapsed().as_millis();
+                let elapsed = if ms >= 1000 {
+                    format!("{} sec, {} ms", ms / 1000, ms % 1000)
+                } else {
+                    format!("{ms} ms")
+                };
+                match text.split_once(": ") {
+                    Some((head, tail)) => format!("{head} in {elapsed}: {tail}"),
+                    None => text.clone(),
+                }
+            }
+            None => text.clone(),
+        };
         if summary.failed.is_empty() {
-            self.log_line(Level::Info, &text);
+            self.log_for(server, Level::Info, logged);
         } else {
             for f in &summary.failed {
-                self.log_line(Level::Error, format!("{}: {}", f.path, f.error));
+                self.log_for(server, Level::Error, format!("{}: {}", f.path, f.error));
             }
+            self.log_for(server, Level::Error, logged);
             self.prompter.notify(Level::Error, &text);
         }
     }
@@ -588,8 +615,16 @@ impl Engine {
             ));
         }
         if explicit && t.options.confirm_upload {
-            let msg = format!("Upload {} file(s) to {}?", files.len(), t.server.name);
-            if !self.prompter.confirm("Upload", &msg, "Upload").await {
+            // PhpStorm's "Confirm Uploading" wording.
+            let msg = format!(
+                "Files will be uploaded to remote host '{}'.\nDo you want to proceed?",
+                t.server.name
+            );
+            if !self
+                .prompter
+                .confirm("Confirm Uploading", &msg, "Yes")
+                .await
+            {
                 return Ok(Summary {
                     cancelled: true,
                     ..Default::default()
@@ -600,6 +635,9 @@ impl Engine {
         let check = t.options.warn_on_newer_remote != OverwriteCheck::None;
         let mut summary = Summary::default();
         let mut receivers = Vec::new();
+        let started = Instant::now();
+        let name = t.server.name.clone();
+        self.log_for(&name, Level::Info, format!("Upload to {name}"));
         for f in &files {
             let Some(remote) = t.mapper.to_remote(f) else {
                 continue;
@@ -611,6 +649,11 @@ impl Engine {
                 summary.skipped += 1;
                 continue;
             }
+            self.log_for(
+                &name,
+                Level::Info,
+                format!("Upload file '{}' to '{remote}'", f.display()),
+            );
             receivers.push((
                 f.display().to_string(),
                 self.queue_upload(t.clone(), f.clone(), remote, check),
@@ -630,7 +673,7 @@ impl Engine {
             summary.merge(self.delete_missing_remote(&t, paths, &files).await?);
         }
         let _ = self.state.flush();
-        self.report(&summary, "Uploaded", &t.server.name);
+        self.report(&summary, "Uploaded", &t.server.name, Some(started));
         Ok(summary)
     }
 
@@ -772,18 +815,26 @@ impl Engine {
             }
         }
         if explicit && t.options.prompt_overwrite_local {
-            let mut changed = 0;
+            let mut changed = Vec::new();
             for (remote, local) in &pairs {
                 if local.exists() && !self.up_to_date(&t, local, remote).await {
-                    changed += 1;
+                    changed.push(local.clone());
                 }
             }
-            if changed > 0 {
-                let msg = format!(
-                    "Overwrite {changed} local file(s) with the version from {}?",
-                    t.server.name
-                );
-                if !self.prompter.confirm("Download", &msg, "Overwrite").await {
+            if !changed.is_empty() {
+                // PhpStorm's wording ("Download from <server>").
+                let msg = match changed.as_slice() {
+                    [one] => format!(
+                        "Overwrite local file \"{}\" with one from server?",
+                        one.display()
+                    ),
+                    many => format!(
+                        "Overwrite {} local files with ones from server?",
+                        many.len()
+                    ),
+                };
+                let title = format!("Download from {}", t.server.name);
+                if !self.prompter.confirm(&title, &msg, "Yes").await {
                     return Ok(Summary {
                         cancelled: true,
                         ..Default::default()
@@ -795,13 +846,23 @@ impl Engine {
             self.mark_own_write(&d);
             let _ = tokio::fs::create_dir_all(&d).await;
         }
+        let started = Instant::now();
+        let name = t.server.name.clone();
+        self.log_for(&name, Level::Info, format!("Download from {name}"));
         let receivers = pairs
             .into_iter()
-            .map(|(r, l)| (r.clone(), self.queue_download(t.clone(), r, l)))
+            .map(|(r, l)| {
+                self.log_for(
+                    &name,
+                    Level::Info,
+                    format!("Download file '{r}' to '{}'", l.display()),
+                );
+                (r.clone(), self.queue_download(t.clone(), r, l))
+            })
             .collect();
         let summary = Self::collect(receivers).await;
         let _ = self.state.flush();
-        self.report(&summary, "Downloaded", &t.server.name);
+        self.report(&summary, "Downloaded", &t.server.name, Some(started));
         Ok(summary)
     }
 
@@ -893,10 +954,14 @@ impl Engine {
 
     // ---- automatic upload --------------------------------------------------------------------------------------
 
-    /// A file was saved in the editor. Uploads per "Upload changed files automatically"; edits of remote files go
-    /// back to their server.
+    /// A file was saved in the editor; `explicit` is false for autosave. Uploads per "Upload changed files
+    /// automatically"; edits of remote files go back to their server on explicit saves.
     pub async fn on_saved(self: &Arc<Self>, path: &Path, explicit: bool) {
         if let Some(edit) = self.remote_edit(path) {
+            // Server copies go back on ⌘S or Upload, never on autosave.
+            if !explicit {
+                return;
+            }
             if let Err(e) = self.upload_edit(path, &edit).await {
                 self.prompter.notify(
                     Level::Error,
@@ -1017,6 +1082,14 @@ impl Engine {
                 }
             }
             FsEvent::Renamed(from, to) => {
+                // Like PhpStorm, a rename is a delete plus a create: without "Delete remote files when local are
+                // deleted" the old copy stays and only the renamed file goes up.
+                if !options.delete_remote_on_local_delete {
+                    if to.is_file() && !self.is_own_write(to) {
+                        self.auto_upload(to).await;
+                    }
+                    return;
+                }
                 let Ok(targets) = self.targets(None) else {
                     return;
                 };
@@ -1053,7 +1126,7 @@ impl Engine {
         let t = self.target_by_id(server_id)?;
         let pool = self.manager.pool(&t.server);
         let entries: Vec<RemoteEntry> = with_client!(pool, |c| c.list(path))?;
-        let show_hidden = self.settings().show_hidden_files;
+        let show_hidden = self.settings().show_hidden_files && t.server.show_hidden_files;
         let mut items: Vec<RemoteItem> = entries
             .into_iter()
             .filter(|e| show_hidden || !e.name.starts_with('.'))
@@ -1168,23 +1241,14 @@ impl Engine {
     ) -> Result<Summary> {
         let t = self.target_by_id(server_id)?;
         if t.options.confirm_remote_delete {
+            // PhpStorm's "Delete Items on <server>" question.
             let msg = if paths.len() == 1 {
-                format!(
-                    "Delete {} on {}? This cannot be undone.",
-                    paths[0], t.server.name
-                )
+                format!("Are you sure you want to delete '{}'?", paths[0])
             } else {
-                format!(
-                    "Delete {} items on {}? This cannot be undone.",
-                    paths.len(),
-                    t.server.name
-                )
+                format!("Are you sure you want to delete {} items?", paths.len())
             };
-            if !self
-                .prompter
-                .confirm("Delete on server", &msg, "Delete")
-                .await
-            {
+            let title = format!("Delete Items on {}", t.server.name);
+            if !self.prompter.confirm(&title, &msg, "Yes").await {
                 return Ok(Summary {
                     cancelled: true,
                     ..Default::default()
@@ -1335,7 +1399,7 @@ impl Engine {
             summary.failed.extend(deleted.failed);
         }
         let verb = if move_items { "Moved" } else { "Copied" };
-        to.report(&summary, verb, &dest.server.name);
+        to.report(&summary, verb, &dest.server.name, None);
         Ok(summary)
     }
 
@@ -1413,6 +1477,9 @@ impl Engine {
     ) -> Result<Summary> {
         let t = Arc::new(self.target_by_id(server_id)?);
         let mut receivers = Vec::new();
+        let started = Instant::now();
+        let name = t.server.name.clone();
+        self.log_for(&name, Level::Info, format!("Upload to {name}"));
         for local in locals {
             let base = local.parent().unwrap_or(Path::new("/"));
             let files: Vec<PathBuf> = if local.is_dir() {
@@ -1427,6 +1494,11 @@ impl Engine {
                     .to_string_lossy()
                     .replace('\\', "/");
                 let remote = join_remote(remote_dir, &rel);
+                self.log_for(
+                    &name,
+                    Level::Info,
+                    format!("Upload file '{}' to '{remote}'", f.display()),
+                );
                 receivers.push((
                     f.display().to_string(),
                     self.queue_upload(t.clone(), f, remote, false),
@@ -1434,7 +1506,7 @@ impl Engine {
             }
         }
         let summary = Self::collect(receivers).await;
-        self.report(&summary, "Uploaded", &t.server.name);
+        self.report(&summary, "Uploaded", &t.server.name, Some(started));
         Ok(summary)
     }
 
@@ -1721,7 +1793,7 @@ impl Engine {
         }
         summary.merge(Self::collect(receivers).await);
         let _ = self.state.flush();
-        self.report(&summary, "Synchronized", &t.server.name);
+        self.report(&summary, "Synchronized", &t.server.name, None);
         Ok(summary)
     }
 

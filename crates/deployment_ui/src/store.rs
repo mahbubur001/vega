@@ -16,7 +16,7 @@ use gpui_tokio::Tokio;
 use language::BufferEvent;
 use project::buffer_store::BufferStoreEvent;
 use project::{PathChange, Project, WorktreeId};
-use zed_actions::deployment::ConfiguredRoots;
+use zed_actions::deployment::{AfterCommit, ConfiguredRoots, DefaultServerName};
 
 use crate::prompter::WindowPrompter;
 
@@ -169,7 +169,7 @@ impl DeploymentStore {
             project::Event::WorktreeAdded(worktree_id) => self.load_engine(*worktree_id, cx),
             project::Event::WorktreeRemoved(worktree_id) => {
                 if let Some(engine) = self.engines.remove(worktree_id) {
-                    set_configured(engine.root(), false, cx);
+                    set_configured(&engine, false, cx);
                 }
             }
             project::Event::WorktreeUpdatedEntries(worktree_id, entries) => {
@@ -195,26 +195,14 @@ impl DeploymentStore {
                 let Some(engine) = self.engines.get(worktree_id).cloned() else {
                     return;
                 };
-                let changes: Vec<(PathBuf, bool)> = entries
-                    .iter()
-                    .filter_map(|(path, _, change)| {
-                        let removed = match change {
-                            PathChange::Removed => true,
-                            PathChange::Added
-                            | PathChange::Updated
-                            | PathChange::AddedOrUpdated => false,
-                            PathChange::Loaded => return None,
-                        };
-                        Some((root.join(path.as_std_path()), removed))
-                    })
-                    .collect();
+                let changes = fs_changes(&root, entries);
                 if !changes.is_empty() {
                     Tokio::spawn(cx, async move {
-                        for (path, removed) in changes {
-                            let event = if removed {
-                                FsEvent::Removed(&path)
-                            } else {
-                                FsEvent::Changed(&path)
+                        for change in changes {
+                            let event = match &change {
+                                FsChange::Changed(path) => FsEvent::Changed(path),
+                                FsChange::Removed(path) => FsEvent::Removed(path),
+                                FsChange::Renamed(from, to) => FsEvent::Renamed(from, to),
                             };
                             engine.on_fs_event(event).await;
                         }
@@ -245,7 +233,7 @@ impl DeploymentStore {
                 return;
             };
             this.update(cx, |this, cx| {
-                set_configured(engine.root(), true, cx);
+                set_configured(&engine, true, cx);
                 this.watch_transfers(&engine, cx);
                 this.watch_log(&engine, cx);
                 this.engines.insert(worktree_id, engine);
@@ -270,11 +258,12 @@ impl DeploymentStore {
             else {
                 return;
             };
+            let explicit = !workspace::vega_autosave::take(&path, cx);
             if let Some(engine) = this
                 .engine_for_path(&path)
                 .or_else(|| this.engine_for_remote_edit(&path))
             {
-                Tokio::spawn(cx, async move { engine.on_saved(&path, true).await }).detach();
+                Tokio::spawn(cx, async move { engine.on_saved(&path, explicit).await }).detach();
             }
         });
         self._subscriptions.push(subscription);
@@ -434,11 +423,199 @@ impl DeploymentStore {
     }
 }
 
-fn set_configured(root: &Path, configured: bool, cx: &mut App) {
+fn set_configured(engine: &Arc<Engine>, configured: bool, cx: &mut App) {
+    let root = engine.root();
     let roots = cx.default_global::<ConfiguredRoots>();
     if configured {
         roots.0.insert(root.to_path_buf());
     } else {
         roots.0.remove(root);
+    }
+    let engines = &mut cx.default_global::<EnginesByRoot>().0;
+    if configured {
+        engines.insert(root.to_path_buf(), Arc::downgrade(engine));
+    } else {
+        engines.remove(root);
+    }
+}
+
+/// Every open project folder's engine, for lookups that have only a path
+/// (menu labels naming the default server).
+#[derive(Default)]
+struct EnginesByRoot(HashMap<PathBuf, std::sync::Weak<Engine>>);
+
+impl gpui::Global for EnginesByRoot {}
+
+/// Lets menus name the default server ("Upload to Production").
+pub(crate) fn init(cx: &mut App) {
+    cx.set_global(DefaultServerName(std::rc::Rc::new(|path, cx| {
+        let engines = cx.try_global::<EnginesByRoot>()?;
+        let engine = engines
+            .0
+            .iter()
+            .filter(|(root, _)| path.starts_with(root))
+            .max_by_key(|(root, _)| root.as_os_str().len())
+            .and_then(|(_, engine)| engine.upgrade())?;
+        engine.default_server().map(|server| server.server.name)
+    })));
+    cx.set_global(AfterCommit(std::rc::Rc::new(|work_directory, cx| {
+        let Some(engines) = cx.try_global::<EnginesByRoot>() else {
+            return;
+        };
+        let engines: Vec<Arc<Engine>> = engines
+            .0
+            .iter()
+            .filter(|(root, _)| {
+                root.starts_with(&work_directory) || work_directory.starts_with(root)
+            })
+            .filter_map(|(_, engine)| engine.upgrade())
+            .collect();
+        for engine in engines {
+            let Some(server_id) = engine.config().options().upload_after_commit.clone() else {
+                continue;
+            };
+            let server = engine
+                .servers()
+                .into_iter()
+                .find(|resolved| resolved.server.id == server_id)
+                .map(|resolved| resolved.server.name)
+                .unwrap_or_else(|| server_id.clone());
+            Tokio::spawn(cx, async move {
+                engine.log_line(Level::Info, format!("Uploading to {server} after commit"));
+                let message = match engine.upload_commit(Some(&server_id), "HEAD").await {
+                    Ok(summary) => (Level::Info, summary.describe("Uploaded", &server)),
+                    Err(error) => (
+                        Level::Error,
+                        format!("Upload to {server} after commit failed: {error}"),
+                    ),
+                };
+                engine.prompter().notify(message.0, &message.1);
+            })
+            .detach();
+        }
+    })));
+}
+
+/// A worktree change as the deployment engine sees it.
+#[derive(Debug, PartialEq, Eq)]
+enum FsChange {
+    Changed(PathBuf),
+    Removed(PathBuf),
+    Renamed(PathBuf, PathBuf),
+}
+
+/// Turns a worktree update into engine events. A rename arrives as a removal and
+/// an addition with the same entry id; only the topmost renamed path is kept,
+/// since renaming a folder on the server moves everything inside it.
+fn fs_changes(root: &Path, entries: &project::UpdatedEntriesSet) -> Vec<FsChange> {
+    let mut removed: HashMap<project::ProjectEntryId, PathBuf> = HashMap::default();
+    let mut added: HashMap<project::ProjectEntryId, PathBuf> = HashMap::default();
+    for (path, id, change) in entries.iter() {
+        let path = root.join(path.as_std_path());
+        match change {
+            PathChange::Removed => {
+                removed.insert(*id, path);
+            }
+            PathChange::Added => {
+                added.insert(*id, path);
+            }
+            PathChange::Updated | PathChange::AddedOrUpdated | PathChange::Loaded => {}
+        }
+    }
+    let mut renames: Vec<(PathBuf, PathBuf)> = removed
+        .iter()
+        .filter_map(|(id, from)| Some((from.clone(), added.get(id)?.clone())))
+        .collect();
+    renames.sort();
+    let mut top: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (from, to) in renames {
+        if !top.iter().any(|(parent, _)| from.starts_with(parent)) {
+            top.push((from, to));
+        }
+    }
+    let renamed = |path: &Path, side: fn(&(PathBuf, PathBuf)) -> &PathBuf| {
+        top.iter().any(|pair| path.starts_with(side(pair)))
+    };
+
+    let mut changes = Vec::new();
+    for (path, id, change) in entries.iter() {
+        let path = root.join(path.as_std_path());
+        let change = match change {
+            PathChange::Loaded => continue,
+            PathChange::Removed if renamed(&path, |(from, _)| from) => continue,
+            PathChange::Removed if added.contains_key(id) => continue,
+            PathChange::Removed => FsChange::Removed(path),
+            PathChange::Added if renamed(&path, |(_, to)| to) => continue,
+            PathChange::Added | PathChange::Updated | PathChange::AddedOrUpdated => {
+                FsChange::Changed(path)
+            }
+        };
+        changes.push(change);
+    }
+    changes.extend(
+        top.into_iter()
+            .map(|(from, to)| FsChange::Renamed(from, to)),
+    );
+    changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use project::ProjectEntryId;
+    use util::rel_path::RelPath;
+
+    fn rel_path(path: &str) -> &RelPath {
+        RelPath::from_unix_str(path).unwrap()
+    }
+
+    fn changes(entries: &[(&str, usize, PathChange)]) -> Vec<FsChange> {
+        let set: project::UpdatedEntriesSet = entries
+            .iter()
+            .map(|(path, id, change)| {
+                (
+                    Arc::from(rel_path(path)),
+                    ProjectEntryId::from_usize(*id),
+                    *change,
+                )
+            })
+            .collect();
+        fs_changes(Path::new("/p"), &set)
+    }
+
+    #[test]
+    fn rename_of_a_folder_is_one_event() {
+        let got = changes(&[
+            ("a", 1, PathChange::Removed),
+            ("a/x.php", 2, PathChange::Removed),
+            ("b", 1, PathChange::Added),
+            ("b/x.php", 2, PathChange::Added),
+            ("c.php", 3, PathChange::Updated),
+            ("d.php", 4, PathChange::Removed),
+        ]);
+        assert_eq!(
+            got,
+            [
+                FsChange::Changed("/p/c.php".into()),
+                FsChange::Removed("/p/d.php".into()),
+                FsChange::Renamed("/p/a".into(), "/p/b".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn file_rename_and_plain_add() {
+        let got = changes(&[
+            ("old.php", 1, PathChange::Removed),
+            ("new.php", 1, PathChange::Added),
+            ("other.php", 2, PathChange::Added),
+        ]);
+        assert_eq!(
+            got,
+            [
+                FsChange::Changed("/p/other.php".into()),
+                FsChange::Renamed("/p/old.php".into(), "/p/new.php".into()),
+            ]
+        );
     }
 }

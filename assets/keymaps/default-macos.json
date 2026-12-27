@@ -1133,6 +1133,11 @@
       "shift-cmd-c": "remote_host::CopyPath",
       "backspace": "remote_host::Delete",
       "delete": "remote_host::Delete",
+      // PhpStorm's Remote Host keys.
+      "cmd-r": "remote_host::Refresh",
+      "f4": "remote_host::EditLocalFile",
+      "cmd-down": "remote_host::EditLocalFile",
+      "cmd-minus": "remote_host::CollapseAll",
     },
   },
   {

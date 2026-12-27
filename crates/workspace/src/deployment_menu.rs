@@ -29,6 +29,7 @@ impl DeploymentMenuExt for ContextMenu {
         cx: &App,
     ) -> Self {
         let configured = path.is_some_and(|path| deployment::is_configured(path, cx));
+        let default_server = path.and_then(|path| deployment::default_server_name(path, cx));
         self.when(configured, |menu| {
             menu.separator().submenu_with_colored_icon(
                 deployment::MENU_LABEL,
@@ -39,7 +40,7 @@ impl DeploymentMenuExt for ContextMenu {
                         Some(focus) => menu.context(focus.clone()),
                         None => menu,
                     };
-                    deployment::menu_items(is_file)
+                    deployment::menu_items(is_file, default_server.as_deref())
                         .into_iter()
                         .fold(menu, |menu, item| match item {
                             Some((label, action)) => menu.action(label, action),
@@ -52,74 +53,72 @@ impl DeploymentMenuExt for ContextMenu {
     }
 }
 
-/// The icon shown next to a "Deployment" submenu entry for `action`.
+/// The icon shown next to a "Deployment" submenu entry for `action`. Like
+/// PhpStorm, only the four default-server entries have one.
 fn deployment_icon(action: &dyn Action) -> Option<(IconName, Color)> {
     let action = action.as_any();
-    let icon = if action.is::<deployment::UploadToDefaultServer>()
-        || action.is::<deployment::UploadTo>()
-    {
-        IconName::ArrowUp
-    } else if action.is::<deployment::DownloadFromDefaultServer>()
-        || action.is::<deployment::DownloadFrom>()
-    {
-        IconName::Download
-    } else if action.is::<deployment::CompareWithDeployedVersion>()
-        || action.is::<deployment::CompareWithDeployedTo>()
-    {
-        IconName::Diff
-    } else if action.is::<deployment::SyncWithDeployed>()
-        || action.is::<deployment::SyncWithDeployedTo>()
-    {
-        IconName::ArrowRightLeft
-    } else if action.is::<deployment::EditRemoteFile>() {
-        IconName::Pencil
-    } else if action.is::<deployment::OpenDeploymentServers>() {
-        IconName::Settings
+    if action.is::<deployment::UploadToDefaultServer>() {
+        Some((IconName::ArrowUp, Color::Accent))
+    } else if action.is::<deployment::DownloadFromDefaultServer>() {
+        Some((IconName::Download, Color::Warning))
+    } else if action.is::<deployment::CompareWithDeployedVersion>() {
+        Some((IconName::Diff, Color::Error))
+    } else if action.is::<deployment::SyncWithDeployed>() {
+        Some((
+            IconName::RotateCw,
+            Color::Custom(gpui::rgb(0x3fb7a9).into()),
+        ))
     } else {
-        return None;
-    };
-    let color = match icon {
-        IconName::ArrowUp | IconName::Download => Color::Accent,
-        _ => Color::Muted,
-    };
-    Some((icon, color))
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn labels(is_file: bool) -> Vec<&'static str> {
-        deployment::menu_items(is_file)
+    fn labels(is_file: bool, default_server: Option<&str>) -> Vec<String> {
+        deployment::menu_items(is_file, default_server)
             .into_iter()
-            .map(|item| item.map_or("---", |(label, _)| label))
+            .map(|item| item.map_or("---".to_string(), |(label, _)| label))
             .collect()
     }
 
     #[test]
     fn menu_items_follow_phpstorm_order() {
         assert_eq!(
-            labels(true),
+            labels(true, None),
             [
                 "Upload to Default Server",
-                "Upload to…",
+                "Upload To…",
                 "Download from Default Server",
-                "Download from…",
+                "Download From…",
                 "---",
-                "Compare with Deployed Version",
+                "Compare Local File with Deployed Version",
                 "Compare with Deployed To…",
-                "Sync with Deployed…",
+                "Sync Local Subtree with Deployed",
                 "Sync with Deployed To…",
                 "Edit Remote File",
-                "---",
-                "Configuration…",
             ]
         );
     }
 
     #[test]
+    fn menu_items_name_the_default_server() {
+        let labels = labels(true, Some("Production"));
+        assert_eq!(labels[0], "Upload to Production");
+        assert_eq!(labels[2], "Download from Production");
+        assert_eq!(labels[5], "Compare with Deployed Version on Production");
+        assert_eq!(labels[7], "Sync with Deployed to Production…");
+    }
+
+    #[test]
     fn folders_cannot_be_compared() {
-        assert!(!labels(false).contains(&"Compare with Deployed Version"));
+        assert!(
+            !labels(false, None)
+                .iter()
+                .any(|label| label.starts_with("Compare"))
+        );
     }
 
     #[gpui::test]

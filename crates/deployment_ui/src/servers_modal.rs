@@ -8,7 +8,7 @@
 //! deployment `ConfigStore`. The `DeploymentStore` notices the config file
 //! change and (re)loads the project's engine.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -19,16 +19,15 @@ use deployment::config::{
 use deployment::credentials::{Credentials, password_account};
 use deployment::engine::Engine;
 use deployment::manager::{StepState, TestStep};
-use deployment::prompt::Prompter;
+use deployment::prompt::{Level, Prompter};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render, Task,
     WeakEntity, Window,
 };
 use gpui_tokio::Tokio;
 use ui::{
-    Callout, Checkbox, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, Disclosure,
-    IconPosition, ListItem, ListItemSpacing, PopoverMenu, Severity, ToggleState, Tooltip,
-    prelude::*,
+    ButtonLike, Checkbox, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, Disclosure,
+    IconPosition, PopoverMenu, ToggleState, Tooltip, prelude::*,
 };
 use ui_input::InputField;
 use util::ResultExt as _;
@@ -38,11 +37,10 @@ use crate::dialog;
 use crate::folder_picker::{FolderPickerEvent, RemoteFolderPicker};
 
 /// The server types offered when adding a server, in PhpStorm's order.
-const ADDABLE_TYPES: [ServerType; 8] = [
+const ADDABLE_TYPES: [ServerType; 7] = [
     ServerType::Sftp,
     ServerType::Ftp,
     ServerType::Ftps,
-    ServerType::FtpsImplicit,
     ServerType::Webdav,
     ServerType::Local,
     ServerType::InPlace,
@@ -50,11 +48,10 @@ const ADDABLE_TYPES: [ServerType; 8] = [
 ];
 
 /// The types a server's Type dropdown can switch between (groups stay groups).
-const SWITCHABLE_TYPES: [ServerType; 7] = [
+const SWITCHABLE_TYPES: [ServerType; 6] = [
     ServerType::Sftp,
     ServerType::Ftp,
     ServerType::Ftps,
-    ServerType::FtpsImplicit,
     ServerType::Webdav,
     ServerType::Local,
     ServerType::InPlace,
@@ -67,20 +64,21 @@ const SFTP_AUTH: [(SftpAuth, &str); 4] = [
     (SftpAuth::Openssh, "OpenSSH config"),
 ];
 
+// PhpStorm's "Strict host key checking" choices, in its order.
 const HOST_KEY_POLICIES: [(HostKeyPolicy, &str); 4] = [
-    (HostKeyPolicy::Ask, "Ask for unknown hosts"),
-    (HostKeyPolicy::AcceptNew, "Accept new hosts"),
-    (HostKeyPolicy::Yes, "Only known hosts"),
-    (HostKeyPolicy::No, "Don't check (unsafe)"),
+    (HostKeyPolicy::Yes, "Yes"),
+    (HostKeyPolicy::AcceptNew, "Accept New"),
+    (HostKeyPolicy::No, "No"),
+    (HostKeyPolicy::Ask, "Ask"),
 ];
 
 const SSH_BACKENDS: [(SshBackend, &str); 2] = [
     (SshBackend::Builtin, "Built-in"),
-    (SshBackend::Openssh, "System OpenSSH"),
+    (SshBackend::Openssh, "OpenSSH"),
 ];
 
 const DATA_PROTECTION: [(DataProtection, &str); 2] = [
-    (DataProtection::Private, "Private (encrypted)"),
+    (DataProtection::Private, "Private"),
     (DataProtection::Clear, "Clear"),
 ];
 
@@ -216,9 +214,21 @@ struct Form {
 }
 
 struct FolderPickerState {
-    server_id: String,
+    /// The dialog's title, as in PhpStorm ("Choose Root Path on Production (host)").
+    title: SharedString,
     picker: Entity<RemoteFolderPicker>,
     _subscription: gpui::Subscription,
+}
+
+/// What a server folder picked in the chooser is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickTarget {
+    /// A mapping's Deployment path (relative to the root path).
+    Mapping(usize),
+    /// The Connection tab's Root path (absolute).
+    RootPath,
+    /// A new excluded deployment path (absolute).
+    ExcludedRemote,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,17 +244,8 @@ enum ExcludedSide {
     Deployment,
 }
 
-impl ExcludedSide {
-    fn label(self) -> &'static str {
-        match self {
-            ExcludedSide::Local => "Local path",
-            ExcludedSide::Deployment => "Deployment path",
-        }
-    }
-}
-
 /// Width of the labels in front of the fields.
-const LABEL_WIDTH: f32 = 8.5;
+const LABEL_WIDTH: f32 = 7.5;
 
 pub(crate) struct ServersModal {
     root: PathBuf,
@@ -259,12 +260,27 @@ pub(crate) struct ServersModal {
     testing: Option<Task<()>>,
     /// Whether the keychain has the selected server's password (None while checking).
     password_saved: Option<bool>,
+    /// PhpStorm's "Save password": a typed password is kept in the keychain
+    /// for good; otherwise only until VEGA quits.
+    save_password: bool,
+    /// The SFTP server's "SSH Configuration" dialog is open.
+    ssh_dialog_open: bool,
+    /// The selected row of the Excluded Paths list.
+    excluded_selected: Option<usize>,
+    /// The selected row of the Mappings table (several mappings).
+    mapping_selected: Option<usize>,
     advanced_open: bool,
     /// Shown in the Deployment window rather than as a modal.
     hosted: bool,
     context_menu: Option<(Entity<ContextMenu>, gpui::Point<Pixels>, gpui::Subscription)>,
     /// The Options page is shown instead of a server.
     showing_options: bool,
+    /// Opened as Tools › Deployment › Options…: PhpStorm's separate "Options"
+    /// dialog, without the server list.
+    options_only: bool,
+    /// The server list row being renamed in place (PhpStorm's Rename, and the
+    /// name of a server just added).
+    renaming: Option<(usize, Entity<InputField>)>,
     options_form: Option<OptionsForm>,
     /// Engine for Test Connection and Autodetect (see [`Self::test_engine`]).
     tester: Option<Arc<Engine>>,
@@ -273,6 +289,10 @@ pub(crate) struct ServersModal {
     folder_picker: Option<FolderPickerState>,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
+    /// Focus of the server list, for PhpStorm's speed search (type to jump).
+    list_focus: FocusHandle,
+    /// Typed so far in the server list, and when the last key came.
+    speed_search: Option<(String, std::time::Instant)>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -299,15 +319,23 @@ impl ServersModal {
             test_results: None,
             testing: None,
             password_saved: None,
-            advanced_open: false,
+            save_password: false,
+            ssh_dialog_open: false,
+            excluded_selected: None,
+            mapping_selected: None,
+            advanced_open: true,
             hosted,
             context_menu: None,
             showing_options: false,
+            options_only: false,
+            renaming: None,
             options_form: None,
             tester: None,
             folder_picker: None,
             error: None,
             focus_handle: cx.focus_handle(),
+            list_focus: cx.focus_handle(),
+            speed_search: None,
             _tasks: Vec::new(),
         };
         if !this.draft.servers.is_empty() {
@@ -318,6 +346,14 @@ impl ServersModal {
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_form(cx);
+        self.excluded_selected = None;
+        self.mapping_selected = None;
+        // PhpStorm opens Advanced for SFTP servers and closes it for the others.
+        self.advanced_open = self
+            .draft
+            .servers
+            .get(index)
+            .is_some_and(|resolved| resolved.server.kind == ServerType::Sftp);
         self.showing_options = false;
         self.selected = Some(index);
         self.test_results = None;
@@ -325,9 +361,91 @@ impl ServersModal {
             .draft
             .servers
             .get(index)
-            .map(|resolved| new_form(&resolved.server, window, cx));
+            .map(|resolved| new_form(&resolved.server, &self.root, window, cx));
         self.check_saved_password(cx);
         cx.notify();
+    }
+
+    /// Speed search: typing in the server list selects the first server whose
+    /// name contains what was typed; a pause of over a second starts over,
+    /// Escape and Backspace edit the query.
+    fn speed_search_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.renaming.is_some() {
+            return;
+        }
+        let keystroke = &event.keystroke;
+        // The list's context menu keys, as in PhpStorm.
+        let modifiers = &keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        if self.selected.is_some() && !self.showing_options {
+            let handled = if modifiers.control && !modifiers.platform && key == "d" {
+                self.duplicate_selected(window, cx);
+                true
+            } else if modifiers.shift && !modifiers.platform && key == "f6" {
+                self.rename_selected(window, cx);
+                true
+            } else if modifiers.platform && (key == "backspace" || key == "delete") {
+                self.remove_selected(window, cx);
+                true
+            } else {
+                false
+            };
+            if handled {
+                self.speed_search = None;
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if modifiers.platform || modifiers.control {
+            return;
+        }
+        let mut query = match self.speed_search.take() {
+            Some((query, at)) if at.elapsed() < std::time::Duration::from_millis(1500) => query,
+            _ => String::new(),
+        };
+        match keystroke.key.as_str() {
+            "escape" if !query.is_empty() => {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            "backspace" if !query.is_empty() => {
+                query.pop();
+            }
+            _ => match keystroke.key_char.as_deref() {
+                Some(typed) if !typed.chars().any(char::is_control) => query.push_str(typed),
+                _ => {
+                    if !query.is_empty() {
+                        self.speed_search = Some((query, std::time::Instant::now()));
+                    }
+                    return;
+                }
+            },
+        }
+        cx.stop_propagation();
+        if query.is_empty() {
+            cx.notify();
+            return;
+        }
+        let needle = query.to_lowercase();
+        let found = self
+            .draft
+            .servers
+            .iter()
+            .position(|resolved| resolved.server.name.to_lowercase().contains(&needle));
+        self.speed_search = Some((query, std::time::Instant::now()));
+        match found {
+            Some(index) if self.selected != Some(index) || self.showing_options => {
+                self.select(index, window, cx);
+                window.focus(&self.list_focus, cx);
+            }
+            _ => cx.notify(),
+        }
     }
 
     fn check_saved_password(&mut self, cx: &mut Context<Self>) {
@@ -437,45 +555,123 @@ impl ServersModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_remote_chooser(PickTarget::Mapping(index), window, cx);
+    }
+
+    /// PhpStorm's server folder chooser ("Choose Root Path on …", "Choose
+    /// Deployment Path on …", "Choose Remote Excluded Path on …"), over the dialog.
+    fn open_remote_chooser(
+        &mut self,
+        target: PickTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.commit_form(cx);
-        let Some(server) = self.selected_server().cloned() else {
+        let Some(mut server) = self.selected_server().cloned() else {
             return;
         };
-        let Some(current) = self
-            .form
-            .as_ref()
-            .and_then(|form| form.mappings.get(index))
-            .map(|[_, remote, _]| remote.read(cx).text(cx))
-        else {
-            return;
+        let root = server.root_path.trim().to_string();
+        // Root path and excluded paths are absolute, so those browse from "/".
+        let current = match target {
+            PickTarget::Mapping(index) => {
+                let Some(current) = self
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.mappings.get(index))
+                    .map(|[_, remote, _]| remote.read(cx).text(cx))
+                else {
+                    return;
+                };
+                current.trim().to_string()
+            }
+            PickTarget::RootPath | PickTarget::ExcludedRemote => {
+                server.root_path = "/".into();
+                root.trim_start_matches('/').to_string()
+            }
+        };
+        let what = match target {
+            PickTarget::Mapping(_) => "Deployment Path",
+            PickTarget::RootPath => "Root Path",
+            PickTarget::ExcludedRemote => "Remote Excluded Path",
+        };
+        let title: SharedString = if server.host.is_empty() {
+            format!("Choose {what} on {}", server.name).into()
+        } else {
+            format!("Choose {what} on {} ({})", server.name, server.host).into()
         };
         let password = self.take_password(cx);
         let engine = self.test_engine(cx);
         let credentials = self.credentials.clone();
-        let server_id = server.id.clone();
-        let picker = cx.new(|cx| {
-            RemoteFolderPicker::new(engine, server, password, credentials, current.trim(), cx)
-        });
+        let picker = cx
+            .new(|cx| RemoteFolderPicker::new(engine, server, password, credentials, &current, cx));
         let subscription = cx.subscribe_in(
             &picker,
             window,
             move |this, _, event: &FolderPickerEvent, window, cx| {
-                if let FolderPickerEvent::Chosen(path) = event
-                    && let Some([_, remote, _]) =
-                        this.form.as_ref().and_then(|form| form.mappings.get(index))
-                {
-                    remote.update(cx, |field, cx| field.set_text(path, window, cx));
+                if let FolderPickerEvent::Chosen(path) = event {
+                    let absolute = if path == "/" {
+                        "/".to_string()
+                    } else {
+                        format!("/{}", path.trim_start_matches('/'))
+                    };
+                    match target {
+                        PickTarget::Mapping(index) => {
+                            if let Some([_, remote, _]) =
+                                this.form.as_ref().and_then(|form| form.mappings.get(index))
+                            {
+                                remote.update(cx, |field, cx| field.set_text(path, window, cx));
+                            }
+                        }
+                        PickTarget::RootPath => {
+                            if let Some(form) = &this.form {
+                                form.root_path
+                                    .update(cx, |field, cx| field.set_text(&absolute, window, cx));
+                            }
+                            this.commit_form(cx);
+                        }
+                        PickTarget::ExcludedRemote => {
+                            if let Some(form) = &mut this.form {
+                                let field = input("", &absolute, window, cx);
+                                form.excluded.push((ExcludedSide::Deployment, field));
+                            }
+                        }
+                    }
                 }
                 this.folder_picker = None;
                 cx.notify();
             },
         );
         self.folder_picker = Some(FolderPickerState {
-            server_id,
+            title,
             picker,
             _subscription: subscription,
         });
         cx.notify();
+    }
+
+    fn render_folder_chooser(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.folder_picker.as_ref()?;
+        let card = v_flex()
+            .id("remote-folder-chooser")
+            .occlude()
+            .w(rems(36.))
+            .h(rems(30.))
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .elevation_3(cx)
+            .child(Label::new(state.title.clone()).weight(gpui::FontWeight::SEMIBOLD))
+            .child(div().flex_1().min_h_0().child(state.picker.clone()));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     /// Picks the local folder of mapping `index` (stored relative to the project).
@@ -486,7 +682,6 @@ impl ServersModal {
             multiple: false,
             prompt: Some("Choose".into()),
         });
-        let root = self.root.clone();
         self._tasks.push(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
@@ -494,15 +689,12 @@ impl ServersModal {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let relative = path
-                .strip_prefix(&root)
-                .map(|relative| relative.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+            let absolute = path.to_string_lossy().into_owned();
             this.update_in(cx, |this, window, cx| {
                 if let Some([local, _, _]) =
                     this.form.as_ref().and_then(|form| form.mappings.get(index))
                 {
-                    local.update(cx, |field, cx| field.set_text(&relative, window, cx));
+                    local.update(cx, |field, cx| field.set_text(&absolute, window, cx));
                 }
                 cx.notify();
             })
@@ -510,17 +702,43 @@ impl ServersModal {
         }));
     }
 
+    /// Adds an excluded path the PhpStorm way: a local folder from the system
+    /// chooser, or a server folder from the server chooser.
     fn add_excluded(&mut self, side: ExcludedSide, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(form) = &mut self.form {
-            let placeholder = match side {
-                ExcludedSide::Local => "storage/logs",
-                ExcludedSide::Deployment => "/var/www/site/cache",
-            };
-            let field = input(placeholder, "", window, cx);
-            window.focus(&field.focus_handle(cx), cx);
-            form.excluded.push((side, field));
+        match side {
+            ExcludedSide::Deployment => {
+                self.open_remote_chooser(PickTarget::ExcludedRemote, window, cx)
+            }
+            ExcludedSide::Local => {
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("Exclude".into()),
+                });
+                let root = self.root.clone();
+                self._tasks.push(cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = paths.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let relative = path
+                        .strip_prefix(&root)
+                        .map(|relative| relative.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+                    this.update_in(cx, |this, window, cx| {
+                        if let Some(form) = &mut this.form {
+                            let field = input("", &relative, window, cx);
+                            form.excluded.push((ExcludedSide::Local, field));
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            }
         }
-        cx.notify();
     }
 
     fn remove_excluded(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -569,7 +787,7 @@ impl ServersModal {
             .mappings
             .iter()
             .map(|[local, remote, web]| Mapping {
-                local: text(local),
+                local: relative_local(&text(local), &self.root),
                 remote: text(remote),
                 web: text(web),
             })
@@ -601,6 +819,30 @@ impl ServersModal {
         server.keep_alive_command = keep_alive_command;
         server.trusted_certificate_fingerprint = trusted_fingerprint;
         server.max_connections = max_connections;
+    }
+
+    /// Shows the Options dialog (Tools › Deployment › Options…).
+    pub(crate) fn show_options_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.options_only = true;
+        self.show_options(window, cx);
+    }
+
+    /// Back to the server list (Tools › Deployment › Configuration…).
+    pub(crate) fn show_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.options_only && !self.showing_options {
+            return;
+        }
+        self.commit_options(cx);
+        self.options_only = false;
+        self.showing_options = false;
+        if let Some(index) = self
+            .selected
+            .or((!self.draft.servers.is_empty()).then_some(0))
+        {
+            self.form = None;
+            self.select(index, window, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn show_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -708,6 +950,7 @@ impl ServersModal {
         let index = self.draft.servers.len() - 1;
         self.form = None;
         self.select(index, window, cx);
+        self.rename_selected(window, cx);
     }
 
     fn remove_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -757,8 +1000,12 @@ impl ServersModal {
 
     fn add_mapping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(form) = &mut self.form {
+            // PhpStorm starts a new mapping with every field empty.
             form.mappings
-                .push(mapping_fields(&Mapping::default(), window, cx));
+                .push(mapping_fields(&Mapping::default(), &self.root, window, cx));
+            if let Some([local, _, _]) = form.mappings.last() {
+                local.update(cx, |field, cx| field.set_text("", window, cx));
+            }
         }
         cx.notify();
     }
@@ -826,6 +1073,66 @@ impl ServersModal {
             .clone()
     }
 
+    /// Import from PhpStorm: saves the dialog, then adds PhpStorm's servers
+    /// and this project's mappings from its `.idea` folder.
+    fn import_from_phpstorm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.apply(window, cx) {
+            return;
+        }
+        let root = self.root.clone();
+        let load = cx.background_spawn(async move {
+            let setup = deployment::config::phpstorm::load(&root).ok_or_else(|| {
+                anyhow::anyhow!("PhpStorm has no deployment servers on this Mac.")
+            })?;
+            let mut store = ConfigStore::load(&root);
+            let total = setup.servers.len();
+            let added = store.import_phpstorm(setup)?;
+            anyhow::Ok((added, total))
+        });
+        self._tasks.push(cx.spawn_in(window, async move |this, cx| {
+            let result = load.await;
+            this.update_in(cx, |this, window, cx| {
+                let message = match result {
+                    Ok((added, total)) => {
+                        this.draft = Draft::load(&ConfigStore::load(&this.root));
+                        let index = this
+                            .draft
+                            .default_id
+                            .as_ref()
+                            .and_then(|id| {
+                                this.draft.servers.iter().position(|r| &r.server.id == id)
+                            })
+                            .unwrap_or(0);
+                        if !this.draft.servers.is_empty() {
+                            this.form = None;
+                            this.selected = None;
+                            this.select(index, window, cx);
+                        }
+                        if let Some(engine) = &this.engine {
+                            engine.reload_config();
+                        }
+                        if let Some(tester) = &this.tester {
+                            tester.reload_config();
+                        }
+                        let kept = total - added;
+                        format!(
+                            "Imported {added} of PhpStorm's {total} servers{}. Passwords aren't imported: VEGA asks for each one on the first connection.",
+                            if kept > 0 {
+                                format!(" ({kept} were already here)")
+                            } else {
+                                String::new()
+                            }
+                        )
+                    }
+                    Err(error) => format!("Couldn't import from PhpStorm: {error}"),
+                };
+                this.prompter.notify(Level::Info, &message);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Writes the draft to the config (and a typed password to the keychain).
     /// Returns whether it worked.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -839,15 +1146,19 @@ impl ServersModal {
         self.error = None;
         if let Some((account, password)) = self.take_password(cx) {
             let credentials = self.credentials.clone();
+            // Without "Save password" it lasts until VEGA quits, as in PhpStorm.
+            let remember = self.save_password;
             Tokio::spawn(cx, async move {
-                credentials.set(&account, &password, true).await;
+                credentials.set(&account, &password, remember).await;
             })
             .detach();
-            if let Some(form) = &self.form {
-                form.password
-                    .update(cx, |field, cx| field.clear(window, cx));
+            if remember {
+                if let Some(form) = &self.form {
+                    form.password
+                        .update(cx, |field, cx| field.clear(window, cx));
+                }
+                self.password_saved = Some(true);
             }
-            self.password_saved = Some(true);
         }
         if let Some(engine) = &self.engine {
             engine.reload_config();
@@ -964,13 +1275,40 @@ impl ServersModal {
         self.select(index, window, cx);
     }
 
-    /// Focuses the Name field (PhpStorm's Rename).
+    /// PhpStorm's Rename: edits the selected server's name in the list.
     fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab = Tab::Connection;
-        if let Some(form) = &self.form {
-            let focus = form.name.focus_handle(cx);
-            window.focus(&focus, cx);
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(name) = self.draft.servers.get(index).map(|r| r.server.name.clone()) else {
+            return;
+        };
+        let field = input("Server name", &name, window, cx);
+        let focus = field.read(cx).editor().focus_handle(cx);
+        let editor = field.read(cx).editor().clone();
+        editor.select_all(window, cx);
+        window.focus(&focus, cx);
+        self.renaming = Some((index, field));
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, field)) = self.renaming.take() else {
+            return;
+        };
+        let name = field.read(cx).text(cx).trim().to_string();
+        if keep && !name.is_empty() {
+            if let Some(resolved) = self.draft.servers.get_mut(index) {
+                resolved.server.name = name.clone();
+            }
+            if self.selected == Some(index)
+                && let Some(form) = &self.form
+            {
+                form.name
+                    .update(cx, |field, cx| field.set_text(&name, window, cx));
+            }
         }
+        window.focus(&self.list_focus, cx);
         cx.notify();
     }
 
@@ -993,112 +1331,47 @@ impl ServersModal {
         });
     }
 
-    /// Above the tabs: the selected server's icon, name and a one-line summary.
-    fn render_content_header(&self, server: Option<&Server>, cx: &App) -> AnyElement {
-        let (icon, color, title, summary): (IconName, Color, SharedString, SharedString) =
-            if self.showing_options {
-                (
-                    IconName::Settings,
-                    Color::Muted,
-                    "Options".into(),
-                    "Settings for every deployment server of this project.".into(),
-                )
-            } else if let Some(server) = server {
-                let (icon, color) = server_type_icon(server.kind);
-                let summary = match server.kind {
-                    ServerType::Group => format!("Server group · {} servers", server.members.len()),
-                    ServerType::Local | ServerType::InPlace => {
-                        format!("{} · {}", server.kind.label(), server.root_path)
-                    }
-                    _ => {
-                        let user = if server.username.is_empty() {
-                            String::new()
-                        } else {
-                            format!("{}@", server.username)
-                        };
-                        let port = server
-                            .port
-                            .map(|port| format!(":{port}"))
-                            .unwrap_or_default();
-                        format!("{} · {user}{}{port}", server.kind.label(), server.host)
-                    }
-                };
-                (icon, color, server.name.clone().into(), summary.into())
-            } else {
-                return div().into_any_element();
-            };
-        let is_default = server.is_some_and(|server| {
-            !self.showing_options && self.draft.default_id.as_deref() == Some(server.id.as_str())
-        });
-        h_flex()
-            .px_6()
-            .pt_5()
-            .pb_3()
-            .gap_3()
-            .child(
-                div()
-                    .size_9()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_lg()
-                    .bg(cx.theme().colors().element_background)
-                    .child(Icon::new(icon).size(IconSize::Medium).color(color)),
-            )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(Headline::new(title).size(HeadlineSize::Small))
-                            .when(is_default, |row| {
-                                row.child(
-                                    div()
-                                        .px_1p5()
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(cx.theme().status().success_border)
-                                        .child(
-                                            Label::new("default")
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Success),
-                                        ),
-                                )
-                            }),
-                    )
-                    .child(
-                        Label::new(summary)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-            )
-            .into_any_element()
-    }
-
     fn render_server_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
         let selected_is_default = self
             .selected_server()
             .is_some_and(|server| self.draft.default_id.as_deref() == Some(server.id.as_str()));
-        let toolbar = h_flex()
-            .gap_0p5()
-            .px_2()
-            .py_1p5()
+        // PhpStorm: a teal +, a red − and a green ✓ in a circle at the top left, no heading.
+        let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
+        let red = Color::Custom(gpui::rgb(0xe06c6c).into());
+        let green: gpui::Hsla = gpui::rgb(0xa9c23f).into();
+        let can_default = self.selected.is_some() && !selected_is_default;
+        let circle_check = div()
+            .size(px(15.))
+            .rounded_full()
+            .border_1()
+            .border_color(if can_default {
+                green
+            } else {
+                green.opacity(0.4)
+            })
+            .flex()
+            .items_center()
+            .justify_center()
             .child(
-                Label::new("SERVERS")
-                    .size(LabelSize::XSmall)
-                    .weight(gpui::FontWeight::SEMIBOLD)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1())
+                Icon::new(IconName::Check)
+                    .size(IconSize::XSmall)
+                    .color(Color::Custom(if can_default {
+                        green
+                    } else {
+                        green.opacity(0.4)
+                    })),
+            );
+        let toolbar = h_flex()
+            .gap_1()
+            .px_1p5()
+            .py_1()
             .child(
                 PopoverMenu::new("add-server-menu")
                     .trigger_with_tooltip(
                         IconButton::new("add-server", IconName::Plus)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Accent),
+                            .icon_color(teal),
                         Tooltip::text("Add Server"),
                     )
                     .anchor(gpui::Anchor::TopLeft)
@@ -1124,38 +1397,74 @@ impl ServersModal {
                                         }),
                                 );
                             }
-                            menu
+                            menu.separator().item(
+                                ContextMenuEntry::new("Import from PhpStorm…")
+                                    .icon(IconName::Download)
+                                    .icon_color(Color::Muted)
+                                    .icon_position(IconPosition::Start)
+                                    .handler(move |window, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.import_from_phpstorm(window, cx)
+                                        })
+                                        .ok();
+                                    }),
+                            )
                         }))
                     }),
             )
             .child(
                 IconButton::new("remove-server", IconName::Dash)
                     .icon_size(IconSize::Small)
-                    .icon_color(Color::Error)
+                    .icon_color(red)
                     .tooltip(Tooltip::text("Remove Server"))
                     .disabled(self.selected.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.remove_selected(window, cx))),
             )
             .child(
-                IconButton::new("default-server", IconName::Check)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Success)
+                ButtonLike::new("default-server")
+                    .child(div().p_0p5().child(circle_check))
                     .tooltip(Tooltip::text("Use as Default"))
-                    .disabled(self.selected.is_none() || selected_is_default)
+                    .disabled(!can_default)
                     .on_click(cx.listener(|this, _, _, cx| this.make_default(cx))),
             );
 
         v_flex()
-            .w(rems(16.))
+            .w(rems(17.))
             .h_full()
             .flex_none()
-            .bg(cx.theme().colors().panel_background)
             .border_r_1()
             .border_color(cx.theme().colors().border_variant)
             .child(toolbar)
+            .when_some(self.speed_search.as_ref(), |column, (query, _)| {
+                let found = self.selected_server().is_some_and(|server| {
+                    server.name.to_lowercase().contains(&query.to_lowercase())
+                });
+                column.child(
+                    h_flex()
+                        .mx_2()
+                        .mb_1()
+                        .px_1()
+                        .gap_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(cx.theme().colors().border_focused)
+                        .child(
+                            Icon::new(IconName::MagnifyingGlass)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(query.clone())
+                                .size(LabelSize::Small)
+                                .color(if found { Color::Default } else { Color::Error }),
+                        ),
+                )
+            })
             .child(
                 v_flex()
                     .id("deployment-server-list")
+                    .track_focus(&self.list_focus)
+                    .on_key_down(cx.listener(Self::speed_search_key))
                     .flex_1()
                     .overflow_y_scroll()
                     .pr_1()
@@ -1166,6 +1475,34 @@ impl ServersModal {
                             .enumerate()
                             .map(|(index, resolved)| {
                                 let server = &resolved.server;
+                                if let Some((_, field)) = self
+                                    .renaming
+                                    .as_ref()
+                                    .filter(|(renamed, _)| *renamed == index)
+                                {
+                                    let (icon, color) = server_type_icon(server.kind);
+                                    return h_flex()
+                                        .px_2()
+                                        .py_0p5()
+                                        .gap_1p5()
+                                        .child(Icon::new(icon).size(IconSize::Small).color(color))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .on_action(cx.listener(
+                                                    |this, _: &menu::Confirm, window, cx| {
+                                                        this.finish_rename(true, window, cx)
+                                                    },
+                                                ))
+                                                .on_action(cx.listener(
+                                                    |this, _: &menu::Cancel, window, cx| {
+                                                        this.finish_rename(false, window, cx)
+                                                    },
+                                                ))
+                                                .child(field.clone()),
+                                        )
+                                        .into_any_element();
+                                }
                                 let is_default =
                                     self.draft.default_id.as_deref() == Some(server.id.as_str());
                                 ListItemButton::new(
@@ -1174,41 +1511,25 @@ impl ServersModal {
                                     server.kind,
                                     is_default,
                                 )
+                                .markers(
+                                    !resolved.shared,
+                                    Self::validation_message(server).is_some(),
+                                )
                                 .selected(!self.showing_options && self.selected == Some(index))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select(index, window, cx)
+                                    this.speed_search = None;
+                                    this.select(index, window, cx);
+                                    window.focus(&this.list_focus, cx);
                                 }))
-                                .on_secondary_mouse_down(
-                                    cx.listener(
-                                        move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            this.select(index, window, cx);
-                                            this.deploy_server_menu(event.position, window, cx);
-                                        },
-                                    ),
-                                )
+                                .on_secondary_mouse_down(cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.select(index, window, cx);
+                                        this.deploy_server_menu(event.position, window, cx);
+                                    },
+                                ))
+                                .into_any_element()
                             }),
-                    ),
-            )
-            .child(
-                div()
-                    .p_1()
-                    .border_t_1()
-                    .border_color(cx.theme().colors().border_variant)
-                    .child(
-                        ListItem::new("deployment-options")
-                            .inset(true)
-                            .spacing(ListItemSpacing::Dense)
-                            .toggle_state(self.showing_options)
-                            .start_slot(
-                                Icon::new(IconName::Settings)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted),
-                            )
-                            .child(Label::new("Options"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.show_options(window, cx)),
-                            ),
                     ),
             )
     }
@@ -1223,9 +1544,7 @@ impl ServersModal {
             return self.render_group(server, form, cx);
         }
         let this = cx.weak_entity();
-        let rule = cx.theme().colors().border_variant;
         let kind_menu = {
-            let this = this.clone();
             move |window: &mut Window, cx: &mut App| {
                 let this = this.clone();
                 ContextMenu::build(window, cx, move |mut menu, _, _| {
@@ -1251,22 +1570,6 @@ impl ServersModal {
         let is_sftp = server.kind == ServerType::Sftp;
         let is_ftp = server.kind.is_ftp();
         let auth = server.auth.unwrap_or_default();
-        let auth_label = SFTP_AUTH
-            .iter()
-            .find(|(value, _)| *value == auth)
-            .map_or("Password", |(_, label)| label);
-        let auth_menu = move |window: &mut Window, cx: &mut App| {
-            let this = this.clone();
-            ContextMenu::build(window, cx, move |mut menu, _, _| {
-                for (value, label) in SFTP_AUTH {
-                    let this = this.clone();
-                    menu = menu.entry(label, None, move |_, cx| {
-                        this.update(cx, |this, cx| this.set_auth(value, cx)).ok();
-                    });
-                }
-                menu
-            })
-        };
         let needs_password = !(is_sftp && auth != SftpAuth::Password) && !server.anonymous;
         let shared = self
             .selected
@@ -1276,8 +1579,7 @@ impl ServersModal {
 
         v_flex()
             .w_full()
-            .gap_3()
-            .child(section_title("General", rule))
+            .gap_2()
             .child(
                 Checkbox::new("visible-only-here", ToggleState::from(!shared))
                     .label("Visible only for this project")
@@ -1292,7 +1594,6 @@ impl ServersModal {
                         cx.notify();
                     })),
             )
-            .child(field_row("Name:", form.name.clone()))
             .child(field_row(
                 "Type:",
                 dialog::combo_box(
@@ -1302,22 +1603,100 @@ impl ServersModal {
                     Some(rems(16.)),
                     kind_menu, cx),
             ))
-            .when(is_remote, |column| {
+            // PhpStorm keeps an SFTP server's host, user and authentication in its
+            // SSH configuration: one summary row here, edited in its own dialog.
+            .when(is_remote && is_sftp, |column| {
+                let summary = if server.host.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "{}{}:{}",
+                        if server.username.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{}@", server.username)
+                        },
+                        server.host,
+                        server.port.unwrap_or(22)
+                    )
+                };
+                let auth_word = match auth {
+                    SftpAuth::Password => "password",
+                    SftpAuth::Key => "key",
+                    SftpAuth::Agent => "agent",
+                    SftpAuth::Openssh => "OpenSSH config",
+                };
+                let colors = cx.theme().colors();
+                column.child(field_row(
+                    "SSH configuration:",
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .id("ssh-configuration")
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(28.))
+                                .px_2()
+                                .gap_1p5()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.editor_background)
+                                .cursor_pointer()
+                                .child(if summary.is_empty() {
+                                    Label::new("<none>").color(Color::Muted)
+                                } else {
+                                    Label::new(summary).truncate()
+                                })
+                                .child(
+                                    Label::new(auth_word)
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Muted),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    Icon::new(IconName::ChevronDown)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.ssh_dialog_open = true;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("edit-ssh-configuration", "…")
+                                .style(ButtonStyle::Outlined)
+                                .tooltip(Tooltip::text("SSH Configuration"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.ssh_dialog_open = true;
+                                    cx.notify();
+                                })),
+                        ),
+                ))
+            })
+            .when(is_remote && !is_sftp, |column| {
                 column
-                    .child(section_title("Connection", rule))
                     .child(field_row(
                         "Host:",
                         h_flex()
                             .gap_2()
                             .child(div().flex_1().min_w_0().child(form.host.clone()))
-                            .child(Label::new("Port:").color(Color::Muted))
+                            .child(Label::new("Port:"))
                             .child(div().w(rems(5.5)).flex_none().child(form.port.clone())),
                     ))
                     .child(field_row(
                         "Username:",
                         h_flex()
                             .gap_2()
-                            .child(div().flex_1().min_w_0().max_w(rems(18.)).child(form.username.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .max_w(rems(18.))
+                                    .child(form.username.clone()),
+                            )
                             .when(is_ftp, |row| {
                                 row.child(
                                     Checkbox::new(
@@ -1336,39 +1715,8 @@ impl ServersModal {
                                 )
                             }),
                     ))
-                    .when(is_sftp, |column| {
-                        column.child(field_row(
-                            "Authentication:",
-                            dialog::combo_box(
-                                "sftp-auth",
-                                None,
-                                auth_label,
-                                Some(rems(16.)),
-                                auth_menu, cx),
-                        ))
-                    })
-                    .when(is_sftp && auth == SftpAuth::Key, |column| {
-                        column.child(field_row("Private key:", form.key_path.clone()))
-                    })
                     .when(needs_password, |column| {
-                        if self.password_saved == Some(true) {
-                            column.child(field_row(
-                                "",
-                                h_flex()
-                                    .gap_2()
-                                    .child(Label::new("Password saved permanently"))
-                                    .child(
-                                        Button::new("reset-password", "Reset")
-                                            .style(ButtonStyle::Transparent)
-                                            .color(Color::Accent)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.reset_password(cx)
-                                            })),
-                                    ),
-                            ))
-                        } else {
-                            column.child(field_row("Password:", form.password.clone()))
-                        }
+                        column.child(self.render_password_row(form, cx))
                     })
             })
             .when(!in_place, |column| {
@@ -1394,29 +1742,39 @@ impl ServersModal {
                                     }
                                 })),
                             )
-                            .children(self.render_test_results(&server.host)),
+
                     ))
-                    .child(section_title("Paths", rule))
+                    .child(div().h_2())
                     .child(field_row(
                         if is_remote { "Root path:" } else { "Folder:" },
                         h_flex()
                             .gap_2()
                             .child(div().flex_1().min_w_0().child(form.root_path.clone()))
-                            .when(!is_remote, |row| {
-                                row.child(
-                                    IconButton::new("browse-root", IconName::Folder)
-                                        .icon_size(IconSize::Small)
-                                        .tooltip(Tooltip::text("Choose Folder…"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
+                            .child(
+                                IconButton::new("browse-root", IconName::Folder)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text(if is_remote {
+                                        "Choose Root Path…"
+                                    } else {
+                                        "Choose Folder…"
+                                    }))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if is_remote {
+                                            this.open_remote_chooser(
+                                                PickTarget::RootPath,
+                                                window,
+                                                cx,
+                                            )
+                                        } else {
                                             this.browse_root_folder(window, cx)
-                                        })),
-                                )
-                            })
+                                        }
+                                    })),
+                            )
                             .when(is_remote, |row| {
                                 row.child(
                                     IconButton::new("root-path-help", IconName::CircleHelp)
                                         .icon_size(IconSize::Small)
-                                        .icon_color(Color::Muted)
+                                        .icon_color(Color::Error)
                                         .tooltip(Tooltip::text(
                                             "The server folder that deployment paths in Mappings start from.",
                                         )),
@@ -1444,6 +1802,47 @@ impl ServersModal {
                             .on_click(cx.listener(|this, _, _, cx| this.open_web_url(cx))),
                     ),
             ))
+            // PhpStorm's two SFTP options; VEGA's engine has neither yet, so they
+            // show greyed out rather than pretend to work.
+            .when(is_sftp, |column| {
+                column
+                    .child(div().h_1())
+                    .child(
+                        h_flex()
+                            .id("sftp-rsync")
+                            .gap_2()
+                            .child(
+                                Checkbox::new("sftp-use-rsync", ToggleState::Unselected)
+                                    .label("Use rsync for download/upload/sync")
+                                    .disabled(true),
+                            )
+                            .child(Label::new("Rsync Settings").color(Color::Disabled))
+                            .tooltip(Tooltip::text("VEGA doesn't transfer with rsync yet.")),
+                    )
+                    .child(
+                        div()
+                            .id("sftp-sudo")
+                            .child(
+                                Checkbox::new("sftp-use-sudo", ToggleState::Unselected)
+                                    .label("Use sudo to run SFTP server")
+                                    .disabled(true),
+                            )
+                            .tooltip(Tooltip::text("VEGA can't run the SFTP server with sudo yet.")),
+                    )
+            })
+            .when_some(Self::validation_message(server), |column, message| {
+                column.child(
+                    h_flex()
+                        .pt_2()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::Small)
+                                .color(Color::Warning),
+                        )
+                        .child(Label::new(message)),
+                )
+            })
             .when(server.kind != ServerType::Local, |column| {
                 column
                     .child(
@@ -1459,12 +1858,7 @@ impl ServersModal {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                Label::new("ADVANCED")
-                                    .size(LabelSize::XSmall)
-                                    .weight(gpui::FontWeight::SEMIBOLD)
-                                    .color(Color::Muted),
-                            )
+                            .child(Label::new("Advanced"))
                             .child(div().flex_1().h_px().bg(cx.theme().colors().border_variant))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.advanced_open = !this.advanced_open;
@@ -1520,8 +1914,6 @@ impl ServersModal {
                     this.update_options(cx, |options| set(options, checked));
                 }))
         };
-        let rule = cx.theme().colors().border_variant;
-        let section = move |title: &'static str| section_title(title, rule);
         let auto_off = options.auto_upload == AutoUpload::Never;
         let no_overwrite_check = options.warn_on_newer_remote == OverwriteCheck::None;
         let permission_row = |id: &'static str,
@@ -1532,19 +1924,26 @@ impl ServersModal {
             let text = field.read(cx).text(cx);
             let mode = deployment::config::parse_mode(&text);
             let on = !text.trim().is_empty();
-            field_row(
-                label,
-                h_flex()
-                    .gap_2()
-                    .child(
+            // PhpStorm: "☐ Override default permissions on files:" and the value
+            // ("(none)" while off) on the right.
+            let border = cx.theme().colors().border_variant;
+            h_flex()
+                .w_full()
+                .gap_3()
+                .child(
+                    div().w(rems(17.)).flex_none().child(
                         Checkbox::new(id, ToggleState::from(on))
-                            .label("Override")
+                            .label(label)
                             .on_click(cx.listener(move |this, state: &ToggleState, window, cx| {
                                 this.set_permission_override(folders, state.selected(), window, cx)
                             })),
-                    )
-                    .when(on, |row| {
-                        row.child(div().w(rems(5.)).child(field.clone())).child(
+                    ),
+                )
+                .child(if on {
+                    h_flex()
+                        .gap_2()
+                        .child(div().w(rems(5.)).child(field.clone()))
+                        .child(
                             Label::new(
                                 mode.map(crate::remote_host_panel::format_permissions)
                                     .unwrap_or_else(|| "invalid".into()),
@@ -1556,62 +1955,93 @@ impl ServersModal {
                                 Color::Error
                             }),
                         )
-                    }),
-            )
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w(rems(10.))
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(border)
+                        .child(Label::new("(none)").color(Color::Disabled))
+                        .child(div().flex_1())
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .size(IconSize::Small)
+                                .color(Color::Disabled),
+                        )
+                        .into_any_element()
+                })
         };
 
+        let radio = |id: &'static str,
+                     label: &'static str,
+                     selected: bool,
+                     value: bool,
+                     cx: &mut Context<Self>| {
+            let colors = cx.theme().colors();
+            h_flex()
+                .id(id)
+                .gap_1p5()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(14.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if selected {
+                            colors.border_focused
+                        } else {
+                            colors.border
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(selected, |circle| {
+                            circle.bg(colors.border_focused).child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(colors.editor_background),
+                            )
+                        }),
+                )
+                .child(Label::new(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.update_options(cx, |o| o.preserve_original_permissions = value)
+                }))
+        };
+        let indented = |child: AnyElement| div().pl_5().child(child).into_any_element();
+
+        // PhpStorm's Options dialog, row for row and in its order.
         v_flex()
             .w_full()
-            .gap_3()
-            .child(section("Automatic upload"))
+            .gap_2p5()
+            .child(wide_row("Exclude items by name:", form.exclude_names.clone()))
+            .child(
+                div().pl(rems(17.75)).child(
+                    Label::new("use ; as delimiter, * and ? as wildcards")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            )
             .child(wide_row(
-                "Upload changed files to the default server:",
+                "Operations logging:",
                 dialog::combo_box(
-                    "auto-upload",
+                    "logging",
                     None,
-                    choice_label(&AUTO_UPLOAD, &options.auto_upload),
-                    Some(rems(16.)),
+                    choice_label(&LOG_LEVELS, &options.logging),
+                    Some(rems(8.)),
                     {
                         let this = this.clone();
                         move |window, cx| {
-                            menu(
-                                this.clone(),
-                                &AUTO_UPLOAD,
-                                |o, v| o.auto_upload = v,
-                                window,
-                                cx,
-                            )
+                            menu(this.clone(), &LOG_LEVELS, |o, v| o.logging = v, window, cx)
                         }
                     },
                     cx,
                 ),
             ))
-            .child(check(
-                "skip-external",
-                "Skip external changes (git checkout, scripts, file watchers)",
-                options.skip_external_changes,
-                auto_off,
-                |o, v| o.skip_external_changes = v,
-                cx,
-            ))
-            .child(check(
-                "delete-remote-on-delete",
-                "Delete remote files when local ones are deleted",
-                options.delete_remote_on_local_delete,
-                auto_off,
-                |o, v| o.delete_remote_on_local_delete = v,
-                cx,
-            ))
-            .child(section("Transfers"))
-            .child(wide_row(
-                "Exclude items by name:",
-                form.exclude_names.clone(),
-            ))
-            .child(
-                Label::new("Separate names with ;  — * matches any characters, ? one character.")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
             .child(check(
                 "overwrite-up-to-date",
                 "Overwrite up-to-date files",
@@ -1638,10 +2068,18 @@ impl ServersModal {
             ))
             .child(check(
                 "delete-missing",
-                "Delete target items when source ones do not exist",
+                "Delete target items when source ones do not exist (when transferring from Project view or Remote Host view)",
                 options.delete_missing_target,
                 false,
                 |o, v| o.delete_missing_target = v,
+                cx,
+            ))
+            .child(check(
+                "confirm-remote-delete",
+                "Confirm deleting remote files (except rsync)",
+                options.confirm_remote_delete,
+                false,
+                |o, v| o.confirm_remote_delete = v,
                 cx,
             ))
             .child(check(
@@ -1650,41 +2088,6 @@ impl ServersModal {
                 options.create_empty_directories,
                 false,
                 |o, v| o.create_empty_directories = v,
-                cx,
-            ))
-            .child(wide_row(
-                "Parallel transfers (1–16):",
-                div().w(rems(5.)).child(form.concurrency.clone()),
-            ))
-            .child(section("Safety"))
-            .child(wide_row(
-                "Warn when uploading over newer file:",
-                dialog::combo_box(
-                    "warn-newer",
-                    None,
-                    choice_label(&OVERWRITE_CHECKS, &options.warn_on_newer_remote),
-                    Some(rems(16.)),
-                    {
-                        let this = this.clone();
-                        move |window, cx| {
-                            menu(
-                                this.clone(),
-                                &OVERWRITE_CHECKS,
-                                |o, v| o.warn_on_newer_remote = v,
-                                window,
-                                cx,
-                            )
-                        }
-                    },
-                    cx,
-                ),
-            ))
-            .child(check(
-                "notify-remote",
-                "Notify of remote changes",
-                options.notify_remote_changes,
-                no_overwrite_check,
-                |o, v| o.notify_remote_changes = v,
                 cx,
             ))
             .child(check(
@@ -1703,56 +2106,194 @@ impl ServersModal {
                 |o, v| o.confirm_upload = v,
                 cx,
             ))
-            .child(check(
-                "confirm-remote-delete",
-                "Confirm deleting on the server",
-                options.confirm_remote_delete,
-                false,
-                |o, v| o.confirm_remote_delete = v,
-                cx,
+            .child(wide_row(
+                "Upload changed files automatically to the default server",
+                dialog::combo_box(
+                    "auto-upload",
+                    None,
+                    choice_label(&AUTO_UPLOAD, &options.auto_upload),
+                    Some(rems(14.)),
+                    {
+                        let this = this.clone();
+                        move |window, cx| {
+                            menu(
+                                this.clone(),
+                                &AUTO_UPLOAD,
+                                |o, v| o.auto_upload = v,
+                                window,
+                                cx,
+                            )
+                        }
+                    },
+                    cx,
+                ),
             ))
-            .child(section("Permissions"))
-            .child(check(
-                "preserve-permissions",
-                "Preserve original file permissions (FTP)",
-                options.preserve_original_permissions,
-                false,
-                |o, v| o.preserve_original_permissions = v,
-                cx,
+            .child(indented(
+                h_flex()
+                    .gap_1()
+                    .child(check(
+                        "skip-external",
+                        "Skip external changes",
+                        options.skip_external_changes,
+                        auto_off,
+                        |o, v| o.skip_external_changes = v,
+                        cx,
+                    ))
+                    .child(
+                        IconButton::new("skip-external-help", IconName::CircleHelp)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Error)
+                            .tooltip(Tooltip::text(
+                                "Changes made outside the editor (VCS checkout, scripts, file watchers) aren't uploaded automatically.",
+                            )),
+                    )
+                    .into_any_element(),
+            ))
+            .child(indented(
+                check(
+                    "delete-remote-on-delete",
+                    "Delete remote files when local are deleted",
+                    options.delete_remote_on_local_delete,
+                    auto_off,
+                    |o, v| o.delete_remote_on_local_delete = v,
+                    cx,
+                )
+                .into_any_element(),
+            ))
+            .child(wide_row(
+                "Preserve original file permissions",
+                h_flex()
+                    .gap_4()
+                    .child(radio(
+                        "preserve-permissions-no",
+                        "No",
+                        !options.preserve_original_permissions,
+                        false,
+                        cx,
+                    ))
+                    .child(radio(
+                        "preserve-permissions-yes",
+                        "Yes",
+                        options.preserve_original_permissions,
+                        true,
+                        cx,
+                    )),
             ))
             .child(permission_row(
                 "override-file-permissions",
-                "Files:",
+                "Override default permissions on files:",
                 false,
                 &form.file_permissions,
                 cx,
             ))
             .child(permission_row(
                 "override-folder-permissions",
-                "Folders:",
+                "Override default permissions on folders:",
                 true,
                 &form.folder_permissions,
                 cx,
             ))
-            .child(section("Log"))
             .child(wide_row(
-                "Operations logging:",
+                "Warn when uploading over newer file:",
                 dialog::combo_box(
-                    "logging",
+                    "warn-newer",
                     None,
-                    choice_label(&LOG_LEVELS, &options.logging),
-                    Some(rems(16.)),
-                    move |window, cx| {
-                        menu(this.clone(), &LOG_LEVELS, |o, v| o.logging = v, window, cx)
+                    choice_label(&OVERWRITE_CHECKS, &options.warn_on_newer_remote),
+                    Some(rems(14.)),
+                    {
+                        let this = this.clone();
+                        move |window, cx| {
+                            menu(
+                                this.clone(),
+                                &OVERWRITE_CHECKS,
+                                |o, v| o.warn_on_newer_remote = v,
+                                window,
+                                cx,
+                            )
+                        }
                     },
                     cx,
                 ),
+            ))
+            .child(indented(
+                check(
+                    "notify-remote",
+                    "Notify of remote changes",
+                    options.notify_remote_changes,
+                    no_overwrite_check,
+                    |o, v| o.notify_remote_changes = v,
+                    cx,
+                )
+                .into_any_element(),
+            ))
+            // VEGA's own options, after PhpStorm's.
+            .child(div().h_2())
+            .child(wide_row(
+                "After commit, upload changed files to:",
+                dialog::combo_box(
+                    "upload-after-commit",
+                    None,
+                    options
+                        .upload_after_commit
+                        .as_ref()
+                        .map(|id| {
+                            self.draft
+                                .servers
+                                .iter()
+                                .find(|resolved| resolved.server.id == *id)
+                                .map_or_else(|| id.clone(), |resolved| resolved.server.name.clone())
+                        })
+                        .unwrap_or_else(|| "Don't upload".to_string()),
+                    Some(rems(16.)),
+                    {
+                        let servers: Vec<(String, String)> = self
+                            .draft
+                            .servers
+                            .iter()
+                            .map(|resolved| &resolved.server)
+                            .filter(|server| {
+                                server.kind.transfers() || server.kind == ServerType::Group
+                            })
+                            .map(|server| (server.id.clone(), server.name.clone()))
+                            .collect();
+                        move |window, cx| {
+                            let this = this.clone();
+                            let servers = servers.clone();
+                            ContextMenu::build(window, cx, move |mut menu, _, _| {
+                                let choices = std::iter::once((None, "Don't upload".to_string()))
+                                    .chain(
+                                        servers
+                                            .iter()
+                                            .map(|(id, name)| (Some(id.clone()), name.clone())),
+                                    );
+                                for (id, label) in choices {
+                                    let this = this.clone();
+                                    menu = menu.entry(label, None, move |_, cx| {
+                                        let id = id.clone();
+                                        this.update(cx, |this, cx| {
+                                            this.update_options(cx, |options| {
+                                                options.upload_after_commit = id
+                                            })
+                                        })
+                                        .ok();
+                                    });
+                                }
+                                menu
+                            })
+                        }
+                    },
+                    cx,
+                ),
+            ))
+            .child(wide_row(
+                "Parallel transfers (1–16):",
+                div().w(rems(5.)).child(form.concurrency.clone()),
             ))
             .into_any_element()
     }
 
     /// A server group: its name and which servers it deploys to.
-    fn render_group(&self, server: &Server, form: &Form, cx: &mut Context<Self>) -> AnyElement {
+    fn render_group(&self, server: &Server, _form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let candidates: Vec<(String, String, ServerType)> = self
             .draft
             .servers
@@ -1764,13 +2305,12 @@ impl ServersModal {
         let (icon, color) = server_type_icon(ServerType::Group);
         v_flex()
             .gap_2()
-            .child(field_row("Name:", form.name.clone()))
             .child(field_row(
                 "Type:",
                 h_flex()
                     .gap_1p5()
                     .child(Icon::new(icon).size(IconSize::Small).color(color))
-                    .child(Label::new("Server group")),
+                    .child(Label::new("Server Group")),
             ))
             .child(
                 Label::new("Uploads and downloads to this group go to every server checked below.")
@@ -1810,13 +2350,10 @@ impl ServersModal {
             .into_any_element()
     }
 
+    /// PhpStorm's Mappings tab: three fields for one mapping; a table with
+    /// + and − once there are several.
     fn render_mappings(&self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let server = self.selected_server();
-        if let Some(state) = &self.folder_picker
-            && server.is_some_and(|server| server.id == state.server_id)
-        {
-            return div().pt_3().child(state.picker.clone()).into_any_element();
-        }
         let root = server
             .map(|server| server.root_path.clone())
             .filter(|root| !root.is_empty())
@@ -1824,115 +2361,255 @@ impl ServersModal {
         let web = server
             .map(|server| server.web_url.clone())
             .unwrap_or_default();
-        let several = form.mappings.len() > 1;
-        v_flex()
-            .pt_3()
-            .gap_3()
-            .children(form.mappings.iter().enumerate().map(|(index, [local, remote, web])| {
-                v_flex()
-                    .gap_2()
-                    .when(several, |block| {
-                        block.child(
-                            h_flex()
-                                .justify_between()
-                                .child(
-                                    Label::new(format!("Mapping {}", index + 1))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                )
-                                .child(
-                                    IconButton::new(("remove-mapping", index), IconName::Trash)
-                                        .icon_size(IconSize::Small)
-                                        .tooltip(Tooltip::text("Remove Mapping"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.remove_mapping(index, cx)
-                                        })),
-                                ),
-                        )
-                    })
-                    .child(field_row(
-                        "Local path:",
-                        h_flex()
-                            .gap_1()
-                            .child(div().flex_1().child(local.clone()))
-                            .child(
-                                IconButton::new(("browse-local", index), IconName::Folder)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Choose Folder…"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.browse_local_path(index, window, cx)
-                                    })),
-                            ),
-                    ))
-                    .child(field_row(
-                        "Deployment path:",
-                        h_flex()
-                            .gap_1()
-                            .child(div().flex_1().child(remote.clone()))
-                            .child(
-                                IconButton::new(("browse-remote", index), IconName::Folder)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Choose Server Folder…"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.browse_deployment_path(index, window, cx)
-                                    })),
-                            ),
-                    ))
-                    .child(field_row("Web path:", web.clone()))
-            }))
+        let help = v_flex()
             .child(
-                v_flex()
-                    .child(
-                        Label::new(format!(
-                            "Local path is relative to the project. Deployment path is relative to the server root path ({root})."
-                        ))
+                Label::new(format!(
+                    "Local path is absolute. Deployment path is relative to the server root path ({root})."
+                ))
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
+            .when(!web.is_empty(), |notes| {
+                notes.child(
+                    Label::new(format!("Web path is relative to the web server URL ({web})."))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
+                )
+            });
+        let path_field = |id: (&'static str, usize),
+                          field: &Entity<InputField>,
+                          tooltip: &'static str,
+                          on_browse: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
+                          cx: &mut Context<Self>| {
+            h_flex()
+                .gap_1()
+                .child(div().flex_1().min_w_0().child(field.clone()))
+                .child(
+                    IconButton::new(id, IconName::Folder)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text(tooltip))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| on_browse(this, window, cx)),
+                        ),
+                )
+        };
+
+        if form.mappings.len() <= 1 {
+            let Some([local, remote, web_field]) = form.mappings.first() else {
+                return v_flex()
+                    .pt_1()
+                    .gap_2()
+                    .child(help)
+                    .child(
+                        h_flex().child(
+                            Button::new("add-mapping", "Add New Mapping")
+                                .style(ButtonStyle::Outlined)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.add_mapping(window, cx)),
+                                ),
+                        ),
                     )
-                    .when(!web.is_empty(), |notes| {
-                        notes.child(
-                            Label::new(format!("Web path is relative to the web server URL ({web})."))
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                    }),
+                    .into_any_element();
+            };
+            return v_flex()
+                .pt_1()
+                .gap_2()
+                .child(field_row(
+                    "Local path:",
+                    path_field(
+                        ("browse-local", 0),
+                        local,
+                        "Choose Local Path",
+                        Box::new(|this, window, cx| this.browse_local_path(0, window, cx)),
+                        cx,
+                    ),
+                ))
+                .child(field_row(
+                    "Deployment path:",
+                    path_field(
+                        ("browse-remote", 0),
+                        remote,
+                        "Choose Deployment Path",
+                        Box::new(|this, window, cx| this.browse_deployment_path(0, window, cx)),
+                        cx,
+                    ),
+                ))
+                .child(field_row("Web path:", web_field.clone()))
+                .child(help)
+                .child(
+                    h_flex().child(
+                        Button::new("add-mapping", "Add New Mapping")
+                            .style(ButtonStyle::Outlined)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_mapping(window, cx)),
+                            ),
+                    ),
+                )
+                .into_any_element();
+        }
+
+        let colors = cx.theme().colors();
+        let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
+        let selected_bg = colors.text_accent.opacity(0.28);
+        let missing_local = form
+            .mappings
+            .iter()
+            .any(|[local, _, _]| local.read(cx).text(cx).trim().is_empty());
+        let header = |label: &'static str| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .px_1()
+                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+        };
+        v_flex()
+            .pt_1()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        IconButton::new("add-mapping", IconName::Plus)
+                            .icon_size(IconSize::Small)
+                            .icon_color(teal)
+                            .tooltip(Tooltip::text("Add New Mapping"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_mapping(window, cx)),
+                            ),
+                    )
+                    .child(
+                        IconButton::new("remove-mapping", IconName::Dash)
+                            .icon_size(IconSize::Small)
+                            .disabled(self.mapping_selected.is_none())
+                            .tooltip(Tooltip::text("Remove Mapping"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(index) = this.mapping_selected.take() {
+                                    this.remove_mapping(index, cx);
+                                }
+                            })),
+                    ),
             )
             .child(
-                h_flex().child(
-                    Button::new("add-mapping", "Add New Mapping")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(|this, _, window, cx| this.add_mapping(window, cx))),
-                ),
+                h_flex()
+                    .gap_1()
+                    .pl_6()
+                    .py_0p5()
+                    .border_b_1()
+                    .border_color(colors.border_variant)
+                    .child(header("Local Path"))
+                    .child(header("Deployment Path"))
+                    .child(header("Web Path")),
             )
+            .children(
+                form.mappings
+                    .iter()
+                    .enumerate()
+                    .map(|(index, [local, remote, web])| {
+                        let incomplete = local.read(cx).text(cx).trim().is_empty();
+                        h_flex()
+                            .id(("mapping-row", index))
+                            .gap_1()
+                            .py_0p5()
+                            .rounded_sm()
+                            .when(self.mapping_selected == Some(index), |row| {
+                                row.bg(selected_bg)
+                            })
+                            .child(div().w_5().flex_none().flex().justify_center().when(
+                                incomplete,
+                                |cell| {
+                                    cell.child(
+                                        Icon::new(IconName::Warning)
+                                            .size(IconSize::Small)
+                                            .color(Color::Warning),
+                                    )
+                                },
+                            ))
+                            .child(div().flex_1().min_w_0().child(local.clone()))
+                            .child(div().flex_1().min_w_0().child(remote.clone()))
+                            .child(div().flex_1().min_w_0().child(web.clone()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.mapping_selected = Some(index);
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .child(div().h_2())
+            .child(help)
+            .when(missing_local, |column| {
+                column.child(
+                    h_flex()
+                        .pt_2()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::Small)
+                                .color(Color::Warning),
+                        )
+                        .child(Label::new("Local path is not specified.")),
+                )
+            })
             .into_any_element()
     }
 
+    /// PhpStorm's Excluded Paths tab: + (Deployment Path, Local Path) and −
+    /// above a read-only list of folders with their icons.
     fn render_excluded(&self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
-        let toolbar = h_flex().gap_0p5().child(
-            PopoverMenu::new("add-excluded-menu")
-                .trigger_with_tooltip(
-                    IconButton::new("add-excluded", IconName::Plus)
-                        .icon_size(IconSize::Small)
-                        .icon_color(Color::Accent),
-                    Tooltip::text("Add Excluded Path"),
-                )
-                .anchor(gpui::Anchor::TopLeft)
-                .menu(move |window, cx| {
-                    let this = this.clone();
-                    Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                        let add = |side: ExcludedSide| {
-                            let this = this.clone();
-                            move |window: &mut Window, cx: &mut App| {
-                                this.update(cx, |this, cx| this.add_excluded(side, window, cx))
-                                    .ok();
-                            }
-                        };
-                        menu.entry("Local Path", None, add(ExcludedSide::Local))
-                            .entry("Deployment Path", None, add(ExcludedSide::Deployment))
-                    }))
-                }),
-        );
+        let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
+        let server_kind = self.selected_server().map(|server| server.kind);
+        let toolbar = h_flex()
+            .gap_1()
+            .child(
+                PopoverMenu::new("add-excluded-menu")
+                    .trigger_with_tooltip(
+                        IconButton::new("add-excluded", IconName::Plus)
+                            .icon_size(IconSize::Small)
+                            .icon_color(teal),
+                        Tooltip::text("Add"),
+                    )
+                    .anchor(gpui::Anchor::TopLeft)
+                    .menu(move |window, cx| {
+                        let this = this.clone();
+                        let (server_icon, server_color) =
+                            server_type_icon(server_kind.unwrap_or_default());
+                        Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                            let add = |side: ExcludedSide| {
+                                let this = this.clone();
+                                move |window: &mut Window, cx: &mut App| {
+                                    this.update(cx, |this, cx| this.add_excluded(side, window, cx))
+                                        .ok();
+                                }
+                            };
+                            menu.item(
+                                ContextMenuEntry::new("Deployment Path")
+                                    .icon(server_icon)
+                                    .icon_color(server_color)
+                                    .icon_position(IconPosition::Start)
+                                    .handler(add(ExcludedSide::Deployment)),
+                            )
+                            .item(
+                                ContextMenuEntry::new("Local Path")
+                                    .icon(IconName::Folder)
+                                    .icon_color(Color::Muted)
+                                    .icon_position(IconPosition::Start)
+                                    .handler(add(ExcludedSide::Local)),
+                            )
+                        }))
+                    }),
+            )
+            .child(
+                IconButton::new("remove-excluded", IconName::Dash)
+                    .icon_size(IconSize::Small)
+                    .disabled(self.excluded_selected.is_none())
+                    .tooltip(Tooltip::text("Remove"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(index) = this.excluded_selected.take() {
+                            this.remove_excluded(index, cx);
+                        }
+                    })),
+            );
+        let colors = cx.theme().colors();
+        let selected_bg = colors.text_accent.opacity(0.28);
         let list = if form.excluded.is_empty() {
             v_flex()
                 .flex_1()
@@ -1952,49 +2629,59 @@ impl ServersModal {
                 .into_any_element()
         } else {
             v_flex()
-                .gap_2()
                 .children(
                     form.excluded
                         .iter()
                         .enumerate()
                         .map(|(index, (side, field))| {
+                            let text = field.read(cx).text(cx);
+                            let shown = match side {
+                                ExcludedSide::Local if !text.starts_with('/') => {
+                                    self.root.join(&text).to_string_lossy().into_owned()
+                                }
+                                _ => text,
+                            };
+                            let (icon, color) = match side {
+                                ExcludedSide::Local => (IconName::Folder, Color::Muted),
+                                ExcludedSide::Deployment => {
+                                    server_type_icon(server_kind.unwrap_or_default())
+                                }
+                            };
                             h_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w(rems(LABEL_WIDTH))
-                                        .flex_none()
-                                        .child(Label::new(side.label()).color(Color::Muted)),
-                                )
-                                .child(div().flex_1().child(field.clone()))
-                                .child(
-                                    IconButton::new(("remove-excluded", index), IconName::Dash)
-                                        .icon_size(IconSize::Small)
-                                        .icon_color(Color::Error)
-                                        .tooltip(Tooltip::text("Remove"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.remove_excluded(index, cx)
-                                        })),
-                                )
+                                .id(("excluded-row", index))
+                                .px_1p5()
+                                .py_0p5()
+                                .gap_1p5()
+                                .rounded_sm()
+                                .when(self.excluded_selected == Some(index), |row| {
+                                    row.bg(selected_bg)
+                                })
+                                .child(Icon::new(icon).size(IconSize::Small).color(color))
+                                .child(Label::new(shown).truncate())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.excluded_selected = Some(index);
+                                    cx.notify();
+                                }))
                         }),
                 )
                 .into_any_element()
         };
         v_flex()
-            .gap_2()
-            .min_h(rems(16.))
+            .gap_1()
+            .min_h(rems(20.))
             .child(toolbar)
-            .child(list)
+            .child(div().h_px().bg(colors.border_variant))
+            .child(div().flex_1().child(list))
             .child(
-                Label::new("Any matching file, directory or its child is excluded from download and upload.")
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
+                Label::new(
+                    "Any matching file, directory or its child are excluded from download and upload",
+                )
+                .size(LabelSize::Small)
+                .color(Color::Muted),
             )
             .into_any_element()
     }
 
-    /// Options that apply to the selected server's type. FTP passive mode
-    /// (always on) and rsync transfers aren't offered until the engine uses them.
     fn render_advanced(&self, server: &Server, form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let kind = server.kind;
         let is_sftp = kind == ServerType::Sftp;
@@ -2041,82 +2728,70 @@ impl ServersModal {
         v_flex()
             .gap_2()
             .pl_1()
+            // PhpStorm's SFTP Advanced: connections, keep-alive (set in the SSH
+            // configuration, so greyed out here) and encoding; hidden files is VEGA's.
             .when(is_sftp, |column| {
-                let policy = server.strict_host_key_checking.unwrap_or_default();
-                let backend = server.ssh_backend.unwrap_or_default();
                 column
-                    .child(field_row(
-                        "Host keys:",
-                        dialog::combo_box(
-                            "host-key-policy",
-                            None,
-                            choice_label(&HOST_KEY_POLICIES, &policy),
-                            Some(rems(16.)),
-                            {
-                                let this = this.clone();
-                                move |window, cx| {
-                                    menu(
-                                        this.clone(),
-                                        &HOST_KEY_POLICIES,
-                                        |server, policy| {
-                                            server.strict_host_key_checking = Some(policy)
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                }
-                            },
-                            cx,
-                        ),
+                    .child(wide_row(
+                        "Number of connections:",
+                        div().w(rems(6.)).child(form.max_connections.clone()),
                     ))
-                    .child(field_row(
-                        "SSH client:",
-                        dialog::combo_box(
-                            "ssh-backend",
-                            None,
-                            choice_label(&SSH_BACKENDS, &backend),
-                            Some(rems(16.)),
-                            {
-                                let this = this.clone();
-                                move |window, cx| {
-                                    menu(
-                                        this.clone(),
-                                        &SSH_BACKENDS,
-                                        |server, backend| server.ssh_backend = Some(backend),
-                                        window,
-                                        cx,
-                                    )
-                                }
-                            },
-                            cx,
-                        ),
-                    ))
-                    .child(field_row("Jump host:", form.jump_host.clone()))
-                    .child(field_row(
-                        "Keep-alive:",
+                    .child(
                         h_flex()
+                            .id("sftp-keep-alive")
                             .gap_2()
-                            .child(div().w(rems(6.)).child(form.keep_alive_seconds.clone()))
-                            .child(Label::new("seconds").color(Color::Muted)),
+                            .child(
+                                div().w(rems(17.)).flex_none().child(
+                                    Checkbox::new("sftp-keep-alive-check", ToggleState::Unselected)
+                                        .label("Send keep-alive messages each")
+                                        .disabled(true),
+                                ),
+                            )
+                            .child(Label::new("seconds").color(Color::Disabled))
+                            .tooltip(Tooltip::text("Set it in the SSH configuration.")),
+                    )
+                    .child(wide_row(
+                        "Encoding for client-server communication:",
+                        Label::new("UTF-8").color(Color::Muted),
+                    ))
+                    .child(checkbox(
+                        "sftp-hidden-files",
+                        "Show and process hidden files",
+                        server.show_hidden_files,
+                        |server, checked| server.show_hidden_files = checked,
+                        cx,
                     ))
             })
             .when(is_ftp, |column| {
                 column
-                    .child(
-                        Checkbox::new("ftp-passive", ToggleState::Selected)
-                            .label("Passive mode")
-                            .disabled(true),
-                    )
+                    .child(checkbox(
+                        "ftp-passive",
+                        "Passive mode",
+                        server.passive,
+                        |server, checked| server.passive = checked,
+                        cx,
+                    ))
+                    .child(checkbox(
+                        "ftp-hidden-files",
+                        "Show and process hidden files",
+                        server.show_hidden_files,
+                        |server, checked| server.show_hidden_files = checked,
+                        cx,
+                    ))
                     .child(Label::new("Use LIST command:"))
                     .child(div().pl_4().child(checkbox(
                         "ftp-use-list",
-                        "Instead of MLSD (for servers that list files wrongly)",
+                        "Instead of MLSD",
                         server.use_list,
                         |server, checked| server.use_list = checked,
                         cx,
                     )))
-                    .child(field_row(
-                        "File names:",
+                    .child(wide_row(
+                        "Number of connections:",
+                        div().w(rems(6.)).child(form.max_connections.clone()),
+                    ))
+                    .child(wide_row(
+                        "Encoding for client-server communication:",
                         dialog::combo_box(
                             "ftp-encoding",
                             None,
@@ -2139,39 +2814,73 @@ impl ServersModal {
                             cx,
                         ),
                     ))
-                    .child(field_row(
+                    .child(wide_row(
                         "Keep-alive command:",
                         form.keep_alive_command.clone(),
                     ))
             })
             .when(is_ftps, |column| {
                 let protection = server.data_protection.unwrap_or_default();
-                column.child(field_row(
-                    "Data connection:",
-                    dialog::combo_box(
-                        "data-protection",
-                        None,
-                        choice_label(&DATA_PROTECTION, &protection),
-                        Some(rems(16.)),
-                        {
-                            let this = this.clone();
-                            move |window, cx| {
-                                menu(
-                                    this.clone(),
-                                    &DATA_PROTECTION,
-                                    |server, protection| server.data_protection = Some(protection),
-                                    window,
-                                    cx,
-                                )
-                            }
-                        },
-                        cx,
-                    ),
-                ))
+                let implicit = kind == ServerType::FtpsImplicit;
+                column
+                    .child(wide_row(
+                        "TLS:",
+                        dialog::combo_box(
+                            "ftps-tls",
+                            None,
+                            if implicit { "Implicit" } else { "Explicit" },
+                            Some(rems(16.)),
+                            {
+                                let this = this.clone();
+                                move |window, cx| {
+                                    let this = this.clone();
+                                    ContextMenu::build(window, cx, move |menu, _, _| {
+                                        let pick = |kind: ServerType| {
+                                            let this = this.clone();
+                                            move |_: &mut Window, cx: &mut App| {
+                                                this.update(cx, |this, cx| this.set_kind(kind, cx))
+                                                    .ok();
+                                            }
+                                        };
+                                        menu.entry("Explicit", None, pick(ServerType::Ftps)).entry(
+                                            "Implicit (deprecated)",
+                                            None,
+                                            pick(ServerType::FtpsImplicit),
+                                        )
+                                    })
+                                }
+                            },
+                            cx,
+                        ),
+                    ))
+                    .child(wide_row(
+                        "Data channel protection level:",
+                        dialog::combo_box(
+                            "data-protection",
+                            None,
+                            choice_label(&DATA_PROTECTION, &protection),
+                            Some(rems(16.)),
+                            {
+                                let this = this.clone();
+                                move |window, cx| {
+                                    menu(
+                                        this.clone(),
+                                        &DATA_PROTECTION,
+                                        |server, protection| {
+                                            server.data_protection = Some(protection)
+                                        },
+                                        window,
+                                        cx,
+                                    )
+                                }
+                            },
+                            cx,
+                        ),
+                    ))
             })
             .when(is_webdav, |column| {
                 let auth = server.webdav_auth.unwrap_or_default();
-                column.child(field_row(
+                column.child(wide_row(
                     "Authentication:",
                     dialog::combo_box(
                         "webdav-auth",
@@ -2210,83 +2919,396 @@ impl ServersModal {
                         |server, checked| server.allow_untrusted_certificate = checked,
                         cx,
                     ))
-                    .child(field_row(
+                    .child(wide_row(
                         "Trusted certificate:",
                         form.trusted_fingerprint.clone(),
                     ))
             })
-            .child(field_row(
-                "Number of connections:",
-                div().w(rems(6.)).child(form.max_connections.clone()),
-            ))
+            .when(!is_sftp && !is_ftp, |column| {
+                column.child(wide_row(
+                    "Number of connections:",
+                    div().w(rems(6.)).child(form.max_connections.clone()),
+                ))
+            })
             .into_any_element()
     }
 
-    fn render_test_results(&self, host: &str) -> Option<AnyElement> {
-        if self.testing.is_some() {
-            return Some(
+    /// PhpStorm's password row: the field and "Save password", or "Password
+    /// saved permanently · Reset" once it is in the keychain.
+    fn render_password_row(&self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
+        if self.password_saved == Some(true) {
+            return field_row(
+                "",
                 h_flex()
                     .gap_2()
+                    .child(Label::new("Password saved permanently"))
                     .child(
-                        Icon::new(IconName::ArrowCircle)
-                            .size(IconSize::Small)
-                            .color(Color::Muted)
-                            .with_rotate_animation(2),
-                    )
-                    .child(Label::new("Testing the connection…").color(Color::Muted))
-                    .into_any_element(),
-            );
+                        Button::new("reset-password", "Reset")
+                            .style(ButtonStyle::Transparent)
+                            .color(Color::Accent)
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_password(cx))),
+                    ),
+            )
+            .into_any_element();
         }
-        let steps = self.test_results.as_ref()?;
-        let worst = steps
-            .iter()
-            .map(|step| step.state)
-            .fold(StepState::Ok, |worst, state| match (worst, state) {
-                (StepState::Failed, _) | (_, StepState::Failed) => StepState::Failed,
-                (StepState::Warning, _) | (_, StepState::Warning) => StepState::Warning,
-                _ => StepState::Ok,
-            });
-        let (severity, title) = match worst {
-            StepState::Failed => (Severity::Error, "Couldn't connect".to_string()),
-            StepState::Warning => (
-                Severity::Warning,
-                format!("Connected to {host}, with warnings"),
-            ),
-            _ => (
-                Severity::Success,
-                format!("Successfully connected to {host}"),
-            ),
-        };
-        let details = v_flex().gap_0p5().children(steps.iter().map(|step| {
-            let (icon, color) = match step.state {
-                StepState::Ok => (IconName::Check, Color::Success),
-                StepState::Warning => (IconName::Warning, Color::Warning),
-                StepState::Failed => (IconName::XCircle, Color::Error),
-                StepState::Skipped => (IconName::Dash, Color::Muted),
-            };
+        field_row(
+            "Password:",
             h_flex()
-                .gap_1p5()
-                .items_start()
-                .child(Icon::new(icon).size(IconSize::XSmall).color(color))
+                .gap_2()
                 .child(
-                    v_flex()
-                        .child(Label::new(step.label.clone()).size(LabelSize::Small))
-                        .when(!step.detail.is_empty(), |column| {
-                            column.child(
-                                Label::new(step.detail.clone())
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                        }),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(rems(18.))
+                        .child(form.password.clone()),
                 )
-        }));
+                .child(
+                    Checkbox::new("save-password", ToggleState::from(self.save_password))
+                        .label("Save password")
+                        .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                            this.save_password = state.selected();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    IconButton::new("save-password-help", IconName::CircleHelp)
+                        .icon_size(IconSize::Small)
+                        .icon_color(Color::Error)
+                        .tooltip(Tooltip::text(
+                            "Saved passwords are kept in the macOS keychain. Otherwise VEGA forgets the password when it quits.",
+                        )),
+                ),
+        )
+        .into_any_element()
+    }
+
+    /// What PhpStorm warns about under the fields ("Username is not specified").
+    fn validation_message(server: &Server) -> Option<&'static str> {
+        match server.kind {
+            ServerType::Sftp if server.host.is_empty() => {
+                Some("SSH configuration is not specified")
+            }
+            ServerType::Ftp | ServerType::Ftps | ServerType::FtpsImplicit | ServerType::Webdav
+                if server.host.is_empty() =>
+            {
+                Some("Host is not specified")
+            }
+            ServerType::Ftp | ServerType::Ftps | ServerType::FtpsImplicit
+                if server.username.is_empty() && !server.anonymous =>
+            {
+                Some("Username is not specified")
+            }
+            ServerType::Webdav if server.username.is_empty() && !server.anonymous => {
+                Some("Username is not specified")
+            }
+            ServerType::Local if server.root_path.is_empty() => Some("Folder is not specified"),
+            _ => None,
+        }
+    }
+
+    /// PhpStorm's "SSH Configuration" dialog for an SFTP server: host, port,
+    /// user and authentication.
+    fn render_ssh_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.ssh_dialog_open {
+            return None;
+        }
+        let server = self.selected_server()?;
+        let form = self.form.as_ref()?;
+        let auth = server.auth.unwrap_or_default();
+        let policy = server.strict_host_key_checking.unwrap_or_default();
+        let backend = server.ssh_backend.unwrap_or_default();
+        let auth_label = SFTP_AUTH
+            .iter()
+            .find(|(value, _)| *value == auth)
+            .map_or("Password", |(_, label)| label);
+        let this = cx.weak_entity();
+        let auth_menu = move |window: &mut Window, cx: &mut App| {
+            let this = this.clone();
+            ContextMenu::build(window, cx, move |mut menu, _, _| {
+                for (value, label) in SFTP_AUTH {
+                    let this = this.clone();
+                    menu = menu.entry(label, None, move |_, cx| {
+                        this.update(cx, |this, cx| this.set_auth(value, cx)).ok();
+                    });
+                }
+                menu
+            })
+        };
+        let card = v_flex()
+            .id("ssh-configuration-dialog")
+            .occlude()
+            .w(rems(32.))
+            .p_4()
+            .gap_2()
+            .rounded_lg()
+            .elevation_3(cx)
+            .child(Label::new("SSH Configuration").weight(gpui::FontWeight::SEMIBOLD))
+            .child(div().h_1())
+            .child(field_row(
+                "Host:",
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(form.host.clone()))
+                    .child(Label::new("Port:"))
+                    .child(div().w(rems(5.5)).flex_none().child(form.port.clone())),
+            ))
+            .child(field_row("Username:", form.username.clone()))
+            .child(field_row(
+                "Authentication type:",
+                dialog::combo_box(
+                    "ssh-auth-type",
+                    None,
+                    auth_label,
+                    Some(rems(16.)),
+                    auth_menu,
+                    cx,
+                ),
+            ))
+            .when(auth == SftpAuth::Key, |column| {
+                column.child(field_row("Private key file:", form.key_path.clone()))
+            })
+            .when(auth == SftpAuth::Password, |column| {
+                column.child(self.render_password_row(form, cx))
+            })
+            .child(div().h_1())
+            .child(Label::new("Connection Parameters").color(Color::Muted))
+            .child(field_row(
+                "Strict host key checking:",
+                dialog::combo_box(
+                    "ssh-host-key-policy",
+                    None,
+                    choice_label(&HOST_KEY_POLICIES, &policy),
+                    Some(rems(16.)),
+                    {
+                        let this = cx.weak_entity();
+                        move |window: &mut Window, cx: &mut App| {
+                            let this = this.clone();
+                            ContextMenu::build(window, cx, move |mut menu, _, _| {
+                                for (value, label) in HOST_KEY_POLICIES {
+                                    let this = this.clone();
+                                    menu = menu.entry(label, None, move |_, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.update_server(cx, |server| {
+                                                server.strict_host_key_checking = Some(value)
+                                            })
+                                        })
+                                        .ok();
+                                    });
+                                }
+                                menu
+                            })
+                        }
+                    },
+                    cx,
+                ),
+            ))
+            .child(field_row(
+                "Keep-alive:",
+                h_flex()
+                    .gap_2()
+                    .child(Label::new("Send keep-alive messages every"))
+                    .child(div().w(rems(5.)).child(form.keep_alive_seconds.clone()))
+                    .child(Label::new("seconds")),
+            ))
+            .child(field_row(
+                "SSH session backend:",
+                dialog::combo_box(
+                    "ssh-session-backend",
+                    None,
+                    choice_label(&SSH_BACKENDS, &backend),
+                    Some(rems(16.)),
+                    {
+                        let this = cx.weak_entity();
+                        move |window: &mut Window, cx: &mut App| {
+                            let this = this.clone();
+                            ContextMenu::build(window, cx, move |mut menu, _, _| {
+                                for (value, label) in SSH_BACKENDS {
+                                    let this = this.clone();
+                                    menu = menu.entry(label, None, move |_, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.update_server(cx, |server| {
+                                                server.ssh_backend = Some(value)
+                                            })
+                                        })
+                                        .ok();
+                                    });
+                                }
+                                menu
+                            })
+                        }
+                    },
+                    cx,
+                ),
+            ))
+            .child(field_row("Jump host:", form.jump_host.clone()))
+            .child(
+                h_flex().pt_2().justify_end().child(
+                    Button::new("ssh-configuration-ok", "OK")
+                        .style(ButtonStyle::Filled)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_ssh_dialog(cx))),
+                ),
+            );
         Some(
-            Callout::new()
-                .severity(severity)
-                .title(title)
-                .description_slot(details)
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card)
                 .into_any_element(),
         )
+    }
+
+    fn close_ssh_dialog(&mut self, cx: &mut Context<Self>) {
+        self.commit_form(cx);
+        self.ssh_dialog_open = false;
+        cx.notify();
+    }
+
+    /// PhpStorm's "Test … Connection" dialog over the Deployment window: a
+    /// spinner while connecting, then the result and OK.
+    fn render_test_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.testing.is_none() && self.test_results.is_none() {
+            return None;
+        }
+        let server = self.selected_server()?;
+        let protocol = match server.kind {
+            ServerType::Sftp => "SFTP",
+            ServerType::Ftp => "FTP",
+            ServerType::Ftps | ServerType::FtpsImplicit => "FTPS",
+            ServerType::Webdav => "WebDAV",
+            ServerType::Local | ServerType::InPlace | ServerType::Group => "",
+        };
+        let title = if protocol.is_empty() {
+            "Test Connection".to_string()
+        } else {
+            format!("Test {protocol} Connection")
+        };
+        let host = if server.host.is_empty() {
+            server.root_path.clone()
+        } else {
+            server.host.clone()
+        };
+        let status = cx.theme().status();
+
+        let (icon, message, details): (AnyElement, String, Vec<String>) = match &self.test_results {
+            None => (
+                Icon::new(IconName::ArrowCircle)
+                    .size(IconSize::Medium)
+                    .color(Color::Muted)
+                    .with_rotate_animation(2)
+                    .into_any_element(),
+                format!("Connecting to {host}…"),
+                Vec::new(),
+            ),
+            Some(steps) => {
+                let failed: Vec<&TestStep> = steps
+                    .iter()
+                    .filter(|step| step.state == StepState::Failed)
+                    .collect();
+                let warnings: Vec<&TestStep> = steps
+                    .iter()
+                    .filter(|step| step.state == StepState::Warning)
+                    .collect();
+                let describe = |step: &&TestStep| {
+                    if step.detail.is_empty() {
+                        step.label.clone()
+                    } else {
+                        format!("{}: {}", step.label, step.detail)
+                    }
+                };
+                let badge = |background: gpui::Hsla, icon: IconName| {
+                    div()
+                        .size(px(22.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(background)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(icon)
+                                .size(IconSize::Small)
+                                .color(Color::Custom(cx.theme().colors().editor_background)),
+                        )
+                        .into_any_element()
+                };
+                if !failed.is_empty() {
+                    (
+                        badge(status.error, IconName::Close),
+                        format!("Cannot connect to {host}."),
+                        failed.iter().map(describe).collect(),
+                    )
+                } else if !warnings.is_empty() {
+                    (
+                        badge(status.warning, IconName::Warning),
+                        format!("Connected to {host}, with warnings."),
+                        warnings.iter().map(describe).collect(),
+                    )
+                } else {
+                    (
+                        badge(status.success, IconName::Check),
+                        format!("Successfully connected to {host}."),
+                        Vec::new(),
+                    )
+                }
+            }
+        };
+        let done = self.test_results.is_some();
+        let card = v_flex()
+            .id("test-connection-dialog")
+            .occlude()
+            .w(rems(22.))
+            .p_4()
+            .gap_4()
+            .rounded_lg()
+            .elevation_3(cx)
+            .child(
+                h_flex().items_start().gap_3().child(icon).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(Label::new(title).weight(gpui::FontWeight::SEMIBOLD))
+                        .child(Label::new(message))
+                        .children(details.into_iter().map(|detail| {
+                            Label::new(detail)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                        })),
+                ),
+            )
+            .child(h_flex().justify_end().child(if done {
+                Button::new("test-connection-ok", "OK")
+                    .style(ButtonStyle::Filled)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_test_dialog(cx)))
+            } else {
+                Button::new("test-connection-cancel", "Cancel")
+                    .style(ButtonStyle::Outlined)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_test_dialog(cx)))
+            }));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// OK, Cancel, Enter or Escape on the test dialog. Cancelling drops the test.
+    fn close_test_dialog(&mut self, cx: &mut Context<Self>) {
+        self.testing = None;
+        self.test_results = None;
+        cx.notify();
+    }
+
+    fn test_dialog_open(&self) -> bool {
+        self.testing.is_some() || self.test_results.is_some()
     }
 }
 
@@ -2299,20 +3321,6 @@ fn input(placeholder: &str, text: &str, window: &mut Window, cx: &mut App) -> En
     })
 }
 
-/// A section heading in a form: small caps title and a rule.
-fn section_title(title: &'static str, rule: gpui::Hsla) -> impl IntoElement {
-    h_flex()
-        .pt_3()
-        .gap_2()
-        .child(
-            Label::new(title.to_uppercase())
-                .size(LabelSize::XSmall)
-                .weight(gpui::FontWeight::SEMIBOLD)
-                .color(Color::Muted),
-        )
-        .child(div().flex_1().h_px().bg(rule))
-}
-
 /// A PhpStorm-style form row: the label on the left, the field filling the rest.
 fn field_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
     h_flex()
@@ -2322,7 +3330,7 @@ fn field_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
             div()
                 .w(rems(LABEL_WIDTH))
                 .flex_none()
-                .child(Label::new(label).color(Color::Muted)),
+                .child(Label::new(label)),
         )
         .child(div().flex_1().min_w_0().child(field))
 }
@@ -2344,24 +3352,51 @@ fn wide_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
 /// The icon and color a server type gets in lists and menus.
 pub(crate) fn server_type_icon(kind: ServerType) -> (IconName, Color) {
     match kind {
+        // PhpStorm's colours: orange SFTP, teal FTP, blue FTPS, yellow WebDAV and
+        // local folder, green in place, blue group.
         ServerType::Sftp => (IconName::Send, Color::Warning),
-        ServerType::Ftp => (IconName::Send, Color::Created),
+        ServerType::Ftp => (IconName::Send, Color::Custom(gpui::rgb(0x3fb7a9).into())),
         ServerType::Ftps | ServerType::FtpsImplicit => (IconName::Send, Color::Accent),
         ServerType::Webdav => (IconName::CloudDownload, Color::Warning),
-        ServerType::Local | ServerType::InPlace => (IconName::Folder, Color::Warning),
+        ServerType::Local => (IconName::Screen, Color::Warning),
+        ServerType::InPlace => (IconName::Folder, Color::Created),
         ServerType::Group => (IconName::Server, Color::Accent),
     }
 }
 
-fn mapping_fields(mapping: &Mapping, window: &mut Window, cx: &mut App) -> [Entity<InputField>; 3] {
+/// A mapping's fields. Like PhpStorm the local path is shown in full; it is
+/// stored relative to the project (see `relative_local`).
+fn mapping_fields(
+    mapping: &Mapping,
+    root: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> [Entity<InputField>; 3] {
+    let local = if mapping.local.starts_with('/') {
+        mapping.local.clone()
+    } else {
+        root.join(&mapping.local)
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_string()
+    };
     [
-        input("Project root", &mapping.local, window, cx),
+        input("Project root", &local, window, cx),
         input("Server root path", &mapping.remote, window, cx),
         input("Web server URL", &mapping.web, window, cx),
     ]
 }
 
-fn new_form(server: &Server, window: &mut Window, cx: &mut App) -> Form {
+/// `path` relative to the project `root` ("" for the root itself); other paths stay as typed.
+fn relative_local(path: &str, root: &Path) -> String {
+    let path = path.trim();
+    match Path::new(path).strip_prefix(root) {
+        Ok(relative) => relative.to_string_lossy().into_owned(),
+        Err(_) => path.to_string(),
+    }
+}
+
+fn new_form(server: &Server, root: &Path, window: &mut Window, cx: &mut App) -> Form {
     let port = server.port.map(|port| port.to_string()).unwrap_or_default();
     Form {
         name: input("My server", &server.name, window, cx),
@@ -2402,7 +3437,7 @@ fn new_form(server: &Server, window: &mut Window, cx: &mut App) -> Form {
         mappings: server
             .mappings
             .iter()
-            .map(|mapping| mapping_fields(mapping, window, cx))
+            .map(|mapping| mapping_fields(mapping, root, window, cx))
             .collect(),
         jump_host: input(
             "user@bastion.example.com:22",
@@ -2453,6 +3488,10 @@ struct ListItemButton {
     name: String,
     kind: ServerType,
     is_default: bool,
+    /// PhpStorm marks servers visible only in this project on their icon…
+    project_only: bool,
+    /// …and servers whose settings are incomplete with a small ⚠.
+    has_problem: bool,
     selected: bool,
     on_click: Option<Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>>,
     on_secondary_mouse_down:
@@ -2466,6 +3505,8 @@ impl ListItemButton {
             name,
             kind,
             is_default,
+            project_only: false,
+            has_problem: false,
             selected: false,
             on_click: None,
             on_secondary_mouse_down: None,
@@ -2474,6 +3515,12 @@ impl ListItemButton {
 
     fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    fn markers(mut self, project_only: bool, has_problem: bool) -> Self {
+        self.project_only = project_only;
+        self.has_problem = has_problem;
         self
     }
 
@@ -2495,17 +3542,56 @@ impl ListItemButton {
 }
 
 impl RenderOnce for ListItemButton {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (icon, color) = server_type_icon(self.kind);
-        ListItem::new(("deployment-server", self.index))
-            .inset(true)
-            .spacing(ListItemSpacing::Dense)
-            .toggle_state(self.selected)
-            .when_some(self.on_click, |item, on_click| item.on_click(on_click))
-            .when_some(self.on_secondary_mouse_down, |item, handler| {
-                item.on_secondary_mouse_down(handler)
+        let colors = cx.theme().colors();
+        // PhpStorm marks the selected server with an accent-blue fill.
+        let selected_bg = colors.text_accent.opacity(0.28);
+        let hover_bg = colors.ghost_element_hover;
+        h_flex()
+            .id(("deployment-server", self.index))
+            .mx_1()
+            .px_1p5()
+            .py_0p5()
+            .gap_1p5()
+            .rounded_sm()
+            .cursor_pointer()
+            .map(|row| {
+                if self.selected {
+                    row.bg(selected_bg)
+                } else {
+                    row.hover(move |style| style.bg(hover_bg))
+                }
             })
-            .start_slot(Icon::new(icon).size(IconSize::Small).color(color))
+            .when_some(self.on_click, |row, on_click| row.on_click(on_click))
+            .when_some(self.on_secondary_mouse_down, |row, handler| {
+                row.on_mouse_down(gpui::MouseButton::Right, handler)
+            })
+            .child(
+                div()
+                    .relative()
+                    .child(Icon::new(icon).size(IconSize::Small).color(color))
+                    .when(self.has_problem, |icon| {
+                        icon.child(
+                            div().absolute().bottom(px(-3.)).right(px(-3.)).child(
+                                Icon::new(IconName::Warning)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Warning),
+                            ),
+                        )
+                    })
+                    .when(self.project_only && !self.has_problem, |icon| {
+                        icon.child(
+                            div()
+                                .absolute()
+                                .bottom(px(-1.))
+                                .right(px(-1.))
+                                .size(px(5.))
+                                .rounded_full()
+                                .bg(gpui::rgb(0x3d8fe0)),
+                        )
+                    }),
+            )
             .child(
                 Label::new(self.name)
                     .truncate()
@@ -2513,8 +3599,8 @@ impl RenderOnce for ListItemButton {
                         label.weight(gpui::FontWeight::BOLD)
                     }),
             )
-            .when(self.is_default, |item| {
-                item.tooltip(Tooltip::text("Default server"))
+            .when(self.is_default, |row| {
+                row.tooltip(Tooltip::text("Default server"))
             })
     }
 }
@@ -2532,39 +3618,32 @@ impl Render for ServersModal {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let server = self.selected_server().cloned();
         let focus = self.focus_handle.clone();
-        let accent = cx.theme().colors().text_accent;
+        let colors = cx.theme().colors();
+        let (tab_selected, tab_border) = (colors.element_selected, colors.border_focused);
+        // PhpStorm's tabs: the selected one is a rounded, filled box.
         let tab_button =
             |id: &'static str, label: &'static str, tab: Tab, cx: &mut Context<Self>| {
                 let active = self.tab == tab;
-                v_flex()
+                div()
                     .id(id)
                     .cursor_pointer()
-                    .gap_1()
-                    .child(
-                        Label::new(label)
-                            .color(if active { Color::Default } else { Color::Muted })
-                            .weight(if active {
-                                gpui::FontWeight::SEMIBOLD
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            }),
-                    )
-                    .child(
-                        div()
-                            .h(px(2.))
-                            .rounded_full()
-                            .when(active, |bar| bar.bg(accent)),
-                    )
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(active, |tab| tab.bg(tab_selected).border_color(tab_border))
+                    .child(Label::new(label).size(LabelSize::Small))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = tab;
                         cx.notify();
                     }))
             };
         let tabs = h_flex()
-            .px_6()
-            .gap_5()
-            .border_b_1()
-            .border_color(cx.theme().colors().border_variant)
+            .px_3()
+            .pt_2()
+            .pb_1()
+            .gap_1()
             .child(tab_button(
                 "tab-connection",
                 "Connection",
@@ -2578,7 +3657,6 @@ impl Render for ServersModal {
                 Tab::Excluded,
                 cx,
             ));
-        let content_header = self.render_content_header(server.as_ref(), cx);
 
         let body = if self.showing_options {
             self.render_options(cx)
@@ -2603,14 +3681,25 @@ impl Render for ServersModal {
                     .items_center()
                     .justify_center()
                     .gap_1()
-                    .child(Label::new("No servers yet.").color(Color::Muted))
-                    .child(
-                        Label::new("Click + to add one.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
+                    .py_12()
+                    .child(Label::new("Nothing to show").color(Color::Muted))
                     .into_any_element(),
             }
+        };
+        let details = div()
+            .id("server-details")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .px_4()
+            .pt_2()
+            .pb_4()
+            .child(div().w_full().max_w(rems(46.)).child(body));
+        let title = if self.options_only {
+            "Options"
+        } else {
+            "Deployment"
         };
 
         v_flex()
@@ -2623,59 +3712,68 @@ impl Render for ServersModal {
                     frame.w(rems(56.)).h(rems(38.)).elevation_3(cx)
                 }
             })
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+                if this.folder_picker.is_some() {
+                    this.folder_picker = None;
+                    cx.notify();
+                } else if this.ssh_dialog_open {
+                    this.close_ssh_dialog(cx);
+                } else if this.test_dialog_open() {
+                    this.close_test_dialog(cx);
+                } else {
+                    cx.emit(DismissEvent);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| {
+                if this.ssh_dialog_open {
+                    this.close_ssh_dialog(cx);
+                } else if this.test_dialog_open() {
+                    this.close_test_dialog(cx);
+                } else {
+                    this.save(window, cx);
+                }
+            }))
             .bg(cx.theme().colors().panel_background)
             .child(
                 h_flex()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(cx.theme().colors().border_variant)
                     .map(|header| {
-                        // In its own window on macOS this row is the title bar, next to the
-                        // traffic lights.
+                        // In its own window on macOS this row is the title bar: the
+                        // title sits after the traffic lights, as in PhpStorm.
                         if self.hosted && cfg!(target_os = "macos") {
-                            header.h(px(38.)).justify_center()
+                            header.h(px(38.)).pl(px(84.))
                         } else {
-                            header.py_2()
+                            header.px_3().py_2()
                         }
                     })
-                    .child(Label::new("Deployment").weight(gpui::FontWeight::SEMIBOLD)),
+                    .child(Label::new(title).weight(gpui::FontWeight::SEMIBOLD)),
             )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_start()
-                    .child(self.render_server_list(cx))
-                    .child(
-                        v_flex()
+            .map(|frame| {
+                if self.options_only {
+                    frame.child(details)
+                } else {
+                    frame.child(
+                        h_flex()
                             .flex_1()
-                            .h_full()
-                            .min_w_0()
-                            .bg(cx.theme().colors().editor_background)
-                            .child(content_header)
-                            .when(
-                                !self.showing_options
-                                    && server
-                                        .as_ref()
-                                        .is_some_and(|server| server.kind != ServerType::Group),
-                                |column| column.child(tabs),
-                            )
+                            .min_h_0()
+                            .items_start()
+                            .child(self.render_server_list(cx))
                             .child(
-                                div()
-                                    .id("server-details")
+                                v_flex()
                                     .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .overflow_y_scroll()
-                                    .px_6()
-                                    .pt_2()
-                                    .pb_6()
-                                    .child(div().w_full().max_w(rems(46.)).child(body)),
+                                    .h_full()
+                                    .min_w_0()
+                                    .when(
+                                        !self.showing_options
+                                            && server.as_ref().is_some_and(|server| {
+                                                server.kind != ServerType::Group
+                                            }),
+                                        |column| column.child(tabs),
+                                    )
+                                    .child(details),
                             ),
-                    ),
-            )
+                    )
+                }
+            })
             .child(
                 h_flex()
                     .px_3()
@@ -2705,16 +3803,14 @@ impl Render for ServersModal {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                     )
                     .child(
-                        dialog::secondary_button("apply-servers", "Apply", cx)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply(window, cx);
-                            })),
-                    )
-                    .child(
                         dialog::primary_button("save-servers", "OK", &focus, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
+            .relative()
+            .children(self.render_ssh_dialog(cx))
+            .children(self.render_folder_chooser(cx))
+            .children(self.render_test_dialog(cx))
             .children(self.context_menu.as_ref().map(|(menu, position, _)| {
                 gpui::deferred(
                     gpui::anchored()
@@ -2757,7 +3853,7 @@ mod tests {
         }
         assert_eq!(
             choice_label(&HOST_KEY_POLICIES, &HostKeyPolicy::default()),
-            "Ask for unknown hosts"
+            "Ask"
         );
         assert_eq!(
             choice_label(&SSH_BACKENDS, &SshBackend::default()),
@@ -2765,7 +3861,7 @@ mod tests {
         );
         assert_eq!(
             choice_label(&DATA_PROTECTION, &DataProtection::default()),
-            "Private (encrypted)"
+            "Private"
         );
         assert!(!choice_label(&WEBDAV_AUTH, &WebdavAuth::default()).is_empty());
         assert_eq!(choice_label(&ENCODINGS, &encoding_choice(None)), "UTF-8");

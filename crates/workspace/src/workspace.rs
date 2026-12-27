@@ -26,6 +26,7 @@ pub mod tasks;
 mod theme_preview;
 mod toast_layer;
 mod toolbar;
+pub mod vega_autosave;
 pub mod welcome;
 pub mod workspace_error;
 mod workspace_settings;

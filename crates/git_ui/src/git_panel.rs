@@ -4475,6 +4475,11 @@ impl GitPanel {
             self.fill_co_authors(&mut message, cx);
         }
 
+        // VEGA: deployment's "upload files after commit".
+        let work_directory = active_repository
+            .read(cx)
+            .work_directory_abs_path
+            .to_path_buf();
         let task = if self.has_staged_changes() {
             // Repository serializes all git operations, so we can just send a commit immediately
             let commit_task = active_repository.update(cx, |repo, cx| {
@@ -4511,6 +4516,7 @@ impl GitPanel {
 
                 match result {
                     Ok(()) => {
+                        zed_actions::deployment::after_commit(work_directory, cx);
                         this.set_skip_hooks_enabled(false, cx);
                         if options.amend {
                             this.set_amend_pending(false, cx);

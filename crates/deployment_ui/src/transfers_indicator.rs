@@ -4,63 +4,91 @@
 
 use deployment::config::AutoUpload;
 use gpui::{Entity, Subscription, WeakEntity};
-use ui::{CommonAnimationExt as _, ProgressBar, Tooltip, prelude::*};
+use ui::{
+    ButtonLike, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, PopoverMenu, ProgressBar,
+    Tooltip, prelude::*,
+};
 use workspace::{HideStatusItem, ItemHandle, StatusItemView, Workspace};
 use zed_actions::deployment::{CancelTransfers, ToggleFileTransfers};
 
 use crate::paste_progress::{self, PasteJobs};
-use crate::server_picker::{self, ServerPicker};
+use crate::server_picker;
 use crate::servers_modal::server_type_icon;
 use crate::store::DeploymentStore;
 
 pub struct TransfersIndicator {
     store: Entity<DeploymentStore>,
-    workspace: WeakEntity<Workspace>,
     _subscriptions: [Subscription; 2],
 }
 
 impl TransfersIndicator {
     pub fn new(
         store: Entity<DeploymentStore>,
-        workspace: WeakEntity<Workspace>,
+        _workspace: WeakEntity<Workspace>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.observe(&store, |_, _, cx| cx.notify());
         let pastes = cx.observe(&PasteJobs::entity(cx), |_, _, cx| cx.notify());
         Self {
             store,
-            workspace,
             _subscriptions: [subscription, pastes],
         }
     }
 
-    fn pick_default_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(engine) = self.store.read(cx).engines().into_iter().next() else {
-            return;
-        };
-        let entries = server_picker::entries(&engine, true);
+    /// PhpStorm's "Default Deployment Server" popup: the servers mapped in this
+    /// project and "<no default server>", just above the status bar; the
+    /// current one is dimmed.
+    fn default_server_menu(
+        store: Entity<DeploymentStore>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<ContextMenu>> {
+        let engine = store.read(cx).engines().into_iter().next()?;
+        let entries = server_picker::default_server_entries(&engine);
+        let current = engine.default_server().map(|server| server.server.id);
+        Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for entry in entries {
+                let is_none = entry.id == server_picker::NO_DEFAULT_SERVER;
+                let is_current = if is_none {
+                    current.is_none()
+                } else {
+                    current.as_deref() == Some(entry.id.as_str())
+                };
+                let (engine, store) = (engine.clone(), store.clone());
+                let mut item = ContextMenuEntry::new(entry.name.clone())
+                    .disabled(is_current)
+                    .handler(move |_, cx| {
+                        let server_id = (!is_none).then(|| entry.id.clone());
+                        if engine
+                            .config_mut()
+                            .set_default_server(server_id.as_deref())
+                            .is_ok()
+                        {
+                            engine.reload_config();
+                            store.update(cx, |_, cx| cx.notify());
+                        }
+                    });
+                if !is_none {
+                    let (icon, color) = server_type_icon(entry.kind);
+                    item = item
+                        .icon(icon)
+                        .icon_color(color)
+                        .icon_position(IconPosition::Start);
+                }
+                menu = menu.item(item);
+            }
+            menu
+        }))
+    }
+
+    /// The idle status bar item: `trigger` opens the default-server popup above it.
+    fn default_server_popover(&self, trigger: ButtonLike, tooltip: &'static str) -> AnyElement {
         let store = self.store.clone();
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace.toggle_modal(window, cx, move |window, cx| {
-                    ServerPicker::new(
-                        "Default server",
-                        entries,
-                        move |server_id, _, cx| {
-                            let result = engine
-                                .config_mut()
-                                .set_default_server(Some(server_id.as_str()));
-                            if result.is_ok() {
-                                engine.reload_config();
-                                store.update(cx, |_, cx| cx.notify());
-                            }
-                        },
-                        window,
-                        cx,
-                    )
-                });
-            })
-            .ok();
+        PopoverMenu::new("deployment-default-server-menu")
+            .menu(move |window, cx| Self::default_server_menu(store.clone(), window, cx))
+            .anchor(gpui::Anchor::BottomRight)
+            .trigger_with_tooltip(trigger, Tooltip::text(tooltip))
+            .into_any_element()
     }
 }
 
@@ -99,7 +127,13 @@ impl Render for TransfersIndicator {
                 return div().into_any_element();
             };
             let Some(default) = engine.default_server() else {
-                return div().into_any_element();
+                let trigger = ButtonLike::new("deployment-default-server").child(
+                    Label::new("<no default server>")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                );
+                return self
+                    .default_server_popover(trigger, "Configured default deployment server");
             };
             let auto_upload = engine.config().options().auto_upload;
             let (icon, color) = server_type_icon(default.server.kind);
@@ -110,29 +144,24 @@ impl Render for TransfersIndicator {
                 }
                 AutoUpload::Always => "Default deployment server · uploads every change",
             };
-            return h_flex()
-                .id("deployment-default-server")
-                .gap_1()
-                .px_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
-                .child(Icon::new(icon).size(IconSize::XSmall).color(color))
-                .child(
-                    Label::new(default.server.name)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .when(auto_upload != AutoUpload::Never, |row| {
-                    row.child(
-                        Icon::new(IconName::ArrowUp)
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent),
+            let trigger = ButtonLike::new("deployment-default-server").child(
+                h_flex()
+                    .gap_1()
+                    .child(Icon::new(icon).size(IconSize::XSmall).color(color))
+                    .child(
+                        Label::new(default.server.name)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
                     )
-                })
-                .tooltip(Tooltip::text(tooltip))
-                .on_click(cx.listener(|this, _, window, cx| this.pick_default_server(window, cx)))
-                .into_any_element();
+                    .when(auto_upload != AutoUpload::Never, |row| {
+                        row.child(
+                            Icon::new(IconName::ArrowUp)
+                                .size(IconSize::XSmall)
+                                .color(Color::Accent),
+                        )
+                    }),
+            );
+            return self.default_server_popover(trigger, tooltip);
         }
 
         let label = match &transfers.current {

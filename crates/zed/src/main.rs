@@ -856,6 +856,13 @@ fn main() {
 
         let menus = app_menus(cx);
         cx.set_menus(menus);
+        // VEGA: Tools › Deployment names the active window's default server.
+        cx.set_global(zed_actions::deployment::ReloadMenus(std::rc::Rc::new(
+            |cx| {
+                let menus = app_menus(cx);
+                cx.set_menus(menus);
+            },
+        )));
 
         if let Some(mut crash_handler) = crash_handler {
             let crash_handler2 = block_on(poll_once(&mut crash_handler));

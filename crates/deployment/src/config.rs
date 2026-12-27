@@ -2,6 +2,7 @@
 
 mod model;
 pub mod normalize;
+pub mod phpstorm;
 mod store;
 
 pub use model::*;

@@ -53,6 +53,33 @@ pub(crate) fn entries(engine: &Engine, groups: bool) -> Vec<ServerEntry> {
     entries
 }
 
+/// Id of the "<no default server>" entry of [`default_server_entries`].
+pub(crate) const NO_DEFAULT_SERVER: &str = "";
+
+/// The status bar's default-server list, like PhpStorm's: servers and groups
+/// mapped in this project, then "<no default server>".
+pub(crate) fn default_server_entries(engine: &Engine) -> Vec<ServerEntry> {
+    let mapped: Vec<String> = engine
+        .servers()
+        .into_iter()
+        .map(|resolved| resolved.server)
+        .filter(|server| server.kind == ServerType::Group || !server.mappings.is_empty())
+        .map(|server| server.id)
+        .collect();
+    let mut entries: Vec<ServerEntry> = entries(engine, true)
+        .into_iter()
+        .filter(|entry| mapped.contains(&entry.id))
+        .collect();
+    entries.push(ServerEntry {
+        id: NO_DEFAULT_SERVER.to_string(),
+        name: "<no default server>".to_string(),
+        detail: String::new(),
+        kind: ServerType::InPlace,
+        is_default: false,
+    });
+    entries
+}
+
 /// Entries whose name or host contains every word of `query` (any case).
 pub(crate) fn filter(entries: &[ServerEntry], query: &str) -> Vec<usize> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -69,6 +96,7 @@ pub(crate) fn filter(entries: &[ServerEntry], query: &str) -> Vec<usize> {
 
 pub(crate) struct ServerPicker {
     picker: Entity<Picker<ServerPickerDelegate>>,
+    title: SharedString,
 }
 
 impl ServerPicker {
@@ -82,21 +110,34 @@ impl ServerPicker {
         let matches = (0..entries.len()).collect();
         let delegate = ServerPickerDelegate {
             picker: cx.entity().downgrade(),
-            placeholder: format!("{title} — search servers…").into(),
+            placeholder: "Type to search".into(),
             entries,
             matches,
             selected_index: 0,
             on_pick: Some(Box::new(on_pick)),
         };
-        let picker =
-            cx.new(|cx| Picker::uniform_list(delegate, window, cx).initial_width(rems(30.)));
-        Self { picker }
+        let picker = cx.new(|cx| Picker::uniform_list(delegate, window, cx).embedded());
+        Self {
+            picker,
+            title: title.to_string().into(),
+        }
     }
 }
 
 impl Render for ServerPicker {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        v_flex().child(self.picker.clone())
+    /// PhpStorm's chooser: a bold title ("Choose Server to Upload To") over numbered servers.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .w(rems(22.))
+            .elevation_3(cx)
+            .child(
+                div().px_3().pt_2().pb_1().child(
+                    Label::new(self.title.clone())
+                        .size(LabelSize::Small)
+                        .weight(gpui::FontWeight::SEMIBOLD),
+                ),
+            )
+            .child(self.picker.clone())
     }
 }
 
@@ -176,23 +217,35 @@ impl PickerDelegate for ServerPickerDelegate {
         _: &mut Context<Picker<Self>>,
     ) -> Option<Self::ListItem> {
         let entry = self.entries.get(*self.matches.get(ix)?)?;
-        let (icon, color) = server_type_icon(entry.kind);
+        // PhpStorm numbers the servers ("1. Production").
+        let name = if entry.id == NO_DEFAULT_SERVER {
+            entry.name.clone()
+        } else {
+            format!("{}. {}", ix + 1, entry.name)
+        };
+        let (icon, color) = if entry.id == NO_DEFAULT_SERVER {
+            (IconName::Close, Color::Muted)
+        } else {
+            server_type_icon(entry.kind)
+        };
         Some(
             ListItem::new(ix)
                 .inset(true)
                 .spacing(ListItemSpacing::Sparse)
                 .toggle_state(selected)
                 .start_slot(Icon::new(icon).size(IconSize::Small).color(color))
-                .child(h_flex().gap_2().child(Label::new(entry.name.clone())).when(
-                    entry.is_default,
-                    |row| {
-                        row.child(
-                            Label::new("default")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Success),
-                        )
-                    },
-                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(Label::new(name))
+                        .when(entry.is_default, |row| {
+                            row.child(
+                                Label::new("default")
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Success),
+                            )
+                        }),
+                )
                 .end_slot(
                     Label::new(entry.detail.clone())
                         .size(LabelSize::Small)

@@ -220,6 +220,81 @@ impl ConfigStore {
         self.save_project()
     }
 
+    /// Adds PhpStorm's servers (see [`super::phpstorm`]). Servers are shared,
+    /// as in PhpStorm; one whose name VEGA already has is kept as it is, but
+    /// gets this project's mappings when it has none here. The default server
+    /// and automatic upload are taken only when this project has none yet.
+    /// Returns how many servers were added.
+    pub fn import_phpstorm(&mut self, setup: super::phpstorm::PhpStormSetup) -> Result<usize> {
+        let mut added = 0;
+        let mut ids_by_name: std::collections::HashMap<String, String> = Default::default();
+        for imported in setup.servers {
+            let mut server = imported.server;
+            let existing = self
+                .servers()
+                .into_iter()
+                .find(|known| known.server.name.eq_ignore_ascii_case(&server.name));
+            match existing {
+                Some(known) => {
+                    ids_by_name.insert(server.name.clone(), known.server.id.clone());
+                    if imported.mapped && known.server.mappings.is_empty() {
+                        let id = known.server.id.clone();
+                        if known.shared {
+                            self.project.global_server_data.insert(
+                                id,
+                                ProjectServerData {
+                                    mappings: server.mappings,
+                                    excluded_local: server.excluded_local,
+                                    excluded_remote: server.excluded_remote,
+                                },
+                            );
+                        } else if let Some(project_server) =
+                            self.project.servers.iter_mut().find(|s| s.id == id)
+                        {
+                            project_server.mappings = server.mappings;
+                            project_server.excluded_local = server.excluded_local;
+                            project_server.excluded_remote = server.excluded_remote;
+                        }
+                    }
+                }
+                None => {
+                    server.id = self.new_server_id(&server.name);
+                    ids_by_name.insert(server.name.clone(), server.id.clone());
+                    if imported.mapped {
+                        self.project.global_server_data.insert(
+                            server.id.clone(),
+                            ProjectServerData {
+                                mappings: std::mem::take(&mut server.mappings),
+                                excluded_local: std::mem::take(&mut server.excluded_local),
+                                excluded_remote: std::mem::take(&mut server.excluded_remote),
+                            },
+                        );
+                    }
+                    server.mappings.clear();
+                    server.excluded_local.clear();
+                    server.excluded_remote.clear();
+                    self.global.servers.push(server);
+                    added += 1;
+                }
+            }
+        }
+        if self.project.default_server.is_none()
+            && let Some(id) = setup
+                .default_server
+                .and_then(|name| ids_by_name.get(&name).cloned())
+        {
+            self.project.default_server = Some(id);
+        }
+        if !self.project_exists
+            && let Some(auto_upload) = setup.auto_upload
+        {
+            self.project.options.auto_upload = auto_upload;
+        }
+        self.save_global()?;
+        self.save_project()?;
+        Ok(added)
+    }
+
     /// Generates an unused server id from a display name.
     pub fn new_server_id(&self, name: &str) -> String {
         let base: String = name
@@ -317,5 +392,43 @@ mod tests {
         .unwrap();
         assert_eq!(s.new_server_id("Production"), "production-2");
         assert_eq!(s.new_server_id("Staging (EU)"), "staging--eu");
+    }
+
+    #[test]
+    fn imports_phpstorm_servers_once() {
+        use super::super::phpstorm::{ImportedServer, PhpStormSetup};
+        let (_dir, mut s) = store();
+        let mut prod = Server::new("", "Production", ServerType::Ftp);
+        prod.host = "ftp.example.com".into();
+        prod.mappings = vec![Mapping {
+            local: String::new(),
+            remote: "public_html".into(),
+            web: "/".into(),
+        }];
+        let other = Server::new("", "Other", ServerType::Sftp);
+        let setup = || PhpStormSetup {
+            servers: vec![
+                ImportedServer {
+                    server: prod.clone(),
+                    mapped: true,
+                },
+                ImportedServer {
+                    server: other.clone(),
+                    mapped: false,
+                },
+            ],
+            default_server: Some("Production".into()),
+            auto_upload: Some(AutoUpload::Always),
+        };
+        assert_eq!(s.import_phpstorm(setup()).unwrap(), 2);
+        s.reload();
+        let resolved = s.default_server().unwrap();
+        assert_eq!(resolved.server.name, "Production");
+        assert!(resolved.shared);
+        assert_eq!(resolved.server.mappings[0].remote, "public_html");
+        assert!(s.server("other").unwrap().server.mappings.is_empty());
+        assert_eq!(s.options().auto_upload, AutoUpload::Always);
+        // A second import adds nothing.
+        assert_eq!(s.import_phpstorm(setup()).unwrap(), 0);
     }
 }

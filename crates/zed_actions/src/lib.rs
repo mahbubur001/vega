@@ -1077,6 +1077,12 @@ pub mod deployment {
             ToggleFileTransfers,
             /// Cancels running and queued deployment transfers.
             CancelTransfers,
+            /// Uploads every open file to the default deployment server.
+            UploadAllOpenFilesToDefaultServer,
+            /// Uploads every open file to a server you choose.
+            UploadAllOpenFilesTo,
+            /// Uploads the server copy being edited back to its server.
+            UploadCurrentRemoteFile,
         ]
     );
 
@@ -1093,43 +1099,119 @@ pub mod deployment {
             .is_some_and(|roots| roots.0.iter().any(|root| path.starts_with(root)))
     }
 
+    /// Looks up the name of the default server for a path, so menus can say
+    /// "Upload to Production" the way PhpStorm does. Set by `deployment_ui`.
+    #[derive(Clone)]
+    pub struct DefaultServerName(pub std::rc::Rc<dyn Fn(&Path, &App) -> Option<String>>);
+
+    impl Global for DefaultServerName {}
+
+    /// The default deployment server's name for `path`, if it has one.
+    pub fn default_server_name(path: &Path, cx: &App) -> Option<String> {
+        cx.try_global::<DefaultServerName>()
+            .and_then(|lookup| (lookup.0)(path, cx))
+    }
+
+    /// What the menu bar's Tools › Deployment shows for the active window: the
+    /// default server's name and whether automatic upload is on. Set by
+    /// `deployment_ui`, read when the menus are built.
+    #[derive(Clone, Default, PartialEq)]
+    pub struct MenuState {
+        pub default_server: Option<String>,
+        pub automatic_upload: bool,
+    }
+
+    impl Global for MenuState {}
+
+    pub fn menu_state(cx: &App) -> MenuState {
+        cx.try_global::<MenuState>().cloned().unwrap_or_default()
+    }
+
+    /// Rebuilds the menu bar. Set by the app, which owns the menus.
+    #[derive(Clone)]
+    pub struct ReloadMenus(pub std::rc::Rc<dyn Fn(&mut App)>);
+
+    impl Global for ReloadMenus {}
+
+    /// Stores `state` and rebuilds the menu bar when it changed.
+    pub fn set_menu_state(state: MenuState, cx: &mut App) {
+        if cx.try_global::<MenuState>() == Some(&state) {
+            return;
+        }
+        cx.set_global(state);
+        if let Some(reload) = cx.try_global::<ReloadMenus>().cloned() {
+            (reload.0)(cx);
+        }
+    }
+
+    /// Called by the git panel after a commit succeeds, with the repository's
+    /// folder, for "upload files after commit". Set by `deployment_ui`.
+    #[derive(Clone)]
+    pub struct AfterCommit(pub std::rc::Rc<dyn Fn(PathBuf, &mut App)>);
+
+    impl Global for AfterCommit {}
+
+    pub fn after_commit(work_directory: PathBuf, cx: &mut App) {
+        if let Some(hook) = cx.try_global::<AfterCommit>().cloned() {
+            (hook.0)(work_directory, cx);
+        }
+    }
+
     /// Label of the "Deployment" context submenu (project panel, editor, tab).
     pub const MENU_LABEL: &str = "Deployment";
 
     /// Entries of the "Deployment" context submenu, in order, following
     /// PhpStorm's wording. `None` is a separator. Folders can't be compared,
-    /// so `is_file` leaves that entry out for them.
-    pub fn menu_items(is_file: bool) -> Vec<Option<(&'static str, Box<dyn gpui::Action>)>> {
-        let mut items: Vec<Option<(&'static str, Box<dyn gpui::Action>)>> = vec![
-            Some(("Upload to Default Server", Box::new(UploadToDefaultServer))),
-            Some(("Upload to…", Box::new(UploadTo))),
+    /// so `is_file` leaves that entry out for them. With a default server the
+    /// first entries name it ("Upload to Production").
+    pub fn menu_items(
+        is_file: bool,
+        default_server: Option<&str>,
+    ) -> Vec<Option<(String, Box<dyn gpui::Action>)>> {
+        let named = |with: &str, without: &str| match default_server {
+            Some(name) => format!("{with} {name}"),
+            None => without.to_string(),
+        };
+        let mut items: Vec<Option<(String, Box<dyn gpui::Action>)>> = vec![
             Some((
-                "Download from Default Server",
+                named("Upload to", "Upload to Default Server"),
+                Box::new(UploadToDefaultServer),
+            )),
+            Some(("Upload To…".into(), Box::new(UploadTo))),
+            Some((
+                named("Download from", "Download from Default Server"),
                 Box::new(DownloadFromDefaultServer),
             )),
-            Some(("Download from…", Box::new(DownloadFrom))),
+            Some(("Download From…".into(), Box::new(DownloadFrom))),
             None,
         ];
         if is_file {
             items.push(Some((
-                "Compare with Deployed Version",
+                named(
+                    "Compare with Deployed Version on",
+                    "Compare Local File with Deployed Version",
+                ),
                 Box::new(CompareWithDeployedVersion),
             )));
             items.push(Some((
-                "Compare with Deployed To…",
+                "Compare with Deployed To…".into(),
                 Box::new(CompareWithDeployedTo),
             )));
         }
-        items.push(Some(("Sync with Deployed…", Box::new(SyncWithDeployed))));
         items.push(Some((
-            "Sync with Deployed To…",
+            match default_server {
+                Some(name) => format!("Sync with Deployed to {name}…"),
+                None => "Sync Local Subtree with Deployed".into(),
+            },
+            Box::new(SyncWithDeployed),
+        )));
+        items.push(Some((
+            "Sync with Deployed To…".into(),
             Box::new(SyncWithDeployedTo),
         )));
         if is_file {
-            items.push(Some(("Edit Remote File", Box::new(EditRemoteFile))));
+            items.push(Some(("Edit Remote File".into(), Box::new(EditRemoteFile))));
         }
-        items.push(None);
-        items.push(Some(("Configuration…", Box::new(OpenDeploymentServers))));
         items
     }
 }

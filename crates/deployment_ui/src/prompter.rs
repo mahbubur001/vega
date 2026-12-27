@@ -123,37 +123,50 @@ impl Prompter for WindowPrompter {
         answer
     }
 
+    /// PhpStorm's "Connecting To Remote Host" question, in its words.
     async fn host_key(&self, question: &HostKeyQuestion) -> HostKeyAnswer {
-        let (message, level, answers): (String, Level, &[&str]) = match question.kind {
+        let host = if question.port == 22 {
+            question.host.clone()
+        } else {
+            format!("[{}]:{}", question.host, question.port)
+        };
+        let key = format!(
+            "{} key fingerprint is {}.",
+            question.key_type, question.fingerprint
+        );
+        let (level, detail, answers): (Level, String, &[&str]) = match question.kind {
             HostKeyQuestionKind::Revoked => (
-                format!("The host key of {} has been revoked.", question.host),
                 Level::Error,
+                format!("The host key of '{host}' has been revoked.\n{key}"),
                 &["Cancel"],
             ),
             HostKeyQuestionKind::Changed => (
-                format!(
-                    "The host key of {} has changed. Someone could be intercepting the connection.",
-                    question.host
-                ),
                 Level::Error,
-                &["Trust Once", "Cancel"],
+                format!(
+                    "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nSomeone could be eavesdropping on you right now, or the host key of '{host}' has just been changed.\n{key}\n\nAre you sure you want to continue connecting?"
+                ),
+                &["OK", "Cancel"],
             ),
             HostKeyQuestionKind::Unknown => (
-                format!("{} is not a known host.", question.host),
-                Level::Warning,
-                &["Trust and Remember", "Trust Once", "Cancel"],
+                Level::Info,
+                format!(
+                    "The authenticity of host '{host}' cannot be established.\n{key}\n\nAre you sure you want to continue connecting?"
+                ),
+                &["OK", "Cancel"],
             ),
         };
-        let detail = format!(
-            "{} key fingerprint:\n{}",
-            question.key_type, question.fingerprint
-        );
-        let choice = self.choose(level, message, detail, answers).await;
+        let choice = self
+            .choose(
+                level,
+                "Connecting To Remote Host".to_string(),
+                detail,
+                answers,
+            )
+            .await;
         match (question.kind, choice) {
+            // OK on a new host trusts it for good; on a changed key only this time.
             (HostKeyQuestionKind::Unknown, Some(0)) => HostKeyAnswer::Remember,
-            (HostKeyQuestionKind::Unknown, Some(1)) | (HostKeyQuestionKind::Changed, Some(0)) => {
-                HostKeyAnswer::Once
-            }
+            (HostKeyQuestionKind::Changed, Some(0)) => HostKeyAnswer::Once,
             _ => HostKeyAnswer::Reject,
         }
     }

@@ -158,7 +158,10 @@ pub async fn connect(params: &ConnectParams) -> Result<FtpClient> {
             .peer_addr()
             .map(|a| a.is_ipv6())
             .unwrap_or(false);
-        if feat.contains_key("EPSV") || peer_is_v6 {
+        if !server.passive {
+            // Advanced › Passive mode off: the server connects back to us.
+            ftp.set_mode(Mode::Active);
+        } else if feat.contains_key("EPSV") || peer_is_v6 {
             // EPSV only carries a port; the data connection goes to the control connection's address.
             ftp.set_mode(Mode::ExtendedPassive);
         } else {

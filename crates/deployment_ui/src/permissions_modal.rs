@@ -329,10 +329,12 @@ impl Render for PermissionsModal {
             .child(
                 Modal::new("remote-host-permissions", None)
                     .header(
-                        ModalHeader::new()
-                            .icon(Icon::new(IconName::Lock).color(Color::Muted))
-                            .headline("Change Permissions")
-                            .description(self.title.clone()),
+                        // PhpStorm: "File 'index.php' Permissions".
+                        ModalHeader::new().headline(format!(
+                            "{} '{}' Permissions",
+                            if self.is_dir { "Folder" } else { "File" },
+                            self.title
+                        )),
                     )
                     .section(
                         Section::new().child(

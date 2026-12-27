@@ -38,12 +38,13 @@ use project_panel::ProjectPanel;
 use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::notifications::NotificationId;
-use workspace::{MultiWorkspace, OpenOptions, Toast, Workspace};
+use workspace::{MultiWorkspace, OpenOptions, SaveIntent, Toast, Workspace};
 use zed_actions::deployment::{
     CancelTransfers, CompareWithDeployedTo, CompareWithDeployedVersion, DownloadFrom,
     DownloadFromDefaultServer, EditRemoteFile, OpenDeploymentConfig, OpenDeploymentOptions,
     OpenDeploymentServers, SyncWithDeployed, SyncWithDeployedTo, ToggleAutomaticUpload,
-    ToggleFileTransfers, ToggleRemoteHost, UploadTo, UploadToDefaultServer,
+    ToggleFileTransfers, ToggleRemoteHost, UploadAllOpenFilesTo, UploadAllOpenFilesToDefaultServer,
+    UploadCurrentRemoteFile, UploadTo, UploadToDefaultServer,
 };
 
 use crate::server_picker::ServerPicker;
@@ -80,6 +81,7 @@ const CONFIG_TEMPLATE: &str = r#"{
 struct DeploymentToast;
 
 pub fn init(cx: &mut App) {
+    store::init(cx);
     paste_progress::init(cx);
     clipboard::init(cx);
     cx.observe_new(|workspace: &mut Workspace, window, cx| {
@@ -94,6 +96,23 @@ pub fn init(cx: &mut App) {
         let (prompter, requests) = WindowPrompter::new();
         let store = cx.new(|cx| DeploymentStore::new(project, Arc::new(prompter), cx));
         show_requests(requests, window, cx);
+
+        // The menu bar's Tools › Deployment follows the active window's project.
+        cx.observe_in(&store, window, |_, store, window, cx| {
+            if window.is_window_active() {
+                update_menu_state(&store, cx);
+            }
+        })
+        .detach();
+        cx.observe_window_activation(window, {
+            let store = store.clone();
+            move |_, window, cx| {
+                if window.is_window_active() {
+                    update_menu_state(&store, cx);
+                }
+            }
+        })
+        .detach();
 
         let weak_workspace = cx.weak_entity();
         let indicator =
@@ -189,6 +208,24 @@ fn register_actions(workspace: &mut Workspace, store: Entity<DeploymentStore>) {
     });
     workspace.register_action({
         let store = store.clone();
+        move |workspace, _: &UploadAllOpenFilesToDefaultServer, window, cx| {
+            upload_open_files(workspace, &store, None, window, cx);
+        }
+    });
+    workspace.register_action({
+        let store = store.clone();
+        move |workspace, _: &UploadAllOpenFilesTo, window, cx| {
+            pick_server_for(workspace, &store, Operation::UploadOpenFiles, window, cx);
+        }
+    });
+    workspace.register_action({
+        let store = store.clone();
+        move |workspace, _: &UploadCurrentRemoteFile, window, cx| {
+            upload_current_remote_file(workspace, &store, window, cx);
+        }
+    });
+    workspace.register_action({
+        let store = store.clone();
         move |workspace, _: &EditRemoteFile, window, cx| {
             edit_remote_file(workspace, &store, window, cx);
         }
@@ -227,9 +264,23 @@ fn register_actions(workspace: &mut Workspace, store: Entity<DeploymentStore>) {
     });
 }
 
+fn update_menu_state(store: &Entity<DeploymentStore>, cx: &mut App) {
+    let engine = store.read(cx).engines().into_iter().next();
+    let state = zed_actions::deployment::MenuState {
+        default_server: engine
+            .as_ref()
+            .and_then(|engine| engine.default_server())
+            .map(|server| server.server.name),
+        automatic_upload: engine
+            .is_some_and(|engine| engine.config().options().auto_upload != AutoUpload::Never),
+    };
+    zed_actions::deployment::set_menu_state(state, cx);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
     Upload,
+    UploadOpenFiles,
     Download,
     Compare,
     Sync,
@@ -238,10 +289,10 @@ enum Operation {
 impl Operation {
     fn title(self) -> &'static str {
         match self {
-            Operation::Upload => "Upload to",
-            Operation::Download => "Download from",
-            Operation::Compare => "Compare with",
-            Operation::Sync => "Sync with",
+            Operation::Upload | Operation::UploadOpenFiles => "Choose Server to Upload To",
+            Operation::Download => "Choose Server to Download From",
+            Operation::Compare => "Choose Server to Compare With",
+            Operation::Sync => "Choose Server to Sync With",
         }
     }
 }
@@ -284,8 +335,16 @@ fn pick_server_for(
         return;
     };
     // Groups can receive uploads and downloads, not comparisons.
-    let groups = matches!(operation, Operation::Upload | Operation::Download);
-    let entries = server_picker::entries(&engine, groups);
+    let groups = matches!(
+        operation,
+        Operation::Upload | Operation::UploadOpenFiles | Operation::Download
+    );
+    // Like PhpStorm, the default server has its own menu entry, so it isn't offered here.
+    let default = engine.default_server().map(|server| server.server.id);
+    let entries: Vec<_> = server_picker::entries(&engine, groups)
+        .into_iter()
+        .filter(|entry| Some(&entry.id) != default.as_ref())
+        .collect();
     let store = store.clone();
     let this = cx.weak_entity();
     workspace.toggle_modal(window, cx, move |window, cx| {
@@ -297,6 +356,9 @@ fn pick_server_for(
                     Operation::Sync => {
                         sync_with_deployed(workspace, &store, Some(server_id), window, cx)
                     }
+                    Operation::UploadOpenFiles => {
+                        upload_open_files(workspace, &store, Some(server_id), window, cx)
+                    }
                     _ => {
                         run_on_selection(workspace, &store, operation, Some(server_id), window, cx)
                     }
@@ -307,6 +369,38 @@ fn pick_server_for(
             cx,
         )
     });
+}
+
+/// Upload Current Remote File (⌥⇧Q): saves the server copy being edited, which
+/// uploads it, or uploads it as it is when there's nothing to save.
+pub(crate) fn upload_current_remote_file(
+    workspace: &mut Workspace,
+    store: &Entity<DeploymentStore>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(item) = workspace.active_item(cx) else {
+        return;
+    };
+    let Some(local) = item.project_path(cx).and_then(|project_path| {
+        workspace
+            .project()
+            .read(cx)
+            .absolute_path(&project_path, cx)
+    }) else {
+        return;
+    };
+    let Some(engine) = store.read(cx).engine_for_remote_edit(&local) else {
+        show_message(workspace, "This file isn't a server copy.", cx);
+        return;
+    };
+    if item.is_dirty(cx) {
+        workspace
+            .save_active_item(SaveIntent::Save, window, cx)
+            .detach_and_log_err(cx);
+    } else {
+        Tokio::spawn(cx, async move { engine.on_saved(&local, true).await }).detach();
+    }
 }
 
 /// Opens the default server's copy of the selected file; saving it uploads it back.
@@ -370,8 +464,9 @@ fn toggle_automatic_upload(
     let result = {
         let mut config = engine.config_mut();
         let mut options = config.options().clone();
+        // PhpStorm: ticking Automatic Upload means "Always".
         options.auto_upload = match options.auto_upload {
-            AutoUpload::Never => AutoUpload::OnExplicitSave,
+            AutoUpload::Never => AutoUpload::Always,
             AutoUpload::Always | AutoUpload::OnExplicitSave => AutoUpload::Never,
         };
         let state = options.auto_upload;
@@ -379,7 +474,7 @@ fn toggle_automatic_upload(
     };
     let message = match result {
         Ok(AutoUpload::Never) => "Automatic upload is off.".to_string(),
-        Ok(_) => "Automatic upload is on: saved files go to the default server.".to_string(),
+        Ok(_) => "Automatic upload is on: changed files go to the default server.".to_string(),
         Err(error) => format!("Couldn't change automatic upload: {error}"),
     };
     engine.reload_config();
@@ -397,20 +492,39 @@ fn run_on_selection(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let Some(path) = selected_path(workspace, window, cx) else {
+    let paths = selected_paths(workspace, window, cx);
+    if paths.is_empty() {
         show_message(workspace, "Select a file to deploy.", cx);
         return;
-    };
-    let Some(engine) = store.read(cx).engine_for_path(&path) else {
+    }
+    run_on_paths(workspace, store, operation, server_id, paths, window, cx);
+}
+
+/// Runs `operation` on `paths`; paths outside the first path's project folder
+/// are left out (each folder has its own servers).
+fn run_on_paths(
+    workspace: &mut Workspace,
+    store: &Entity<DeploymentStore>,
+    operation: Operation,
+    server_id: Option<String>,
+    mut paths: Vec<PathBuf>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(engine) = paths
+        .first()
+        .and_then(|path| store.read(cx).engine_for_path(path))
+    else {
         show_message(
             workspace,
-            "This project has no deployment servers. Run \"deployment: open deployment config\" to add one.",
+            "This project has no deployment servers. Use Tools › Deployment › Configuration… to add one.",
             cx,
         );
         return;
     };
+    paths.retain(|path| path.starts_with(engine.root()));
 
-    let task = Tokio::spawn(cx, run(engine, operation, server_id, path));
+    let task = Tokio::spawn(cx, run(engine, operation, server_id, paths));
     cx.spawn_in(window, async move |workspace, cx| {
         let message = match task.await {
             Ok(Ok(Some(message))) => message,
@@ -425,12 +539,48 @@ fn run_on_selection(
     .detach();
 }
 
+/// Paths of every file open in the workspace's editors, for "Upload All Open Files".
+fn open_file_paths(workspace: &Workspace, cx: &App) -> Vec<PathBuf> {
+    let project = workspace.project().read(cx);
+    let mut paths: Vec<PathBuf> = workspace
+        .items(cx)
+        .filter_map(|item| item.project_path(cx))
+        .filter_map(|project_path| project.absolute_path(&project_path, cx))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn upload_open_files(
+    workspace: &mut Workspace,
+    store: &Entity<DeploymentStore>,
+    server_id: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let paths = open_file_paths(workspace, cx);
+    if paths.is_empty() {
+        show_message(workspace, "No files are open.", cx);
+        return;
+    }
+    run_on_paths(
+        workspace,
+        store,
+        Operation::Upload,
+        server_id,
+        paths,
+        window,
+        cx,
+    );
+}
+
 /// Returns a message to show when done, if any.
 async fn run(
     engine: Arc<Engine>,
     operation: Operation,
     server_id: Option<String>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
 ) -> deployment::Result<Option<String>> {
     let server = match &server_id {
         Some(id) => engine
@@ -443,16 +593,19 @@ async fn run(
     .unwrap_or_else(|| "the server".to_string());
     let server_id = server_id.as_deref();
     match operation {
-        Operation::Upload => {
-            let summary = engine.upload(server_id, &[path], true).await?;
+        Operation::Upload | Operation::UploadOpenFiles => {
+            let summary = engine.upload(server_id, &paths, true).await?;
             Ok(Some(summary.describe("Uploaded", &server)))
         }
         Operation::Download => {
-            let summary = engine.download(server_id, &[path]).await?;
+            let summary = engine.download(server_id, &paths).await?;
             Ok(Some(summary.describe("Downloaded", &server)))
         }
-        // The engine opens the diff through the prompter.
-        Operation::Compare => engine.compare(server_id, &path).await.map(|_| None),
+        // The engine opens the diff through the prompter; one file at a time.
+        Operation::Compare => match paths.first() {
+            Some(path) => engine.compare(server_id, path).await.map(|_| None),
+            None => Ok(None),
+        },
         // Sync opens its own view (see `sync_with_deployed`).
         Operation::Sync => Ok(None),
     }
@@ -497,6 +650,20 @@ fn selected_path(workspace: &Workspace, window: &Window, cx: &App) -> Option<Pat
     }
     let project_path = workspace.active_item(cx)?.project_path(cx)?;
     project.absolute_path(&project_path, cx)
+}
+
+/// Every selected project panel entry when the panel has focus, otherwise the
+/// active file.
+fn selected_paths(workspace: &Workspace, window: &Window, cx: &App) -> Vec<PathBuf> {
+    if let Some(panel) = workspace.panel::<ProjectPanel>(cx)
+        && panel.focus_handle(cx).contains_focused(window, cx)
+    {
+        let paths = panel.read(cx).vega_selected_paths(cx);
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
+    selected_path(workspace, window, cx).into_iter().collect()
 }
 
 fn open_config(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {

@@ -252,6 +252,10 @@ pub(crate) struct SyncView {
     shown: [bool; 4],
     filter: Entity<InputField>,
     selected: Option<usize>,
+    /// More rows picked with ⌘-click or ⇧-click; Synchronize Selected and Space act on all of them.
+    marked: std::collections::BTreeSet<usize>,
+    /// Rows taken out with "Exclude from Results" until the next compare.
+    hidden: std::collections::HashSet<usize>,
     /// The diff of the selected file: item index and the view (None while loading).
     diff: Option<(usize, Option<Entity<FileDiffView>>)>,
     diff_message: Option<SharedString>,
@@ -324,6 +328,8 @@ impl SyncView {
             shown: [true, true, false, true],
             filter,
             selected: None,
+            marked: Default::default(),
+            hidden: Default::default(),
             diff: None,
             diff_message: None,
             local_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
@@ -374,7 +380,7 @@ impl SyncView {
                     .iter()
                     .position(|candidate| *candidate == category)
                     .is_some_and(|position| self.shown[position]);
-                shown && matches_filter(&item.rel_path, &filter)
+                shown && !self.hidden.contains(&index) && matches_filter(&item.rel_path, &filter)
             })
             .collect();
     }
@@ -402,6 +408,8 @@ impl SyncView {
                     Ok(Ok((server_id, items))) => {
                         this.server_id = Some(server_id);
                         this.items = items;
+                        this.marked.clear();
+                        this.hidden.clear();
                         this.status = Status::Ready;
                     }
                     Ok(Err(error)) => this.status = Status::Failed(error.to_string().into()),
@@ -615,8 +623,49 @@ impl SyncView {
         }
     }
 
+    /// The selected row plus the marked ones, in table order.
+    fn selection(&self) -> Vec<usize> {
+        let mut rows: Vec<usize> = self.marked.iter().copied().collect();
+        if let Some(index) = self.selected
+            && !rows.contains(&index)
+        {
+            rows.push(index);
+        }
+        rows.sort();
+        rows
+    }
+
+    /// ⌘-click adds or removes a row, ⇧-click picks every row from the selected one.
+    fn click_row(
+        &mut self,
+        index: usize,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if modifiers.platform {
+            if let Some(selected) = self.selected {
+                self.marked.insert(selected);
+            }
+            if !self.marked.remove(&index) {
+                self.marked.insert(index);
+            }
+        } else if modifiers.shift
+            && let (Some(from), Some(to)) = (
+                self.selected_row(),
+                self.visible.iter().position(|i| *i == index),
+            )
+        {
+            let (start, end) = (from.min(to), from.max(to));
+            self.marked = self.visible[start..=end].iter().copied().collect();
+        } else {
+            self.marked.clear();
+        }
+        self.select(Some(index), window, cx);
+    }
+
     fn cycle_selected(&mut self, _: &CycleAction, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.selected {
+        for index in self.selection() {
             self.cycle_action(index, cx);
         }
     }
@@ -627,8 +676,9 @@ impl SyncView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.selected {
-            self.synchronize(Some(vec![index]), window, cx);
+        let rows = self.selection();
+        if !rows.is_empty() {
+            self.synchronize(Some(rows), window, cx);
         }
     }
 
@@ -648,31 +698,75 @@ impl SyncView {
             return;
         };
         let this = cx.weak_entity();
-        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-            for action in allowed_actions(state) {
-                let this = this.clone();
-                let action = *action;
-                let label = match action {
-                    SyncAction::Upload => "Copy to Server  →",
-                    SyncAction::Download => "Copy to Project  ←",
-                    SyncAction::DeleteRemote => "Delete on Server",
-                    SyncAction::DeleteLocal => "Delete in Project",
-                    SyncAction::Skip => "Do Nothing",
-                };
-                menu = menu.entry(label, None, move |_, cx| {
-                    this.update(cx, |view, cx| view.set_action(index, action, cx))
-                        .ok();
-                });
+        let allowed = allowed_actions(state);
+        let has_local = !matches!(state, SyncState::RemoteOnly);
+        let has_remote = !matches!(state, SyncState::LocalOnly);
+        // PhpStorm's row menu (project on the left, server on the right).
+        let set = |this: &WeakEntity<Self>, action: SyncAction| {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                this.update(cx, |view, cx| view.set_action(index, action, cx))
+                    .ok();
             }
-            menu.separator().entry("Synchronize This File", None, {
+        };
+        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+            if allowed.contains(&SyncAction::Upload) {
+                menu = menu.entry("Set Copy to Right", None, set(&this, SyncAction::Upload));
+            }
+            if allowed.contains(&SyncAction::Download) {
+                menu = menu.entry("Set Copy to Left", None, set(&this, SyncAction::Download));
+            }
+            if let Some(delete) = allowed
+                .iter()
+                .find(|action| matches!(action, SyncAction::DeleteLocal | SyncAction::DeleteRemote))
+            {
+                menu = menu.entry("Set Delete", None, set(&this, *delete));
+            }
+            menu = menu
+                .entry("Set Do Nothing", None, set(&this, SyncAction::Skip))
+                .separator()
+                .entry(
+                    "Set Mirror to Right",
+                    None,
+                    set(
+                        &this,
+                        if has_local {
+                            SyncAction::Upload
+                        } else {
+                            SyncAction::DeleteRemote
+                        },
+                    ),
+                )
+                .entry(
+                    "Set Mirror to Left",
+                    None,
+                    set(
+                        &this,
+                        if has_remote {
+                            SyncAction::Download
+                        } else {
+                            SyncAction::DeleteLocal
+                        },
+                    ),
+                )
+                .separator();
+            let hide = {
                 let this = this.clone();
-                move |window, cx| {
+                move |_: &mut Window, cx: &mut App| {
                     this.update(cx, |view, cx| {
-                        view.synchronize(Some(vec![index]), window, cx)
+                        view.set_action(index, SyncAction::Skip, cx);
+                        view.hidden.insert(index);
+                        view.update_visible(cx);
+                        cx.notify();
                     })
                     .ok();
                 }
-            })
+            };
+            menu.entry("Exclude from Results", None, hide).entry(
+                "Set Default",
+                None,
+                set(&this, default_action(state)),
+            )
         });
         window.focus(&menu.focus_handle(cx), cx);
         let subscription = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -933,7 +1027,7 @@ impl SyncView {
                 let index = *self.visible.get(row)?;
                 let item = self.items.get(index)?;
                 let (symbol, symbol_color) = action_symbol(item.state, item.action);
-                let selected = self.selected == Some(index);
+                let selected = self.selected == Some(index) || self.marked.contains(&index);
                 let local_size = item.local.as_ref().map(|local| format_size(local.size));
                 let local_date = item.local.as_ref().map(|local| date(local.mtime));
                 let remote_size = item.remote.as_ref().map(|remote| format_size(remote.size));
@@ -970,10 +1064,12 @@ impl SyncView {
                         .py_0p5()
                         .when(selected, |row| row.bg(cx.theme().colors().element_selected))
                         .hover(|style| style.bg(cx.theme().colors().element_hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            window.focus(&this.focus_handle, cx);
-                            this.select(Some(index), window, cx)
-                        }))
+                        .on_click(
+                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                this.click_row(index, event.modifiers(), window, cx)
+                            }),
+                        )
                         .on_mouse_down(
                             gpui::MouseButton::Right,
                             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -1113,6 +1209,15 @@ impl Render for SyncView {
                 )
                 .flex_1()
                 .track_scroll(&self.scroll_handle),
+            )
+            .child(
+                h_flex().justify_center().py_0p5().child(
+                    Label::new(
+                        "Use Space button or mouse click to change operation for the selected elements. Enter to perform.",
+                    )
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted),
+                ),
             )
             .child(self.render_diff(cx))
             .children(self.context_menu.as_ref().map(|(menu, position, _)| {

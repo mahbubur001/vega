@@ -46,6 +46,12 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
         MenuItem::action("Collab Panel", collab_panel::ToggleFocus),
         MenuItem::action("Terminal Panel", terminal_panel::Toggle),
         MenuItem::action("Debugger Panel", debug_panel::ToggleFocus),
+        // PhpStorm: View › Tool Windows › Remote Host and File Transfer.
+        MenuItem::action("Remote Host", zed_actions::deployment::ToggleRemoteHost),
+        MenuItem::action(
+            "File Transfer",
+            zed_actions::deployment::ToggleFileTransfers,
+        ),
     ];
 
     if !DisableAiSettings::get_global(cx).disable_ai {
@@ -311,55 +317,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                     zed_actions::php::ToggleExternalLibraries,
                 ),
                 MenuItem::separator(),
-                MenuItem::submenu(Menu::new("Deployment").items([
-                    MenuItem::action(
-                        "Upload to Default Server",
-                        zed_actions::deployment::UploadToDefaultServer,
-                    ),
-                    MenuItem::action("Upload to…", zed_actions::deployment::UploadTo),
-                    MenuItem::action(
-                        "Download from Default Server",
-                        zed_actions::deployment::DownloadFromDefaultServer,
-                    ),
-                    MenuItem::action("Download from…", zed_actions::deployment::DownloadFrom),
-                    MenuItem::separator(),
-                    MenuItem::action(
-                        "Compare with Deployed Version",
-                        zed_actions::deployment::CompareWithDeployedVersion,
-                    ),
-                    MenuItem::action(
-                        "Compare with Deployed To…",
-                        zed_actions::deployment::CompareWithDeployedTo,
-                    ),
-                    MenuItem::action(
-                        "Sync with Deployed…",
-                        zed_actions::deployment::SyncWithDeployed,
-                    ),
-                    MenuItem::action(
-                        "Sync with Deployed To…",
-                        zed_actions::deployment::SyncWithDeployedTo,
-                    ),
-                    MenuItem::separator(),
-                    MenuItem::action("Edit Remote File", zed_actions::deployment::EditRemoteFile),
-                    MenuItem::action(
-                        "Browse Remote Host",
-                        zed_actions::deployment::ToggleRemoteHost,
-                    ),
-                    MenuItem::action(
-                        "File Transfers",
-                        zed_actions::deployment::ToggleFileTransfers,
-                    ),
-                    MenuItem::action(
-                        "Automatic Upload",
-                        zed_actions::deployment::ToggleAutomaticUpload,
-                    ),
-                    MenuItem::separator(),
-                    MenuItem::action(
-                        "Configuration…",
-                        zed_actions::deployment::OpenDeploymentServers,
-                    ),
-                    MenuItem::action("Options…", zed_actions::deployment::OpenDeploymentOptions),
-                ])),
+                MenuItem::submenu(deployment_menu(cx)),
             ],
         },
         Menu {
@@ -392,4 +350,51 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             ],
         },
     ]
+}
+
+/// VEGA: Tools › Deployment, entry for entry as in PhpStorm. The default
+/// server's name is in the labels and Automatic Upload is ticked when on.
+fn deployment_menu(cx: &App) -> Menu {
+    use zed_actions::deployment as deploy;
+    let state = deploy::menu_state(cx);
+    let named = |with: &str, without: &str| match &state.default_server {
+        Some(name) => format!("{with} {name}"),
+        None => without.to_string(),
+    };
+    Menu::new("Deployment").items([
+        MenuItem::action(
+            named("Upload to", "Upload to Default Server"),
+            deploy::UploadToDefaultServer,
+        ),
+        MenuItem::action("Upload To…", deploy::UploadTo),
+        MenuItem::action(
+            named("Download from", "Download from Default Server"),
+            deploy::DownloadFromDefaultServer,
+        ),
+        MenuItem::action("Download From…", deploy::DownloadFrom),
+        MenuItem::separator(),
+        MenuItem::action(
+            named(
+                "Compare with Deployed Version on",
+                "Compare Local File with Deployed Version",
+            ),
+            deploy::CompareWithDeployedVersion,
+        ),
+        MenuItem::action("Compare with Deployed To…", deploy::CompareWithDeployedTo),
+        MenuItem::action(
+            match &state.default_server {
+                Some(name) => format!("Sync with Deployed to {name}…"),
+                None => "Sync Local Subtree with Deployed".to_string(),
+            },
+            deploy::SyncWithDeployed,
+        ),
+        MenuItem::action("Sync with Deployed To…", deploy::SyncWithDeployedTo),
+        MenuItem::separator(),
+        MenuItem::action("Configuration…", deploy::OpenDeploymentServers),
+        MenuItem::action("Options…", deploy::OpenDeploymentOptions),
+        MenuItem::action("Automatic Upload", deploy::ToggleAutomaticUpload)
+            .checked(state.automatic_upload),
+        MenuItem::separator(),
+        MenuItem::action("Browse Remote Host", deploy::ToggleRemoteHost),
+    ])
 }

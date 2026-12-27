@@ -86,6 +86,8 @@ actions!(
         CopyPath,
         /// Reloads the open folders.
         Refresh,
+        /// Collapses every folder in the tree.
+        CollapseAll,
         /// Expands the selected folder, or selects its first child when it is already expanded.
         ExpandSelectedEntry,
         /// Collapses the selected folder, or selects its parent folder.
@@ -322,9 +324,14 @@ impl RemoteHostPanel {
                         } else {
                             resolved.server.name.clone()
                         };
+                        // PhpStorm's root row: "Docker FTP (127.0.0.1/home/tester)".
+                        let root = resolved.server.root_path.trim().trim_end_matches('/');
                         let address = match resolved.server.kind {
                             ServerType::Local => resolved.server.root_path.clone(),
-                            _ => resolved.server.host.clone(),
+                            _ if root.is_empty() => resolved.server.host.clone(),
+                            _ => {
+                                format!("{}/{}", resolved.server.host, root.trim_start_matches('/'))
+                            }
                         };
                         ServerChoice {
                             engine: engine.clone(),
@@ -668,7 +675,12 @@ impl RemoteHostPanel {
             return;
         };
         let this = cx.weak_entity();
-        let title = if folder { "New Folder" } else { "New File" };
+        // PhpStorm: "Create File" / "Create Directory".
+        let title = if folder {
+            "Create Directory"
+        } else {
+            "Create File"
+        };
         self.prompt(title.into(), "", window, cx, move |name, window, cx| {
             this.update(cx, |this, cx| {
                 let path = remote_join(&dir, &name);
@@ -1208,7 +1220,7 @@ impl RemoteHostPanel {
         } else {
             (current.unwrap_or(0o644), 0o755)
         };
-        let title = row.path.clone();
+        let title = row.name.clone();
         let this = cx.weak_entity();
         let on_confirm = move |choice: PermissionsChoice, _: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| {
@@ -1441,6 +1453,10 @@ impl RemoteHostPanel {
         }
     }
 
+    fn collapse_all_action(&mut self, _: &CollapseAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.collapse_all(cx);
+    }
+
     fn refresh_action(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
         self.refresh(cx);
     }
@@ -1483,16 +1499,16 @@ impl RemoteHostPanel {
                 let focus = focus_handle.clone();
                 move |menu: ContextMenu| {
                     let focus = focus.clone();
-                    menu.submenu_with_icon("New", IconName::Plus, move |menu, _, _| {
+                    menu.submenu("New", move |menu, _, _| {
                         menu.context(focus.clone())
                             .item(menu_entry(
-                                "File…",
+                                "File",
                                 Some(IconName::File),
                                 Box::new(NewFile),
                                 focus.clone(),
                             ))
                             .item(menu_entry(
-                                "Folder…",
+                                "Directory",
                                 Some(IconName::Folder),
                                 Box::new(NewFolder),
                                 focus.clone(),
@@ -1501,126 +1517,113 @@ impl RemoteHostPanel {
                 }
             };
             let menu = menu.context(focus_handle.clone());
+            // PhpStorm's Remote Host menu, in its order; VEGA's own entries come last.
+            let top = menu
+                .item(entry(
+                    "Upload Here",
+                    Some(IconName::ArrowUp),
+                    Box::new(UploadHere),
+                ))
+                .item(
+                    entry(
+                        "Download from Here",
+                        Some(IconName::Download),
+                        Box::new(DownloadToProject),
+                    )
+                    .disabled(row.is_some() && !mapped),
+                );
             let Some(row) = row else {
-                return new_submenu(menu)
+                // The root folder or the blank area.
+                return new_submenu(top)
                     .item(entry(
-                        "Upload Here…",
-                        Some(IconName::ArrowUp),
-                        Box::new(UploadHere),
+                        "Change Permissions…",
+                        Some(IconName::Lock),
+                        Box::new(ChangePermissions),
                     ))
                     .separator()
+                    .item(entry("Cut", Some(IconName::Scissors), Box::new(Cut)).disabled(true))
+                    .item(entry("Copy", Some(IconName::Copy), Box::new(Copy)))
                     .item(
                         entry("Paste", Some(IconName::Paperclip), Box::new(Paste))
                             .disabled(!can_paste),
                     )
                     .separator()
-                    .item(entry(
-                        "Refresh",
-                        Some(IconName::RotateCw),
-                        Box::new(Refresh),
-                    ));
+                    .item(entry("Copy Absolute Path", None, Box::new(CopyPath)))
+                    .separator()
+                    .item(entry("Refresh", None, Box::new(Refresh)));
             };
-            let menu = menu
-                .when(!row.is_dir, |menu| {
-                    menu.item(entry(
-                        "Edit Remote File",
-                        Some(IconName::Pencil),
-                        Box::new(EditRemoteFile),
-                    ))
-                    .when(mapped, |menu| {
-                        menu.item(entry(
-                            "Edit Local File",
-                            Some(IconName::FileCode),
-                            Box::new(EditLocalFile),
-                        ))
-                        .item(entry(
-                            "Compare with Local Version",
-                            Some(IconName::Diff),
-                            Box::new(CompareWithLocal),
-                        ))
-                    })
-                })
-                .when(row.is_dir && mapped, |menu| {
-                    menu.item(entry(
-                        "Sync with Local…",
-                        Some(IconName::ArrowRightLeft),
-                        Box::new(SyncWithLocal),
-                    ))
-                })
-                .separator()
-                .when(mapped, |menu| {
-                    menu.item(entry(
-                        "Download from Here",
-                        Some(IconName::Download),
-                        Box::new(DownloadToProject),
-                    ))
-                })
-                .item(entry(
-                    "Upload Here…",
-                    Some(IconName::ArrowUp),
-                    Box::new(UploadHere),
-                ))
-                .separator();
-            new_submenu(menu)
+            top.when(row.is_dir, new_submenu)
                 .item(entry(
                     "Change Permissions…",
                     Some(IconName::Lock),
                     Box::new(ChangePermissions),
                 ))
-                .item(entry(
-                    "Rename…",
-                    Some(IconName::CursorIBeam),
-                    Box::new(Rename),
-                ))
-                .item(entry("Delete…", Some(IconName::Trash), Box::new(Delete)))
+                .item(entry("Rename…", None, Box::new(Rename)))
+                .item(entry("Delete…", None, Box::new(Delete)))
                 .separator()
                 .item(entry("Cut", Some(IconName::Scissors), Box::new(Cut)))
                 .item(entry("Copy", Some(IconName::Copy), Box::new(Copy)))
                 .item(
                     entry("Paste", Some(IconName::Paperclip), Box::new(Paste)).disabled(!can_paste),
                 )
-                .item(entry(
-                    "Copy Absolute Path",
-                    Some(IconName::Link),
-                    Box::new(CopyPath),
-                ))
                 .separator()
-                .when(mapped, |menu| {
-                    menu.item(entry(
-                        "Open in Browser",
-                        Some(IconName::ArrowUpRight),
-                        Box::new(OpenInBrowser),
+                .item(
+                    entry(
+                        "Edit Local File",
+                        Some(IconName::FileCode),
+                        Box::new(EditLocalFile),
+                    )
+                    .disabled(!mapped),
+                )
+                .item(
+                    entry(
+                        "Sync With Local…",
+                        Some(IconName::ArrowRightLeft),
+                        Box::new(SyncWithLocal),
+                    )
+                    .disabled(!mapped),
+                )
+                .when(!row.is_dir, |menu| {
+                    menu.item(
+                        entry(
+                            "Compare With Local Version",
+                            Some(IconName::Diff),
+                            Box::new(CompareWithLocal),
+                        )
+                        .disabled(!mapped),
+                    )
+                    .item(entry(
+                        "Edit Remote File",
+                        None,
+                        Box::new(EditRemoteFile),
                     ))
                 })
-                .when(is_sftp, |menu| {
-                    menu.item(entry(
-                        "Start SSH Session Here",
-                        Some(IconName::Terminal),
-                        Box::new(StartSshSession),
-                    ))
-                })
+                .item(entry("Copy Absolute Path", None, Box::new(CopyPath)))
                 .map(|menu| {
                     if explicitly_excluded {
                         menu.item(entry(
-                            "Include Path",
-                            Some(IconName::Eye),
+                            "Remove Path From Excluded",
+                            None,
                             Box::new(ToggleExcluded),
                         ))
                     } else if !excluded {
-                        menu.item(entry(
-                            "Exclude Path",
-                            Some(IconName::EyeOff),
-                            Box::new(ToggleExcluded),
-                        ))
+                        menu.item(entry("Exclude Path", None, Box::new(ToggleExcluded)))
                     } else {
                         menu
                     }
                 })
-                .item(entry(
-                    "Refresh",
-                    Some(IconName::RotateCw),
-                    Box::new(Refresh),
-                ))
+                .separator()
+                .when(mapped, |menu| {
+                    menu.item(entry("Open in Browser", None, Box::new(OpenInBrowser)))
+                })
+                .when(is_sftp, |menu| {
+                    menu.item(entry(
+                        "Start SSH Session in Directory",
+                        Some(IconName::Terminal),
+                        Box::new(StartSshSession),
+                    ))
+                })
+                .item(entry("Refresh", None, Box::new(Refresh)))
         });
         self.show_menu(menu, position, window, cx);
     }
@@ -1643,6 +1646,7 @@ impl RemoteHostPanel {
             .map(|clipboard| clipboard.paths.clone())
             .unwrap_or_default();
         let drop_background = cx.theme().colors().drop_target_background;
+        let mapping_band = cx.theme().status().created.opacity(0.07);
         let options = self.options;
         let now = OffsetDateTime::now_utc().to_offset(self.local_offset);
         let server_kind = self.server().map(|choice| choice.kind);
@@ -1671,20 +1675,16 @@ impl RemoteHostPanel {
                 let item = self.item(&row.path);
                 let excluded = item.is_some_and(|item| item.excluded);
                 let is_symlink = item.is_some_and(|item| item.stat.kind == EntryType::Symlink);
-                let mapped = item.is_some_and(|item| item.local.is_some());
                 let icon = if is_root {
                     server_icon(server_kind)
                 } else if row.is_dir {
-                    FileIcons::get_folder_icon(expanded, Path::new(&row.name), cx)
-                        .map(Icon::from_path)
-                        .unwrap_or_else(|| {
-                            Icon::new(if expanded {
-                                IconName::FolderOpen
-                            } else {
-                                IconName::Folder
-                            })
-                        })
-                        .color(Color::Muted)
+                    // PhpStorm draws every server folder with the same plain folder icon.
+                    Icon::new(if expanded {
+                        IconName::FolderOpen
+                    } else {
+                        IconName::Folder
+                    })
+                    .color(Color::Muted)
                 } else {
                     FileIcons::get_icon(Path::new(&row.name), cx)
                         .map(Icon::from_path)
@@ -1705,30 +1705,21 @@ impl RemoteHostPanel {
                             .color(Color::Muted)
                         })
                 });
-                // A mapping's deployment folder: bold green, green icon, and the
-                // project folder it maps to.
-                let mapping_root = mapped
-                    && options.highlight_mappings
-                    && mapping_roots.contains(&row.path)
-                    && !excluded;
-                let mapped_to = item
-                    .filter(|_| mapping_root)
-                    .and_then(|item| item.local.as_ref())
-                    .and_then(|local| local.file_name())
-                    .map(|name| name.to_string_lossy().into_owned());
+                // PhpStorm puts a mapped folder and everything in it on a faint green band.
+                let in_mapping = options.highlight_mappings
+                    && !excluded
+                    && mapping_roots.iter().any(|root| {
+                        row.path == *root
+                            || row
+                                .path
+                                .starts_with(&format!("{}/", root.trim_end_matches('/')))
+                    });
                 let color = if excluded || cut_paths.contains(&row.path) {
                     Color::Disabled
                 } else if is_symlink && options.highlight_symlinks {
                     Color::Accent
-                } else if mapping_root {
-                    Color::Created
                 } else {
                     Color::Default
-                };
-                let icon = if mapping_root {
-                    icon.color(Color::Created)
-                } else {
-                    icon
                 };
                 let paste_status = choice_for_status.as_ref().and_then(|choice| {
                     paste_progress::remote_row_status(&choice.engine, &choice.id, &row.path, cx)
@@ -1766,61 +1757,32 @@ impl RemoteHostPanel {
                             .gap_1p5()
                             .min_w_0()
                             .child(
-                                Label::new(row.name.clone())
-                                    .color(color)
-                                    .when(mapping_root, |label| {
-                                        label.weight(gpui::FontWeight::SEMIBOLD)
-                                    })
-                                    .truncate(),
+                                Label::new(if is_root && !server_address.is_empty() {
+                                    // PhpStorm: "RT - radiustheme.net (ftp.radiustheme.net)".
+                                    format!("{} ({})", row.name, server_address)
+                                } else {
+                                    row.name.clone()
+                                })
+                                .color(color)
+                                .truncate(),
                             )
-                            .when_some(mapped_to, |row, local| {
-                                row.child(
-                                    div()
-                                        .id("mapped-to")
-                                        .flex_none()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().status().created_background)
-                                        .child(
-                                            Label::new(format!("↔ {local}"))
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Created)
-                                                .single_line(),
-                                        )
-                                        .tooltip(Tooltip::text(
-                                            "Deployment path: mapped to this project folder",
-                                        )),
-                                )
-                            })
-                            .when(is_root, |row| {
-                                row.child(
-                                    Label::new(server_address.clone())
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .single_line(),
-                                )
-                            }),
+                            // Size, date and permissions follow the name, as in PhpStorm.
+                            .children(details.into_iter().map(|(text, color)| {
+                                Label::new(text)
+                                    .size(LabelSize::Small)
+                                    .color(color)
+                                    .single_line()
+                                    .into_any_element()
+                            })),
                     )
                     .when_some(paste_status, |item, status| item.end_slot(status))
-                    .when(loading || !details.is_empty(), |item| {
+                    .when(loading, |item| {
                         item.end_slot(
-                            h_flex()
-                                .gap_2()
-                                .flex_none()
-                                .pr_2()
-                                .children(details.into_iter().map(|(text, _)| {
-                                    Label::new(text)
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Muted)
-                                        .single_line()
-                                }))
-                                .when(loading, |row| {
-                                    row.child(
-                                        Icon::new(IconName::ArrowCircle)
-                                            .size(IconSize::XSmall)
-                                            .color(Color::Muted),
-                                    )
-                                }),
+                            h_flex().pr_2().child(
+                                Icon::new(IconName::ArrowCircle)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            ),
                         )
                     })
                     .on_click(
@@ -1845,6 +1807,7 @@ impl RemoteHostPanel {
                 Some(
                     div()
                         .id(("remote-host-entry", index))
+                        .when(in_mapping, |div| div.bg(mapping_band))
                         .when_some(dragged, |div, dragged| {
                             div.on_drag(dragged, move |_, offset, _, cx| {
                                 cx.new(|_| DraggedRemoteView {
@@ -1946,7 +1909,11 @@ impl RemoteHostPanel {
                     .px_2()
                     .pt_1()
                     .justify_between()
-                    .child(Label::new("Remote Host").weight(gpui::FontWeight::SEMIBOLD))
+                    .child(
+                        Label::new("Remote Host")
+                            .size(LabelSize::Small)
+                            .weight(gpui::FontWeight::SEMIBOLD),
+                    )
                     .child(
                         IconButton::new("remote-host-options", IconName::Ellipsis)
                             .icon_size(IconSize::Small)
@@ -2202,11 +2169,15 @@ fn menu_entry(
 /// Colors like the project panel's menu (`project_panel::vega_menu_icons`):
 /// mostly muted, a few colored, as in PhpStorm.
 fn menu_icon_color(icon: IconName) -> Color {
+    // PhpStorm: blue upload and cut, orange download, teal key and sync, green copy
+    // and local file, red compare.
+    let teal = Color::Custom(gpui::rgb(0x3fb7a9).into());
     match icon {
-        IconName::Scissors | IconName::Diff | IconName::Link | IconName::ArrowUp => Color::Accent,
-        IconName::Paperclip | IconName::FolderAdd | IconName::FolderOpen => Color::Warning,
-        IconName::Trash | IconName::Delete => Color::Error,
-        IconName::Download | IconName::Terminal => Color::Success,
+        IconName::ArrowUp | IconName::Scissors => Color::Accent,
+        IconName::Download => Color::Warning,
+        IconName::Lock | IconName::ArrowRightLeft => teal,
+        IconName::Copy | IconName::FileCode | IconName::Terminal => Color::Success,
+        IconName::Diff | IconName::Trash | IconName::Delete => Color::Error,
         _ => Color::Muted,
     }
 }
@@ -2617,6 +2588,7 @@ impl Render for RemoteHostPanel {
             .on_action(cx.listener(Self::toggle_excluded))
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::refresh_action))
+            .on_action(cx.listener(Self::collapse_all_action))
             .when(!self.servers.is_empty(), |panel| {
                 panel.child(self.render_header(window, cx))
             })
