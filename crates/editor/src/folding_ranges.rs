@@ -62,6 +62,28 @@ impl Editor {
         );
     }
 
+    /// VEGA: fold ranges worked out without a language server (Markdown
+    /// sections). They take the place of indentation folding in this editor,
+    /// like a language server's folding ranges do.
+    pub fn set_computed_folding_ranges(
+        &mut self,
+        buffer_id: BufferId,
+        ranges: Vec<std::ops::Range<text::Anchor>>,
+        cx: &mut Context<Self>,
+    ) {
+        let ranges = ranges
+            .into_iter()
+            .map(|range| project::lsp_store::LspFoldingRange {
+                range,
+                collapsed_text: None,
+            })
+            .collect();
+        self.display_map.update(cx, |display_map, cx| {
+            display_map.set_lsp_folding_ranges(buffer_id, ranges, cx);
+        });
+        cx.notify();
+    }
+
     pub fn document_folding_ranges_enabled(&self, cx: &ui::App) -> bool {
         self.use_document_folding_ranges && self.display_map.read(cx).has_lsp_folding_ranges()
     }

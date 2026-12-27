@@ -11238,6 +11238,7 @@ dependencies = [
  "gpui",
  "language",
  "settings",
+ "text",
  "theme",
  "theme_settings",
 ]

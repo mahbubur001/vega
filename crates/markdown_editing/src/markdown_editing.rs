@@ -1,6 +1,7 @@
 //! VEGA: editing commands for Markdown source: format toggles, links, pasting
 //! a URL over a selection, and moving through table cells.
 
+mod folding;
 mod text_edits;
 
 use std::ops::Range;
@@ -60,6 +61,59 @@ pub fn init(cx: &mut App) {
             move_table_cell(editor, CellDirection::Previous, window, cx)
         });
         register::<InsertTableRow>(editor, &handle, insert_table_row);
+        watch_folds(editor, cx);
+    })
+    .detach();
+}
+
+/// Keeps PhpStorm-style fold ranges (heading sections, code fences, front
+/// matter, table of contents) on a Markdown editor, refreshed after edits.
+fn watch_folds(editor: &mut Editor, cx: &mut Context<Editor>) {
+    let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
+        return;
+    };
+    let pending: std::rc::Rc<std::cell::RefCell<Option<gpui::Task<()>>>> = Default::default();
+    let refresh =
+        move |buffer: &gpui::Entity<language::Buffer>, delay: bool, cx: &mut Context<Editor>| {
+            let is_markdown = buffer
+                .read(cx)
+                .language()
+                .is_some_and(|language| language.name() == "Markdown");
+            if !is_markdown {
+                return;
+            }
+            let buffer = buffer.clone();
+            *pending.borrow_mut() = Some(cx.spawn(async move |editor, cx| {
+                if delay {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(300))
+                        .await;
+                }
+                editor
+                    .update(cx, |editor, cx| {
+                        let snapshot = buffer.read(cx).snapshot();
+                        let ranges = folding::fold_ranges(&snapshot.text())
+                            .into_iter()
+                            .map(|fold| {
+                                snapshot.anchor_after(fold.range.start)
+                                    ..snapshot.anchor_before(fold.range.end)
+                            })
+                            .collect();
+                        editor.set_computed_folding_ranges(snapshot.remote_id(), ranges, cx);
+                    })
+                    .ok();
+            }));
+        };
+    refresh(&buffer, false, cx);
+    cx.subscribe(&buffer, move |_, buffer, event, cx| {
+        if matches!(
+            event,
+            language::BufferEvent::Edited { .. }
+                | language::BufferEvent::LanguageChanged(..)
+                | language::BufferEvent::Reloaded
+        ) {
+            refresh(&buffer, true, cx);
+        }
     })
     .detach();
 }

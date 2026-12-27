@@ -15,6 +15,8 @@ doctest = false
 [dependencies]
 editor.workspace = true
 gpui.workspace = true
+language.workspace = true
+text.workspace = true
 
 [dev-dependencies]
 editor = { workspace = true, features = ["test-support"] }
