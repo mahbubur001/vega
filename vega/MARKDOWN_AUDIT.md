@@ -34,11 +34,11 @@ first, P2 next, P3 later or skip.
 | 6 | **Smart Backspace** in lists (removes the marker, then the indent); Tab/⇧Tab nest whole items | P1 — Built: Backspace after a marker. Tab nesting whole items not built. |
 | 7 | **Increase / Decrease Header Level** | P1 — Built. |
 | 8 | **Table editing**: insert/move/remove column and row, column alignment, reformat table, keep table aligned while typing | P2 — Built 2026-12-27: rows, columns, alignment, reformat (Table button in the strip). Aligning while typing not built. |
-| 9 | **Link & anchor completion**: project file paths, `#header` anchors; ⌘-click to a header | P2 |
+| 9 | **Link & anchor completion**: project file paths, `#header` anchors; ⌘-click to a header | P2 — Built 2026-12-27: files and folders one level at a time, `#header` and `file.md#header`, ⌘-click / Go to Definition on a header link. Completing reference labels (`[text][label]`) not built. |
 | 10 | **Inspections**: unresolved file / header links, links with spaces, incorrectly numbered list items, table borders, unescaped `\|` in code spans | P2 |
 | 11 | **Insert Image** dialog ⌘U (path, width, height, convert to HTML, alt/title); drag-and-drop files/images as links | P2 — Partly: Insert Image ⌘U picks a file and links it (no dialog with width/height); drag-and-drop not built. |
 | 12 | **Rename header** updates its anchors; renaming/moving files updates links | P2 |
-| 13 | **Toggle comment** writes `[//]: # (text)` | P2 |
+| 13 | **Toggle comment** writes `[//]: # (text)` | Skip: ⌘/ writes `<!-- text -->`, which hides text anywhere; PhpStorm's form shows up as text when it directly follows a paragraph line. |
 | 14 | **Run commands** from shell fences (gutter Run, preview run icons with confirmation) | P2 — Partly: the editor already shows a Run arrow next to shell fences (from upstream); what it runs was not checked. Preview icons not built. |
 | 15 | **Math** `$…$` / `$$…$$` (MathJax) | P3 (needs a renderer; M6 "wait for upstream") |
 | 16 | **Export** to HTML / PDF / Word, Import Word (Pandoc) | P3 |

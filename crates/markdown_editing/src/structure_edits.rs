@@ -63,13 +63,27 @@ pub(crate) fn heading_anchor(title: &str) -> String {
         .collect()
 }
 
-/// The `<!-- TOC -->` block PhpStorm generates: one `* [Title](#anchor)` line
-/// per heading, nested two spaces per level.
-pub(crate) fn table_of_contents(text: &str) -> String {
+pub(crate) struct Heading {
+    pub level: usize,
+    pub title: String,
+    /// What a link to it says after `#`; repeated titles are numbered.
+    pub anchor: String,
+    /// The offset of its line.
+    pub start: usize,
+}
+
+/// The headings of a file, without those in code fences or in a generated
+/// table of contents.
+pub(crate) fn headings(text: &str) -> Vec<Heading> {
     let mut headings = Vec::new();
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
     let mut in_fence: Option<(char, usize)> = None;
     let mut in_toc = false;
-    for line in text.lines() {
+    let mut next_start = 0;
+    for line in text.split_inclusive('\n') {
+        let start = next_start;
+        next_start += line.len();
+        let line = line.trim_end_matches(['\n', '\r']);
         if let Some((ch, count)) = in_fence {
             if fence(line).is_some_and(|(c, n)| c == ch && n >= count) {
                 in_fence = None;
@@ -87,28 +101,51 @@ pub(crate) fn table_of_contents(text: &str) -> String {
         if in_toc {
             continue;
         }
-        if let Some(level) = heading_level(line) {
-            let title = line
-                .trim_start()
-                .trim_start_matches('#')
-                .trim()
-                .trim_end_matches('#')
-                .trim();
-            if !title.is_empty() {
-                headings.push((level, title.to_string()));
-            }
+        let Some(level) = heading_level(line) else {
+            continue;
+        };
+        let title = line
+            .trim_start()
+            .trim_start_matches('#')
+            .trim()
+            .trim_end_matches('#')
+            .trim();
+        if title.is_empty() {
+            continue;
         }
-    }
-    let top = headings.iter().map(|(level, _)| *level).min().unwrap_or(1);
-    let mut toc = String::from("<!-- TOC -->\n");
-    let mut seen: std::collections::HashMap<String, usize> = Default::default();
-    for (level, title) in headings {
-        let mut anchor = heading_anchor(&title);
+        let mut anchor = heading_anchor(title);
         let count = seen.entry(anchor.clone()).or_insert(0);
         if *count > 0 {
             anchor = format!("{anchor}-{count}");
         }
         *count += 1;
+        headings.push(Heading {
+            level,
+            title: title.to_string(),
+            anchor,
+            start,
+        });
+    }
+    headings
+}
+
+/// The `<!-- TOC -->` block PhpStorm generates: one `* [Title](#anchor)` line
+/// per heading, nested two spaces per level.
+pub(crate) fn table_of_contents(text: &str) -> String {
+    let headings = headings(text);
+    let top = headings
+        .iter()
+        .map(|heading| heading.level)
+        .min()
+        .unwrap_or(1);
+    let mut toc = String::from("<!-- TOC -->\n");
+    for Heading {
+        level,
+        title,
+        anchor,
+        ..
+    } in headings
+    {
         toc.push_str(&"  ".repeat(level - top));
         toc.push_str(&format!("* [{title}](#{anchor})\n"));
     }

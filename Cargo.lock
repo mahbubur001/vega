@@ -11234,17 +11234,28 @@ dependencies = [
 name = "markdown_editing"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clock",
+ "collections",
  "editor",
+ "fs",
+ "futures 0.3.34",
+ "fuzzy",
  "gpui",
  "language",
+ "lsp",
+ "project",
  "schemars 1.0.4",
  "serde",
+ "serde_json",
  "settings",
  "text",
  "theme",
  "theme_settings",
  "ui",
  "unicode-width 0.2.3",
+ "urlencoding",
+ "util",
  "workspace",
 ]
 
