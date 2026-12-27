@@ -6,7 +6,7 @@ use std::ops::Range;
 use crate::folding::{fence, heading_level, is_toc_marker};
 use crate::text_edits::Replacement;
 
-fn line_range(text: &str, offset: usize) -> Range<usize> {
+pub(crate) fn line_range(text: &str, offset: usize) -> Range<usize> {
     let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     let end = text[offset..].find('\n').map_or(text.len(), |i| offset + i);
     start..end

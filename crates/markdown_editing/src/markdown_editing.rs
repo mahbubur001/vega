@@ -2,6 +2,8 @@
 //! a URL over a selection, and moving through table cells.
 
 mod folding;
+mod formatting_strip;
+mod line_edits;
 mod structure_edits;
 mod text_edits;
 
@@ -9,7 +11,10 @@ use std::ops::Range;
 
 use editor::{Editor, MultiBufferOffset, SelectionEffects};
 use gpui::{Action, App, Context, Focusable as _, WeakEntity, Window, actions};
+use line_edits::ListKind;
 use text_edits::{CellDirection, InlineStyle, Replacement};
+
+pub use formatting_strip::MarkdownFormattingToolbar;
 
 actions!(
     markdown_editing,
@@ -24,6 +29,14 @@ actions!(
         ToggleCode,
         /// Turns the selection into a link.
         InsertLink,
+        /// Turns the link under the cursor back into plain text.
+        RemoveLink,
+        /// Makes the selected lines a bulleted list, or removes the bullets.
+        ToggleUnorderedList,
+        /// Makes the selected lines a numbered list, or removes the numbers.
+        ToggleOrderedList,
+        /// Makes the selected lines a checklist, or removes the boxes.
+        ToggleCheckmarkList,
         /// Pastes; a URL pasted over selected text becomes a link on that text.
         Paste,
         /// Moves to the next cell of the table under the cursor.
@@ -81,6 +94,16 @@ pub fn init(cx: &mut App) {
             toggle_inline_style(editor, InlineStyle::Code, window, cx)
         });
         register::<InsertLink>(editor, &handle, insert_link);
+        register::<RemoveLink>(editor, &handle, remove_link);
+        register::<ToggleUnorderedList>(editor, &handle, |editor, window, cx| {
+            change_list(editor, ListKind::Unordered, window, cx)
+        });
+        register::<ToggleOrderedList>(editor, &handle, |editor, window, cx| {
+            change_list(editor, ListKind::Ordered, window, cx)
+        });
+        register::<ToggleCheckmarkList>(editor, &handle, |editor, window, cx| {
+            change_list(editor, ListKind::Checkmark, window, cx)
+        });
         register::<Paste>(editor, &handle, paste);
         register::<NextTableCell>(editor, &handle, |editor, window, cx| {
             move_table_cell(editor, CellDirection::Next, window, cx)
@@ -272,6 +295,59 @@ fn insert_link(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor
     true
 }
 
+fn remove_link(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let replacements: Vec<_> = markdown
+        .selections
+        .iter()
+        .filter_map(|selection| line_edits::remove_link(&markdown.text, selection.clone()))
+        .collect();
+    if !replacements.is_empty() {
+        apply(editor, replacements, window, cx);
+    }
+    true
+}
+
+fn change_list(
+    editor: &mut Editor,
+    kind: ListKind,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let replacements = markdown
+        .selections
+        .iter()
+        .map(|selection| line_edits::change_list(&markdown.text, selection.clone(), kind))
+        .collect();
+    apply(editor, replacements, window, cx);
+    true
+}
+
+/// PhpStorm's "Set Header Style"; level 0 is normal text.
+fn set_header_level(
+    editor: &mut Editor,
+    level: usize,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return;
+    };
+    let replacements = markdown
+        .selections
+        .iter()
+        .map(|selection| {
+            line_edits::set_selection_heading_level(&markdown.text, selection.clone(), level)
+        })
+        .collect();
+    apply(editor, replacements, window, cx);
+}
+
 fn paste(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
     let Some(markdown) = markdown_text(editor, cx) else {
         return false;
@@ -442,6 +518,31 @@ mod tests {
             })
             .unwrap();
         assert_eq!(test.text(cx), "some words here");
+    }
+
+    #[gpui::test]
+    fn strip_commands_edit_the_line_under_the_cursor(cx: &mut TestAppContext) {
+        let test = markdown_editor("- one\n- two\n\nsee [docs](url)", "Markdown", cx);
+        test.select(3..3, cx);
+        assert!(test.run(
+            |editor, window, cx| change_list(editor, ListKind::Ordered, window, cx),
+            cx
+        ));
+        assert_eq!(test.text(cx), "1. one\n2. two\n\nsee [docs](url)");
+        assert_eq!(test.selection(cx), 4..4);
+
+        test.select(22..22, cx);
+        assert!(test.run(remove_link, cx));
+        assert_eq!(test.text(cx), "1. one\n2. two\n\nsee docs");
+
+        test.run(
+            |editor, window, cx| {
+                set_header_level(editor, 2, window, cx);
+                true
+            },
+            cx,
+        );
+        assert_eq!(test.text(cx), "1. one\n2. two\n\n## see docs");
     }
 
     #[gpui::test]

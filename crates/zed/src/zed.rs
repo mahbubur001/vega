@@ -1498,6 +1498,9 @@ fn initialize_pane(
                 cx.new(|cx| markdown_layout::MarkdownLayoutToolbar::new(workspace, cx));
             toolbar.add_item(markdown_layout_toolbar.clone(), window, cx);
             markdown_layout_buttons = Some(markdown_layout_toolbar);
+            let markdown_formatting_toolbar =
+                cx.new(markdown_editing::MarkdownFormattingToolbar::new);
+            toolbar.add_item(markdown_formatting_toolbar, window, cx);
             let diagnostic_editor_controls = cx.new(|_| diagnostics::ToolbarControls::new());
             toolbar.add_item(diagnostic_editor_controls, window, cx);
             let project_search_bar = cx.new(|_| ProjectSearchBar::new());

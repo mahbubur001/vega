@@ -153,6 +153,12 @@ pub(crate) fn toggle_inline_style(
     }
 }
 
+/// Whether the selection has the style, so that toggling would remove it.
+pub(crate) fn is_inline_styled(text: &str, selection: Range<usize>, style: InlineStyle) -> bool {
+    let toggled = toggle_inline_style(text, selection, style);
+    toggled.text.len() < toggled.range.len()
+}
+
 pub(crate) fn is_url(text: &str) -> bool {
     ["http://", "https://"].iter().any(|scheme| {
         text.strip_prefix(scheme)

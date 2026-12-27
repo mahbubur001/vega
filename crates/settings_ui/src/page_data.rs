@@ -11245,7 +11245,7 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
         ]
     }
 
-    fn global_only_miscellaneous_sub_section() -> [SettingsPageItem; 7] {
+    fn global_only_miscellaneous_sub_section() -> [SettingsPageItem; 8] {
         [
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Image Viewer",
@@ -11307,6 +11307,29 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
                             .markdown_preview
                             .get_or_insert_default()
                             .default_layout = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Markdown Formatting Toolbar",
+                description: "Whether to show the strip of formatting buttons above Markdown editors.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("markdown_preview.formatting_toolbar"),
+                    pick: |settings_content| {
+                        settings_content
+                            .markdown_preview
+                            .as_ref()?
+                            .formatting_toolbar
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .markdown_preview
+                            .get_or_insert_default()
+                            .formatting_toolbar = value;
                     },
                 }),
                 metadata: None,

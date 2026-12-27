@@ -27,7 +27,7 @@ first, P2 next, P3 later or skip.
 | # | PhpStorm | Priority |
 |---|---|---|
 | 1 | Default layout is **Editor and Preview** (VEGA: editor only) | P1 (owner's decision; one setting) |
-| 2 | **Floating toolbar** on selection: Set Header Style (Normal, Title, Subtitle, H1–H6), Bold, Italic, Strikethrough, Code, Create Link / Remove Link, Create Or Change List (Unordered, Ordered, Checkmark) | P1 |
+| 2 | **Floating toolbar** on selection: Set Header Style (Normal, Title, Subtitle, H1–H6), Bold, Italic, Strikethrough, Code, Create Link / Remove Link, Create Or Change List (Unordered, Ordered, Checkmark) | P1 — Built 2026-12-27 as a fixed strip above the editor (owner chose option a), not a floating toolbar. |
 | 3 | **Insert…** popup ⌘N: Link, Table (rows × columns picker), Image, Table Of Contents | P1 — Built 2026-12-27: Insert… ⌘N (Link, Table › sizes, Image…, Table Of Contents). Table size grid picker not built. |
 | 4 | **Generate / Update Table Of Contents** (`<!-- TOC -->` block) + "Outdated table of contents" check | P1 — Built: Generate/Update TOC. Outdated-TOC warning not built. |
 | 5 | **Folding** by header section, lists, block quotes, tables, code fences, front matter, TOC, link URLs (defaults: links, front matter, TOC collapsed) | P1 — Built: sections, code fences, front matter, TOC (no auto-collapse on open yet; lists, quotes, tables not folded). |

@@ -1566,6 +1566,11 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: true
     pub scroll_editor_with_preview: Option<bool>,
+    /// VEGA: whether to show the strip of formatting buttons above Markdown
+    /// editors.
+    ///
+    /// Default: true
+    pub formatting_toolbar: Option<bool>,
     /// Whether to limit the width of the rendered markdown content. When
     /// enabled, content is constrained to `max_width` and centered
     /// horizontally within the preview pane, for optimal readability.

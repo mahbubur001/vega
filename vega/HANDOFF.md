@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget, Markdown formatting strip). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed, except one line in `crates/auto_update/Cargo.toml` (a `client` test-support dev-dependency) that was already there uncommitted; the owner decides._
 
 ## How the owner wants to work
 
@@ -22,7 +22,7 @@ _Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpS
 
 ## Where things stand
 
-**PhpStorm title bar, left side (2026-12-27, evening; in progress):** the owner asked for PhpStorm's Project widget and VCS widget "with all functionality". PhpStorm 2026.2.3 was researched from its jars and bundles (labels, popup sections, initials algorithm, 9-colour palette). Built:
+**PhpStorm title bar, left side (2026-12-27):** the owner asked for PhpStorm's Project widget and VCS widget "with all functionality". PhpStorm 2026.2.3 was researched from its jars and bundles (labels, popup sections, initials algorithm, 9-colour palette). Built:
 - New crate `crates/vega_project_popup` (seam: a few lines in `title_bar.rs` `render_project_name` and the left group in `render`).
   - Widget: a rounded square with the project's initials on its colour gradient (or `.idea/icon_dark.svg|png`, `icon.svg|png`, like PhpStorm), name, ⌄, tooltip = path.
   - Popup: "Open…", "Clone Repository…", then "Open Projects" (every window) and "Recent Projects", each row with icon, path and branch (read from `.git/HEAD`). Typing filters (speed search: the field only appears once you type). ⇧/⌘-Enter flips new window vs this window.
@@ -31,8 +31,13 @@ _Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpS
   - "Version Control" button with "Create Git Repository…" when the project has no repo.
 - Branch button (`render_worktree_and_branch`): blue ↓ / green ↑ arrow icons instead of "↓3 ↑1" counts, tooltip "Git Branch: main" plus "N incoming/outgoing commits", detached HEAD shows the 8-char hash (was "Create Branch"), "Merging main" with a warning icon during a merge, names over 80 chars shortened in the middle.
 - Seen on screen: the "VT" icon, name and branch button look right.
-- **Open bug:** the project-colour gradient behind the left of the title bar does not show with the real colour (Ocean `#1D4744` on the dark bar). The layer is placed right: solid red and red→blue/red→transparent gradients all show. So the problem is in the colour/tint, not in the layout. Start there: compare the bar colour with the tint, maybe use the avatar start colour at ~30–40% alpha. Code: `looks::toolbar_gradient`.
-- **Not yet checked on screen:** the popup, the right-click menu, the Version Control button.
+- Gradient fixed: PhpStorm's fixed toolbar tints are as dark as the Gruvbox bar, so they couldn't be seen; the tint is now the avatar colour at 40% (22% on light themes). It is drawn by `PlatformTitleBar::set_backdrop`, from the window's left edge, under the traffic lights (the bar clips its children, so a child can't reach there).
+- Popup fixed: the current window's projects were missing from "Open Projects" (a window can't be read through its handle while it is being updated; it now goes through `window.root()`).
+- Seen on screen: gradient, Project popup with both sections, branch button and its popup, Version Control button and its menu. **Not seen yet:** the right-click menu (Change Project Color, custom icon, Show Project Gradient) and a side-by-side with PhpStorm.
+- `cargo test -p vega_project_popup` doesn't compile: `recent_projects` doesn't handle `RemoteConnectionOptions::Mock`, which its test features switch on.
+
+**Markdown formatting strip (2026-12-27):** above every editable Markdown editor: Header Style (Normal, Title, Subtitle, Heading 3–6), Bold, Italic, Strikethrough, Code, Create/Remove Link, Create Or Change List (Unordered, Ordered, Checkmark). Buttons light up for what the cursor or selection already is. New actions `markdown_editing::RemoveLink`, `ToggleUnorderedList`, `ToggleOrderedList`, `ToggleCheckmarkList` (no default keys). Setting `markdown_preview.formatting_toolbar` (default true, also in the Settings window). Code: `crates/markdown_editing/src/formatting_strip.rs` (UI) and `line_edits.rs` (text edits). With only a cursor the whole list at that level changes; nested lines stay nested. Header style, lists, Link and the menus were seen working on screen; the other buttons call the commands that were already there.
+- Known limit: Bold, Italic, Strikethrough and Code light up only when the styled text is selected (or the cursor is in an empty pair), not when the cursor is merely inside it.
 
 **Reload Window (2026-12-27):** Window › Reload Window (`workspace::ReloadWindow`, `crates/workspace/src/vega_reload.rs`) rebuilds the window on the same project, like VS Code's. Running terminals are parked and picked up again (`crates/terminal_view/src/vega_reload.rs`), then extensions are reloaded and language servers restarted. Verified on screen: the shell process survived and its scrollback came back.
 
@@ -164,9 +169,8 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 ## Next tasks, in order
 
 **Start here next session (2026-12-27):**
-1. Fix the title bar gradient colour (see "PhpStorm title bar" above). Then check the Project popup, its right-click menu and the branch button on screen, comparing with PhpStorm on `~/dev/vega-deploy-test`.
-2. Markdown formatting strip above Markdown editors (approved, option a): Header Style popup, Bold, Italic, Strikethrough, Code, Link/Remove Link, List popup.
-3. Check the Markdown features on screen (folding, ⌘N, ⌘U, TOC, header levels, Backspace, default split layout), then the P2 gaps in `MARKDOWN_AUDIT.md`.
+1. Title bar leftovers on screen: right-click menu, comparison with PhpStorm. `~/dev/vega-deploy-test` no longer exists; use any project.
+2. Check the Markdown features on screen (folding, ⌘N, ⌘U, TOC, header levels, Backspace), then the P2 gaps in `MARKDOWN_AUDIT.md`.
 
 **Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
 1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.
