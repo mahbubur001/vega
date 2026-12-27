@@ -28,15 +28,15 @@ first, P2 next, P3 later or skip.
 |---|---|---|
 | 1 | Default layout is **Editor and Preview** (VEGA: editor only) | P1 (owner's decision; one setting) |
 | 2 | **Floating toolbar** on selection: Set Header Style (Normal, Title, Subtitle, H1–H6), Bold, Italic, Strikethrough, Code, Create Link / Remove Link, Create Or Change List (Unordered, Ordered, Checkmark) | P1 |
-| 3 | **Insert…** popup ⌘N: Link, Table (rows × columns picker), Image, Table Of Contents | P1 |
-| 4 | **Generate / Update Table Of Contents** (`<!-- TOC -->` block) + "Outdated table of contents" check | P1 |
-| 5 | **Folding** by header section, lists, block quotes, tables, code fences, front matter, TOC, link URLs (defaults: links, front matter, TOC collapsed) | P1 |
-| 6 | **Smart Backspace** in lists (removes the marker, then the indent); Tab/⇧Tab nest whole items | P1 |
-| 7 | **Increase / Decrease Header Level** | P1 |
+| 3 | **Insert…** popup ⌘N: Link, Table (rows × columns picker), Image, Table Of Contents | P1 — Built 2026-12-27: Insert… ⌘N (Link, Table › sizes, Image…, Table Of Contents). Table size grid picker not built. |
+| 4 | **Generate / Update Table Of Contents** (`<!-- TOC -->` block) + "Outdated table of contents" check | P1 — Built: Generate/Update TOC. Outdated-TOC warning not built. |
+| 5 | **Folding** by header section, lists, block quotes, tables, code fences, front matter, TOC, link URLs (defaults: links, front matter, TOC collapsed) | P1 — Built: sections, code fences, front matter, TOC (no auto-collapse on open yet; lists, quotes, tables not folded). |
+| 6 | **Smart Backspace** in lists (removes the marker, then the indent); Tab/⇧Tab nest whole items | P1 — Built: Backspace after a marker. Tab nesting whole items not built. |
+| 7 | **Increase / Decrease Header Level** | P1 — Built. |
 | 8 | **Table editing**: insert/move/remove column and row, column alignment, reformat table, keep table aligned while typing | P2 |
 | 9 | **Link & anchor completion**: project file paths, `#header` anchors; ⌘-click to a header | P2 |
 | 10 | **Inspections**: unresolved file / header links, links with spaces, incorrectly numbered list items, table borders, unescaped `\|` in code spans | P2 |
-| 11 | **Insert Image** dialog ⌘U (path, width, height, convert to HTML, alt/title); drag-and-drop files/images as links | P2 |
+| 11 | **Insert Image** dialog ⌘U (path, width, height, convert to HTML, alt/title); drag-and-drop files/images as links | P2 — Partly: Insert Image ⌘U picks a file and links it (no dialog with width/height); drag-and-drop not built. |
 | 12 | **Rename header** updates its anchors; renaming/moving files updates links | P2 |
 | 13 | **Toggle comment** writes `[//]: # (text)` | P2 |
 | 14 | **Run commands** from shell fences (gutter Run, preview run icons with confirmation) | P2 |
