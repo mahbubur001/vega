@@ -1419,6 +1419,14 @@
     },
   },
   {
+    "context": "(VegaCommitMessage || VegaInteractiveRebase) > Editor",
+    "bindings": {
+      "escape": "menu::Cancel",
+      "enter": "editor::Newline",
+      "ctrl-enter": "menu::Confirm",
+    },
+  },
+  {
     "context": "ConfigureContextServerModal > Editor",
     "bindings": {
       "escape": "menu::Cancel",
@@ -1710,6 +1718,8 @@
   {
     "context": "GitGraph",
     "bindings": {
+      "shift-up": "git_log::SelectPreviousToo",
+      "shift-down": "git_log::SelectNextToo",
       "tab": "git_graph::FocusNextTabStop",
       "shift-tab": "git_graph::FocusPreviousTabStop",
     },

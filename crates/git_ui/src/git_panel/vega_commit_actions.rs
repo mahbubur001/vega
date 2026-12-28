@@ -607,7 +607,7 @@ impl GitPanel {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let commits = commands::unpushed_commits(&directory).await;
+            let commits = commands::unpushed_commits(&directory, MAX_AMEND_TARGETS).await;
             this.update_in(cx, |this, window, cx| {
                 let commits = match commits {
                     Ok(commits) => commits,
@@ -668,6 +668,165 @@ impl GitPanel {
         cx.notify();
     }
 
+    /// The Git Log's commands work on the repository it shows, which is this
+    /// window's one except in the History tab of another repository's file.
+    fn vega_shows(&mut self, repository: &Entity<Repository>, cx: &mut Context<Self>) -> bool {
+        let is_shown = self.active_repository.as_ref() == Some(repository);
+        if !is_shown {
+            self.show_error_toast(
+                "change commits",
+                anyhow::anyhow!(
+                    "The Commit window shows another repository; choose this one first"
+                ),
+                cx,
+            );
+        }
+        is_shown
+    }
+
+    /// Undo Commit in the Git Log, once confirmed.
+    pub(crate) fn vega_undo_commit(
+        &mut self,
+        repository: &Entity<Repository>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vega_shows(repository, cx) {
+            self.uncommit(window, cx);
+        }
+    }
+
+    /// Squash Into in the Git Log: the next commit goes into `commit`.
+    pub(crate) fn vega_squash_into(
+        &mut self,
+        repository: &Entity<Repository>,
+        commit: UnpushedCommit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.vega_shows(repository, cx) {
+            return;
+        }
+        let head = self.head_commit(cx).map(|commit| commit.sha.to_string());
+        if head.as_ref() == Some(&commit.sha) {
+            self.set_amend_pending(false, cx);
+            self.toggle_amend_pending(cx);
+        } else {
+            self.vega_amend_older_commit(commit, cx);
+        }
+        if self.commit_editor_layout.is_collapsed() {
+            self.toggle_commit_editor(&ToggleCommitEditor, window, cx);
+        }
+        self.commit_editor.focus_handle(cx).focus(window, cx);
+    }
+
+    /// Push All up to Here: the unpushed commits from the oldest to `sha`.
+    pub(crate) fn vega_push_up_to(
+        &mut self,
+        repository: &Entity<Repository>,
+        sha: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_push_and_pull(cx) || !self.vega_shows(repository, cx) {
+            return;
+        }
+        let (Some(directory), Some(branch)) = (
+            self.vega_local_directory(cx),
+            repository.read(cx).branch.clone(),
+        ) else {
+            return;
+        };
+        let repository = repository.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outgoing = commands::outgoing(&directory, &sha).await?;
+            if outgoing.commits.is_empty() {
+                this.update(cx, |this, cx| {
+                    this.show_error_toast(
+                        "push",
+                        anyhow::anyhow!("These commits are already pushed"),
+                        cx,
+                    )
+                })?;
+                return anyhow::Ok(());
+            }
+            let (question, detail) = push_question(branch.name(), &outgoing, false);
+            let answer = cx.update(|window, cx| {
+                window.prompt(
+                    PromptLevel::Info,
+                    &question,
+                    Some(&detail),
+                    &["Push", "Cancel"],
+                    cx,
+                )
+            })?;
+            if answer.await != Ok(0) {
+                return Ok(());
+            }
+            if !this.update(cx, |this, cx| {
+                this.start_remote_operation(RemoteOperationKind::Push, cx)
+            })? {
+                return Ok(());
+            }
+            let _clear_pending_remote_operation = cx.on_drop(&this, |this, cx| {
+                this.clear_remote_operation(cx);
+            });
+            let upstream = branch
+                .upstream
+                .as_ref()
+                .filter(|upstream| matches!(upstream.tracking, UpstreamTracking::Tracked(_)));
+            let tracked = upstream.and_then(|upstream| {
+                Some((
+                    upstream.remote_name()?.to_string(),
+                    upstream.branch_name()?.to_string(),
+                ))
+            });
+            let (remote, remote_branch) = match tracked {
+                Some((remote, name)) => (
+                    Remote {
+                        name: remote.into(),
+                    },
+                    name,
+                ),
+                None => {
+                    let remote = this
+                        .update_in(cx, |this, window, cx| {
+                            this.get_remote(false, true, window, cx)
+                        })?
+                        .await;
+                    match remote {
+                        Ok(Some(remote)) => (remote, branch.name().to_string()),
+                        Ok(None) => return Ok(()),
+                        Err(error) => {
+                            this.update(cx, |this, cx| this.show_error_toast("push", error, cx))?;
+                            return Ok(());
+                        }
+                    }
+                }
+            };
+            let askpass = this.update_in(cx, |this, window, cx| {
+                this.askpass_delegate(format!("git push {}", remote.name), window, cx)
+            })?;
+            let push = repository.update(cx, |repository, cx| {
+                repository.push(
+                    sha.into(),
+                    format!("refs/heads/{remote_branch}").into(),
+                    remote.name.clone(),
+                    None,
+                    askpass,
+                    cx,
+                )
+            });
+            let output = push.await?;
+            let action = RemoteAction::Push(branch.name().to_owned().into(), remote);
+            this.update(cx, |this, cx| match output {
+                Ok(output) => this.show_remote_output(action, output, cx),
+                Err(error) => this.show_error_toast(action.name(), error, cx),
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
     /// What comes after a commit: folding it into the older commit it amends,
     /// and pushing.
     pub(super) fn vega_after_commit(
@@ -721,7 +880,7 @@ impl GitPanel {
         let branch = self.active_repository.as_ref()?.read(cx).branch.clone()?;
         let branch = branch.name().to_string();
         Some(cx.spawn_in(window, async move |_, cx| {
-            let Some(outgoing) = commands::outgoing(&directory).await.log_err() else {
+            let Some(outgoing) = commands::outgoing(&directory, "HEAD").await.log_err() else {
                 return true;
             };
             if outgoing.commits.is_empty() {
@@ -744,6 +903,9 @@ impl GitPanel {
         }))
     }
 }
+
+/// Commits offered in the "last commit" menu.
+const MAX_AMEND_TARGETS: usize = 30;
 
 /// Characters of a commit's title shown in a menu.
 const MAX_COMMIT_LABEL: usize = 60;

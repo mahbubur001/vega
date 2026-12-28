@@ -112,6 +112,10 @@ impl GitActions {
         &self.repository
     }
 
+    pub(crate) fn workspace(&self) -> &WeakEntity<Workspace> {
+        &self.workspace
+    }
+
     pub fn directory(&self) -> Option<&Arc<Path>> {
         self.directory.as_ref()
     }
@@ -120,18 +124,18 @@ impl GitActions {
         self.directory.is_some()
     }
 
-    fn toast(message: String) -> Toast {
+    pub(crate) fn toast(message: String) -> Toast {
         Toast::new(NotificationId::unique::<GitActionToast>(), message)
     }
 
-    fn show(&self, toast: Toast, cx: &mut App) {
+    pub(crate) fn show(&self, toast: Toast, cx: &mut App) {
         self.workspace
             .update(cx, |workspace, cx| workspace.show_toast(toast, cx))
             .ok();
     }
 
     /// Runs `task` and shows its error, if it has one.
-    fn run(&self, task: impl Future<Output = Result<()>> + 'static, cx: &mut App) {
+    pub(crate) fn run(&self, task: impl Future<Output = Result<()>> + 'static, cx: &mut App) {
         let actions = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = task.await {
@@ -367,7 +371,7 @@ impl GitActions {
             .ok();
     }
 
-    fn confirm(
+    pub(crate) fn confirm(
         &self,
         question: String,
         detail: &str,
@@ -443,7 +447,7 @@ impl GitActions {
         );
     }
 
-    fn dismiss(&self, cx: &mut App) {
+    pub(crate) fn dismiss(&self, cx: &mut App) {
         self.workspace
             .update(cx, |workspace, cx| {
                 workspace.dismiss_toast(&NotificationId::unique::<GitActionToast>(), cx)

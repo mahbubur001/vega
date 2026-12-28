@@ -9,7 +9,11 @@ use std::path::Path;
 use anyhow::{Context as _, Result, ensure};
 use util::command::new_command;
 
-async fn run_with(directory: &Path, env: &[(&str, &Path)], args: &[&str]) -> Result<Vec<u8>> {
+pub(crate) async fn run_with(
+    directory: &Path,
+    env: &[(&str, &Path)],
+    args: &[&str],
+) -> Result<Vec<u8>> {
     let mut command = new_command("git");
     command.current_dir(directory).args(args);
     for (name, value) in env {
@@ -28,7 +32,7 @@ pub(crate) async fn run(directory: &Path, args: &[&str]) -> Result<Vec<u8>> {
     run_with(directory, &[], args).await
 }
 
-async fn run_text(directory: &Path, args: &[&str]) -> Result<String> {
+pub(crate) async fn run_text(directory: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&run(directory, args).await?).into_owned())
 }
 
@@ -260,7 +264,7 @@ pub(crate) enum PickOutcome {
     Conflicts(Vec<String>),
 }
 
-async fn revision_exists(directory: &Path, revision: &str) -> bool {
+pub(crate) async fn revision_exists(directory: &Path, revision: &str) -> bool {
     run(directory, &["rev-parse", "--quiet", "--verify", revision])
         .await
         .is_ok()
@@ -433,10 +437,10 @@ pub(crate) struct Outgoing {
     pub commits: Vec<String>,
 }
 
-/// The commits a push would send.
-pub(crate) async fn outgoing(directory: &Path) -> Result<Outgoing> {
+/// The commits a push of `revision` would send.
+pub(crate) async fn outgoing(directory: &Path, revision: &str) -> Result<Outgoing> {
     let upstream = upstream(directory).await;
-    let mut args = vec!["log", "--no-color", "--format=%h %s", "HEAD"];
+    let mut args = vec!["log", "--no-color", "--format=%h %s", revision];
     args.extend(unpushed_range(upstream.is_some()));
     let log = run_text(directory, &args).await?;
     Ok(Outgoing {
@@ -466,13 +470,18 @@ impl UnpushedCommit {
 }
 
 /// Commits that can still be rewritten without disturbing anyone: not pushed,
-/// and with no merge after them. Newest first, starting with the last commit.
-pub(crate) async fn unpushed_commits(directory: &Path) -> Result<Vec<UnpushedCommit>> {
+/// and with no merge after them. Newest first, starting with the last commit;
+/// at most `limit`.
+pub(crate) async fn unpushed_commits(
+    directory: &Path,
+    limit: usize,
+) -> Result<Vec<UnpushedCommit>> {
     let has_upstream = upstream(directory).await.is_some();
+    let limit = format!("--max-count={limit}");
     let mut args = vec![
         "log",
         "--no-color",
-        "--max-count=30",
+        &limit,
         "--format=%H%x00%P%x00%B%x01",
         "HEAD",
     ];
@@ -498,6 +507,21 @@ pub(crate) async fn unpushed_commits(directory: &Path) -> Result<Vec<UnpushedCom
     Ok(commits)
 }
 
+/// The commits from the last one down to `sha`, if all can be rewritten.
+pub(crate) async fn unpushed_from(
+    directory: &Path,
+    sha: &str,
+    limit: usize,
+) -> Result<Vec<UnpushedCommit>> {
+    let mut commits = unpushed_commits(directory, limit).await?;
+    let ix = commits
+        .iter()
+        .position(|commit| commit.sha == sha)
+        .context("Only commits that aren't pushed yet can be changed, up to the last merge")?;
+    commits.truncate(ix + 1);
+    Ok(commits)
+}
+
 /// The message of the commit that `squash_into` folds into `sha`, giving it
 /// `message`.
 pub(crate) fn amend_message(sha: &str, message: &str) -> String {
@@ -505,35 +529,18 @@ pub(crate) fn amend_message(sha: &str, message: &str) -> String {
 }
 
 /// Folds the last commit, made with [`amend_message`], into the commit `sha`.
-/// When that conflicts, the branch goes back to how it was.
+/// When that conflicts, the branch stays as it is.
 pub(crate) async fn squash_into(directory: &Path, sha: &str) -> Result<()> {
-    let nothing = Path::new("true");
-    let parent = format!("{sha}^");
-    let result = run_with(
-        directory,
-        &[("GIT_SEQUENCE_EDITOR", nothing), ("GIT_EDITOR", nothing)],
-        &[
-            "rebase",
-            "--interactive",
-            "--autosquash",
-            "--autostash",
-            "--empty=keep",
-            &parent,
-        ],
-    )
-    .await;
-    if result.is_err() {
-        run(directory, &["rebase", "--abort"]).await.ok();
-    }
-    result.map(|_| ())
+    let message = run_text(directory, &["log", "-1", "--no-color", "--format=%b"]).await?;
+    crate::vega_rewrite::amend_older(directory, sha, &message).await
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    async fn repository() -> tempfile::TempDir {
+    pub(crate) async fn repository() -> tempfile::TempDir {
         let folder = tempfile::tempdir().unwrap();
         for args in [
             &["init", "--quiet", "--initial-branch=main"][..],
@@ -548,7 +555,7 @@ mod tests {
         folder
     }
 
-    async fn commit(directory: &Path, file: &str, text: &str, message: &str) {
+    pub(crate) async fn commit(directory: &Path, file: &str, text: &str, message: &str) {
         std::fs::write(directory.join(file), text).unwrap();
         run(directory, &["add", "."]).await.unwrap();
         run(directory, &["commit", "--quiet", "-m", message])
@@ -556,11 +563,11 @@ mod tests {
             .unwrap();
     }
 
-    fn read(directory: &Path, file: &str) -> String {
+    pub(crate) fn read(directory: &Path, file: &str) -> String {
         std::fs::read_to_string(directory.join(file)).unwrap()
     }
 
-    async fn head(directory: &Path) -> String {
+    pub(crate) async fn head(directory: &Path) -> String {
         let sha = run_text(directory, &["rev-parse", "HEAD"]).await.unwrap();
         sha.trim().to_string()
     }
@@ -727,7 +734,7 @@ mod tests {
         commit(directory, "a.txt", "a\n", "root").await;
         commit(directory, "b.txt", "b\n", "add b\n\nbody").await;
         commit(directory, "c.txt", "c\n", "add c").await;
-        let commits = unpushed_commits(directory).await.unwrap();
+        let commits = unpushed_commits(directory, 30).await.unwrap();
         let subjects: Vec<&str> = commits.iter().map(UnpushedCommit::subject).collect();
         assert_eq!(subjects, ["add c", "add b"]);
         assert_eq!(commits[1].message, "add b\n\nbody");
@@ -741,7 +748,7 @@ mod tests {
             .await
             .unwrap();
         squash_into(directory, &commits[1].sha).await.unwrap();
-        let commits = unpushed_commits(directory).await.unwrap();
+        let commits = unpushed_commits(directory, 30).await.unwrap();
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0].message, "add c");
         assert_eq!(commits[1].message, "add better b\n\nnew body");
@@ -758,7 +765,7 @@ mod tests {
         .await
         .unwrap();
         squash_into(directory, &commits[1].sha).await.unwrap();
-        let commits = unpushed_commits(directory).await.unwrap();
+        let commits = unpushed_commits(directory, 30).await.unwrap();
         let subjects: Vec<&str> = commits.iter().map(UnpushedCommit::subject).collect();
         assert_eq!(subjects, ["add c", "renamed"]);
 
@@ -874,16 +881,16 @@ mod tests {
         run(directory, &["remote", "add", "origin", &url])
             .await
             .unwrap();
-        let sent = outgoing(directory).await.unwrap();
+        let sent = outgoing(directory, "HEAD").await.unwrap();
         assert_eq!((sent.upstream, sent.commits.len()), (None, 1));
         run(directory, &["push", "--quiet", "-u", "origin", "main"])
             .await
             .unwrap();
         commit(directory, "a.txt", "b\n", "second").await;
-        let sent = outgoing(directory).await.unwrap();
+        let sent = outgoing(directory, "HEAD").await.unwrap();
         assert_eq!(sent.upstream.as_deref(), Some("origin/main"));
         assert_eq!(sent.commits.len(), 1);
         assert!(sent.commits[0].ends_with(" second"));
-        assert_eq!(unpushed_commits(directory).await.unwrap().len(), 1);
+        assert_eq!(unpushed_commits(directory, 30).await.unwrap().len(), 1);
     }
 }

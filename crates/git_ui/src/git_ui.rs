@@ -70,6 +70,9 @@ pub mod vega_favorites;
 pub mod vega_git_actions;
 mod vega_git_commands;
 pub mod vega_git_log;
+mod vega_rewrite;
+mod vega_rewrite_actions;
+mod vega_rewrite_dialogs;
 
 pub use blame_ui::GitBlameStatus;
 pub use conflict_view::MergeConflictIndicator;

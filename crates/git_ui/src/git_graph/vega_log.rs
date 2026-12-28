@@ -65,6 +65,15 @@ enum DateFilter {
     Range,
 }
 
+/// Several selected commits. They count only while the commit clicked last is
+/// still the one whose details are shown.
+struct Marks {
+    shown: Oid,
+    /// Where a range (⇧-click) starts.
+    anchor: Oid,
+    commits: Vec<Oid>,
+}
+
 pub(super) struct VegaLog {
     /// Set in a file's History tab.
     file: Option<RepoPath>,
@@ -82,6 +91,8 @@ pub(super) struct VegaLog {
     search_task: Task<()>,
     users_task: Task<()>,
     branches_task: Task<()>,
+    /// Several selected commits; see [`Marks`].
+    marks: Option<Marks>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -300,6 +311,7 @@ impl GitGraph {
             search_task: Task::ready(()),
             users_task: Task::ready(()),
             branches_task: Task::ready(()),
+            marks: None,
             _subscriptions: subscriptions,
         });
         this.vega_load_users(cx);
@@ -572,6 +584,7 @@ impl GitGraph {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         self.vega_load_branches_of_selection(cx);
+        self.vega_forget_old_marks();
         let Some(log) = &self.vega_log else {
             return gpui::Empty.into_any_element();
         };
@@ -592,6 +605,16 @@ impl GitGraph {
                     }
                 },
             ))
+            .on_action(
+                cx.listener(|this, _: &crate::vega_git_log::SelectPreviousToo, _, cx| {
+                    this.vega_extend_selection(-1, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::vega_git_log::SelectNextToo, _, cx| {
+                    this.vega_extend_selection(1, cx)
+                }),
+            )
             .on_action(cx.listener(Self::copy_selected_commit_sha))
             .on_action(cx.listener(Self::copy_selected_commit_tag))
             .on_action(
@@ -670,6 +693,8 @@ impl GitGraph {
                             div()
                                 .flex_none()
                                 .w(details_width)
+                                // Leaves room for the commits in a narrow window.
+                                .max_w(relative(0.5))
                                 .h_full()
                                 .child(self.vega_render_details(window, cx)),
                         )
@@ -1239,6 +1264,110 @@ impl GitGraph {
         }))
     }
 
+    fn vega_forget_old_marks(&mut self) {
+        let shown = self.selected_commit_sha;
+        if let Some(log) = &mut self.vega_log
+            && log
+                .marks
+                .as_ref()
+                .is_some_and(|marks| Some(marks.shown) != shown)
+        {
+            log.marks = None;
+        }
+    }
+
+    /// The selected commits, newest first.
+    pub(crate) fn vega_selected_commits(&self) -> Vec<Oid> {
+        let marks = self.vega_log.as_ref().and_then(|log| log.marks.as_ref());
+        match (marks, self.selected_commit_sha) {
+            (Some(marks), Some(shown)) if marks.shown == shown => self
+                .graph_data
+                .commits
+                .iter()
+                .map(|commit| commit.data.sha)
+                .filter(|sha| marks.commits.contains(sha))
+                .collect(),
+            (_, shown) => shown.into_iter().collect(),
+        }
+    }
+
+    /// ⌘-click adds a commit to the selection or takes it out.
+    pub(crate) fn vega_toggle_mark(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(sha) = self
+            .graph_data
+            .commits
+            .get(ix)
+            .map(|commit| commit.data.sha)
+        else {
+            return;
+        };
+        let mut commits = self.vega_selected_commits();
+        let shown = if !commits.contains(&sha) {
+            commits.push(sha);
+            sha
+        } else if commits.len() == 1 {
+            return;
+        } else {
+            commits.retain(|commit| *commit != sha);
+            match self.selected_commit_sha.filter(|shown| *shown != sha) {
+                Some(shown) => shown,
+                None => commits[0],
+            }
+        };
+        self.vega_mark(shown, shown, commits, cx);
+    }
+
+    /// ⇧-click selects everything from the last clicked commit to this one.
+    pub(crate) fn vega_mark_range(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let anchor = self
+            .vega_log
+            .as_ref()
+            .and_then(|log| log.marks.as_ref())
+            .filter(|marks| Some(marks.shown) == self.selected_commit_sha)
+            .map(|marks| marks.anchor)
+            .or(self.selected_commit_sha);
+        let commits = &self.graph_data.commits;
+        let from = anchor
+            .and_then(|anchor| commits.iter().position(|commit| commit.data.sha == anchor))
+            .unwrap_or(ix);
+        let Some(range) = commits.get(from.min(ix)..=from.max(ix)) else {
+            return;
+        };
+        let range: Vec<Oid> = range.iter().map(|commit| commit.data.sha).collect();
+        let (anchor, shown) = (commits[from].data.sha, commits[ix].data.sha);
+        self.vega_mark(shown, anchor, range, cx);
+    }
+
+    /// ⇧↑ and ⇧↓.
+    fn vega_extend_selection(&mut self, by: isize, cx: &mut Context<Self>) {
+        let ix = match self.selected_entry_idx {
+            Some(ix) => ix.saturating_add_signed(by),
+            None => 0,
+        };
+        if ix < self.graph_data.commits.len() {
+            self.vega_mark_range(ix, cx);
+        }
+    }
+
+    fn vega_mark(&mut self, shown: Oid, anchor: Oid, commits: Vec<Oid>, cx: &mut Context<Self>) {
+        let ix = self
+            .graph_data
+            .commits
+            .iter()
+            .position(|commit| commit.data.sha == shown);
+        if let Some(ix) = ix {
+            self.select_entry(ix, ScrollStrategy::Nearest, cx);
+        }
+        if let Some(log) = &mut self.vega_log {
+            log.marks = Some(Marks {
+                shown,
+                anchor,
+                commits,
+            });
+        }
+        cx.notify();
+    }
+
     fn vega_render_list(&mut self, _: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (commit_count, is_loading) = self.commit_count_and_loading_state(cx);
         let repository = self.get_repository(cx);
@@ -1384,6 +1513,7 @@ impl GitGraph {
         let branch_background = cx.theme().status().info.opacity(0.08);
         let accents = cx.theme().accents().clone();
         let now = now_local();
+        let marked = self.vega_selected_commits();
         let menu_target = self
             .context_menu
             .as_ref()
@@ -1395,7 +1525,9 @@ impl GitGraph {
             .zip(data)
             .zip(in_branch)
             .map(|(((ix, commit), data), in_branch)| {
-                let is_selected = self.selected_entry_idx == Some(ix) || menu_target == Some(ix);
+                let is_selected = self.selected_entry_idx == Some(ix)
+                    || menu_target == Some(ix)
+                    || marked.contains(&commit.data.sha);
                 let is_merge = data.as_ref().is_some_and(|data| data.parents.len() > 1);
                 let is_mine = options.highlight_mine
                     && my_email.is_some()
@@ -1460,6 +1592,21 @@ impl GitGraph {
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let focus_handle = this.focus_handle.clone();
+                        let modifiers = event.modifiers();
+                        if !event.is_right_click() && (modifiers.secondary(cx) || modifiers.shift) {
+                            focus_handle.focus(window, cx);
+                            if modifiers.shift {
+                                this.vega_mark_range(ix, cx);
+                            } else {
+                                this.vega_toggle_mark(ix, cx);
+                            }
+                            return;
+                        }
+                        if !event.is_right_click()
+                            && let Some(log) = &mut this.vega_log
+                        {
+                            log.marks = None;
+                        }
                         this.handle_entry_click(
                             ix,
                             event,
@@ -1472,7 +1619,14 @@ impl GitGraph {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.select_entry(ix, ScrollStrategy::Nearest, cx);
+                            let clicked = this.graph_data.commits.get(ix);
+                            let clicked = clicked.map(|commit| commit.data.sha);
+                            // A click on one of several keeps them selected.
+                            if !clicked
+                                .is_some_and(|sha| this.vega_selected_commits().contains(&sha))
+                            {
+                                this.select_entry(ix, ScrollStrategy::Nearest, cx);
+                            }
                             this.vega_show_commit_menu(ix, event.position, window, cx);
                             cx.stop_propagation();
                         }),
@@ -1730,6 +1884,7 @@ impl GitGraph {
                 .into_any_element();
         }
 
+        let selected_count = self.vega_selected_commits().len();
         let files = self.vega_changed_files(cx);
         let file_count = files.len();
         let is_loading = self.selected_commit_diff.is_none();
@@ -1782,7 +1937,15 @@ impl GitGraph {
                             count_label(file_count)
                         })
                         .color(Color::Muted),
-                    ),
+                    )
+                    .when(selected_count > 1, |this| {
+                        this.child(div().flex_1()).child(
+                            Label::new(format!("Last of {selected_count} selected"))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .truncate(),
+                        )
+                    }),
             )
             .child(div().flex_1().min_h_0().child(list).vertical_scrollbar_for(
                 &self.changed_files_scroll_handle,

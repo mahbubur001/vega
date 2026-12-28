@@ -2,19 +2,16 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-28, end of the day. Branch `vega`, everything committed and pushed. The next session is on another computer._
+_Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and pushed._
 
 ## Next session: start here (written 2026-12-28)
 
 1. **New computer:** do "Setting up a new computer" below. The first build takes 20 to 40 minutes.
-2. **Release 1.36.0 (nothing is published yet).** Run 52276908564 of "VEGA release" builds commit `7cf42b965e`; at the end of the day only its macOS job was still running (the first attempt was cancelled because GitHub had no free Mac).
-   - Look: `gh run view 52276908564 -R mahbubur001/vega`. If it failed for lack of a Mac: `gh run rerun 52276908564 -R mahbubur001/vega --failed`. It is the first GitHub build signed with the certificate, so the signing step may need a fix.
-   - When it succeeded: `gh release edit v1.36.0-pre -R mahbubur001/vega --draft --notes-file vega/release-notes/1.36.0-pre.md`. Then download the files of the draft and check the signature of the app in the DMG (`codesign --verify --deep --strict`) and that both `.gz` files hold Linux programs.
-   - **The owner publishes it**, on GitHub's Releases page. Afterwards check the public download and Check for Updates.
+2. **Release 1.36.0: ready, waiting for the owner to publish it** on GitHub's Releases page (draft `v1.36.0-pre`, commit `7cf42b965e`, pre-release). Run 52276908564 succeeded; the draft has its notes. Checked: the files match GitHub's SHA-256 digests, the app in the DMG passes `codesign --verify --deep --strict` (signed by "VEGA Code Signing", arm64, 1.36.0), both `.gz` hold Linux programs. The programs themselves weren't started.
+   - After publishing: check the public download and Check for Updates.
    - The Git window isn't in this release; it comes in the next version (raise the version number first).
-3. **Git window, batch 3** (the owner approved the three batches): commit menu entries Reset Current Branch to Here, Undo Commit, Edit Commit Message, Fixup, Squash Into, Drop Commits, Interactive Rebase from Here, Push All up to Here. Each asks before it runs. Squash and Drop need selecting several commits, which the list can't do yet. `vega_git_commands.rs` already has `unpushed_commits` and `squash_into` (from Amend). Details of batches 1 and 2: "Git window like PhpStorm's Git › Log".
-   - To try it: `script/vega-log-demo <folder>` makes the test repository. The approved design preview was a local file on the old Mac; the layout is built, so it isn't needed.
-4. **Then, for the next version:** the push question shows each commit's files and gets a "Push tags" option; Smart Checkout (stash, check out, unstash) when local changes are in the way.
+3. **Git window, batch 3: built.** What is left is clicking a few entries, see "Batch 3" under "Git window like PhpStorm's Git › Log".
+4. **Next task, for the next version:** the push question shows each commit's files and gets a "Push tags" option; Smart Checkout (stash, check out, unstash) when local changes are in the way.
 5. **Around 2026-12-31:** merge upstream, after the release.
 
 **Waiting for the owner:** click through the entries marked "Not clicked" in the Git window section, above all the right-clicks; say whether macOS still asks for the keychain password after an update (it shouldn't, since the builds are signed with one certificate).
@@ -112,7 +109,7 @@ _Last updated: 2026-12-28, end of the day. Branch `vega`, everything committed a
 - [ ] Stash picker: To New Branch…, Clear….
 - [ ] Warnings: CRLF, files over 50 MB, detached HEAD, no blank line below the title.
 
-**Git window like PhpStorm's Git › Log (2026-12-28; the owner approved the preview, a bottom panel, in three batches):** batches 1 and 2 are built, for the version after 1.36.0.
+**Git window like PhpStorm's Git › Log (2026-12-28; the owner approved the preview, a bottom panel, in three batches):** all three are built, for the version after 1.36.0.
 - **Where:** ⌘9 (JetBrains keymap), the Git Log button in the bottom bar, "Git Log" in the Commit window's ⋮ menu (⌘2; it replaced the History list there), `git_graph::Open`, "Show in Git Graph". File History opens a "History: <file>" tab in it. Upstream's graph tab stays in the code for workspaces without the window.
 - **Batch 1:** branch tree (current branch and favorites with a star, folders, tags, search, ↓/↑ counts; a click limits the log, a second click undoes it), filters (text or hash, regex, case, Branch, User, Date, Paths), the graph, tint for the current branch, view options, Go to Hash/Branch/Tag, changed files by folder, message, "In N branches", several Log tabs, full height.
 - **Code:** `crates/git_ui/src/vega_git_log.rs` (window, tree), `crates/git_ui/src/git_graph/vega_log.rs` (filters, list, details, on top of `GitGraph`'s data), `crates/git/src/vega_log_filter.rs` (`git log` arguments), `LogSource::Filtered`, also in `git.proto` for remote projects. Tags, the user list, "In N branches" and Go to a name need a local project.
@@ -120,7 +117,12 @@ _Last updated: 2026-12-28, end of the day. Branch `vega`, everything committed a
 - **Batch 2:** commit menu (right-click, or `git_log::ShowCommitMenu`, no key by default): Copy Revision Number, Create Patch, Cherry-Pick, Checkout, Compare with Working Tree, Revert Commit, New Branch, New Tag, Go to Child/Parent, Open on GitHub, custom commands. Branch menu on the tree, shared with the title bar's branch popup (new there: Show Diff with Working Tree, Delete for tags). Buttons: New Branch, Update Selected, Delete, Compare with Current, Cherry-Pick, Revert Changes in Selected File. Cherry-pick and revert stop at conflicts with an Abort button; both are off for merges.
 - **Batch 2 code:** `vega_git_actions.rs` (all branch and commit actions, moved out of `vega_branch_popup`), `git_graph/vega_log_actions.rs` (commit menu), `vega_favorites.rs` (one list for the popup and the tree; main and master until changed), `vega_compare::Side::working_tree`.
 - **Batch 2, clicked and checked with Git:** compare with working tree and with current, cherry-pick, conflict and Abort, revert, new tag, new branch, checkout, delete branch, revert one file. **Not clicked:** Create Patch, Update Selected, delete tag, merge and rebase, Open on GitHub, the right-click on the tree.
-- **Next:** batch 3 (reset, undo commit, edit message, fixup, squash, drop, interactive rebase, push up to here; each asks first; needs selecting several commits). Ideas from PhpStorm not planned yet: Show Repository at Revision, Show My Branches, and Smart Checkout (now Git's refusal is shown when local changes are in the way).
+- **Batch 3:** in the commit menu: Reset Current Branch to Here (Soft, Mixed, Hard, Keep), Undo Commit, Edit Commit Message, Fixup, Squash Into, Drop Commit, Interactive Rebase from Here (reorder, pick, reword, squash, fixup, drop), Push All up to Here. Select several commits with ⌘-click, ⇧-click or ⇧↑/⇧↓ for Squash Commits and Drop Commits. Each asks first; a rewrite shows a message with Undo that stays until closed.
+- **How rewrites work:** new commits are made in memory (`git merge-tree`, `git commit-tree`; needs Git 2.40) and the branch moves only when all of them fit. A conflict changes nothing; staged and local changes survive. Only commits that aren't pushed, with no merge above them (up to 200). Amending an older commit uses this too; it used to run `git rebase --abort` on failure, which could end a rebase the owner had open.
+- **Batch 3 code:** `vega_rewrite.rs` (Git), `vega_rewrite_dialogs.rs`, `vega_rewrite_actions.rs`, `vega_log_actions.rs` (menus), `vega_log.rs` (`Marks`, the selection).
+- **Batch 3, clicked and checked with Git:** interactive rebase (move, squash, reword), Undo after it, ⇧↓ and Squash Commits, Undo, Reset (Mixed), Fixup, Edit Commit Message. **Not clicked:** Undo Commit, Squash Into, Drop Commit(s) (its Git part is tested), Push All up to Here (no automated test; the same `git push` was run by hand and moves the remote branch to that commit), ⌘-click and ⇧-click, opening the menu by right-click (background control can't; a key bound to `git_log::ShowCommitMenu` was used).
+- For a try by an agent: AeroSpace on the owner's Mac resizes the test window all the time, so clicks miss; take a screenshot before each one.
+- Ideas from PhpStorm not planned yet: Show Repository at Revision, Show My Branches.
 - The preview and the test repository are not in this repo; the owner's PhpStorm is the reference.
 
 **New Scratch File popup (2026-12-28):** ⇧⌘N has its own popup, from a preview the owner approved: "Recently Used" (last five scratch languages, newest first, `×` on hover removes one), then "All Languages" (alphabetical, recent ones included), with the scratch's extension at the right. Searching (name, or start of the extension) shows one list, recent languages first. It opens on the most recent language, or on the file's language when text is selected. History is separate from the language picker's: KVP `vega_recent_scratch_languages`, filled the first time from the existing scratch files. Code: `crates/scratches/src/new_scratch_picker.rs`. Change Language and the status bar keep the older picker below. Unit-tested; not seen in the app.

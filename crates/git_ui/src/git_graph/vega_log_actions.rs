@@ -7,6 +7,8 @@ use super::*;
 use crate::create_tag_at_commit;
 use crate::vega_compare::Side;
 use crate::vega_git_actions::{GitActions, GitRef};
+use crate::vega_git_commands::{self, UnpushedCommit};
+use crate::vega_rewrite::MAX_COMMITS;
 
 impl GitGraph {
     fn vega_actions(&self, cx: &App) -> Option<GitActions> {
@@ -80,9 +82,96 @@ impl GitGraph {
         Some((provider.name(), url.to_string()))
     }
 
+    /// Opens the menu of the selected commits, or of the one at `ix`. Which
+    /// commits can still be changed is asked from Git first.
     pub(super) fn vega_show_commit_menu(
         &mut self,
         ix: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(commit), Some(actions)) =
+            (self.graph_data.commits.get(ix), self.vega_actions(cx))
+        else {
+            return;
+        };
+        let sha = commit.data.sha;
+        let Some(directory) = actions.directory().cloned() else {
+            self.vega_build_commit_menu(ix, Vec::new(), position, window, cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let commits = vega_git_commands::unpushed_commits(&directory, MAX_COMMITS)
+                .await
+                .log_err()
+                .unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                let selected = this.vega_selected_commits();
+                if selected.len() > 1 && selected.contains(&sha) {
+                    this.vega_build_commits_menu(selected, commits, position, window, cx);
+                    return;
+                }
+                // The log can have been read again in the meantime.
+                let ix = this
+                    .graph_data
+                    .commits
+                    .iter()
+                    .position(|commit| commit.data.sha == sha);
+                if let Some(ix) = ix {
+                    this.vega_build_commit_menu(ix, commits, position, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The menu of several selected commits.
+    fn vega_build_commits_menu(
+        &mut self,
+        selected: Vec<Oid>,
+        commits: Vec<UnpushedCommit>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(actions) = self.vega_actions(cx) else {
+            return;
+        };
+        let shas: Vec<String> = selected.iter().map(|sha| sha.to_string()).collect();
+        let commits = commits_down_to(&commits, &shas);
+        let can_change = commits.is_some();
+        let commits = commits.unwrap_or_default();
+        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+            let entry = |label: &'static str, run: ChangeCommits| {
+                let (actions, commits, shas) = (actions.clone(), commits.clone(), shas.clone());
+                ContextMenuEntry::new(label)
+                    .disabled(!can_change)
+                    .handler(move |window, cx| {
+                        run(&actions, commits.clone(), shas.clone(), window, cx)
+                    })
+            };
+            let copied = shas.join("\n");
+            menu.entry("Copy Revision Numbers", None, move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+            })
+            .separator()
+            .item(entry("Squash Commits…", GitActions::squash_commits))
+            .item(entry("Drop Commits…", GitActions::drop_commits))
+            .when(!can_change, |menu| {
+                menu.separator()
+                    .label("Pushed commits and merges can't be changed")
+            })
+        });
+        self.set_context_menu(menu, position, None, window, cx);
+    }
+
+    /// `commits` are the ones that can be changed, newest first.
+    fn vega_build_commit_menu(
+        &mut self,
+        ix: usize,
+        commits: Vec<UnpushedCommit>,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -96,6 +185,9 @@ impl GitGraph {
         };
         let sha = commit.data.sha;
         let short = sha.display_short();
+        let commits = commits_down_to(&commits, &[sha.to_string()]).unwrap_or_default();
+        let is_last = commits.len() == 1;
+        let in_branch = self.vega_is_in_current_branch(sha, cx) || !commits.is_empty();
         let parents: Vec<Oid> = commit.data.parents.iter().copied().collect();
         // A child is always above its parents.
         let children: Vec<Oid> = self
@@ -170,6 +262,7 @@ impl GitGraph {
             if is_local {
                 let patch = {
                     let (actions, sha) = (actions.clone(), sha_text.clone());
+                    let subject = subject.clone();
                     move |_: &mut Window, cx: &mut App| {
                         actions.create_patch(sha.clone(), &subject, cx)
                     }
@@ -222,14 +315,76 @@ impl GitGraph {
                         actions.compare(old.clone(), Side::working_tree(), window, cx)
                     }
                 };
+                let reset = {
+                    let (actions, sha) = (actions.clone(), sha_text.clone());
+                    move |window: &mut Window, cx: &mut App| {
+                        actions.reset_to(sha.clone(), &subject, window, cx)
+                    }
+                };
+                let push = {
+                    let (actions, sha) = (actions.clone(), sha_text.clone());
+                    move |window: &mut Window, cx: &mut App| {
+                        actions.push_up_to(sha.clone(), window, cx)
+                    }
+                };
+                // These need the commits from the last one down to this one.
+                let change = |label: &'static str, run: ChangeCommits| {
+                    let (actions, commits) = (actions.clone(), commits.clone());
+                    let shas = vec![sha_text.clone()];
+                    ContextMenuEntry::new(label)
+                        .disabled(commits.is_empty())
+                        .handler(move |window, cx| {
+                            run(&actions, commits.clone(), shas.clone(), window, cx)
+                        })
+                };
                 menu = menu
                     .entry("Compare with Working Tree", None, compare)
                     .separator()
+                    .entry("Reset Current Branch to Here…", None, reset)
                     .item(
                         entry("Revert Commit".into(), |actions, sha, cx| {
                             actions.revert(sha, cx)
                         })
                         .disabled(is_merge),
+                    )
+                    .item(
+                        change("Undo Commit…", |actions, commits, _, window, cx| {
+                            if let Some(commit) = commits.first() {
+                                actions.undo_commit(commit, window, cx)
+                            }
+                        })
+                        .disabled(!is_last),
+                    )
+                    .separator()
+                    .item(change(
+                        "Edit Commit Message…",
+                        |actions, commits, _, window, cx| actions.edit_message(commits, window, cx),
+                    ))
+                    .item(change("Fixup…", |actions, mut commits, _, window, cx| {
+                        if let Some(commit) = commits.pop() {
+                            actions.fixup(commit, window, cx)
+                        }
+                    }))
+                    .item(change(
+                        "Squash Into…",
+                        |actions, mut commits, _, window, cx| {
+                            if let Some(commit) = commits.pop() {
+                                actions.squash_into(commit, window, cx)
+                            }
+                        },
+                    ))
+                    .item(change("Drop Commit…", GitActions::drop_commits))
+                    .item(change(
+                        "Interactive Rebase from Here…",
+                        |actions, commits, _, window, cx| {
+                            actions.interactive_rebase(commits, window, cx)
+                        },
+                    ))
+                    .separator()
+                    .item(
+                        ContextMenuEntry::new("Push All up to Here…")
+                            .disabled(!in_branch)
+                            .handler(push),
                     );
             }
 
@@ -296,6 +451,18 @@ impl GitGraph {
     }
 }
 
+type ChangeCommits = fn(&GitActions, Vec<UnpushedCommit>, Vec<String>, &mut Window, &mut App);
+
+/// The part of `commits` (newest first) that ends at the oldest of `shas`, when
+/// all of `shas` are in it.
+fn commits_down_to(commits: &[UnpushedCommit], shas: &[String]) -> Option<Vec<UnpushedCommit>> {
+    let positions = shas
+        .iter()
+        .map(|sha| commits.iter().position(|commit| commit.sha == *sha));
+    let oldest = positions.collect::<Option<Vec<_>>>()?.into_iter().max()?;
+    Some(commits[..=oldest].to_vec())
+}
+
 /// The local branches among the names shown at a commit.
 fn local_branches_at(ref_names: &[SharedString], branches: &[Branch]) -> Vec<GitRef> {
     let names: Vec<SharedString> = ref_names
@@ -339,5 +506,26 @@ fn go_to(
             }
             menu
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_commits_down_to_the_oldest_selected() {
+        let commits = ["d", "c", "b", "a"].map(|sha| UnpushedCommit {
+            sha: sha.into(),
+            message: String::new(),
+        });
+        let down_to = |shas: &[&str]| {
+            let shas: Vec<String> = shas.iter().map(|sha| sha.to_string()).collect();
+            commits_down_to(&commits, &shas).map(|commits| commits.len())
+        };
+        assert_eq!(down_to(&["d"]), Some(1));
+        assert_eq!(down_to(&["b", "d"]), Some(3));
+        assert_eq!(down_to(&["b", "pushed"]), None);
+        assert_eq!(down_to(&[]), None);
     }
 }

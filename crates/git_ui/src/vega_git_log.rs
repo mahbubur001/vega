@@ -31,6 +31,10 @@ actions!(
         ToggleFocus,
         /// Opens the menu of the selected commit at the mouse pointer.
         ShowCommitMenu,
+        /// Selects the commit above as well.
+        SelectPreviousToo,
+        /// Selects the commit below as well.
+        SelectNextToo,
     ]
 );
 
@@ -1325,6 +1329,20 @@ mod tests {
                 log.vega_state_for_test(),
                 (LogSource::All, 2, Some(shas[1]))
             );
+        });
+
+        // ⌘-click adds a commit and takes it out again; ⇧-click makes a range.
+        log.update(cx, |log, cx| {
+            log.vega_toggle_mark(0, cx);
+            assert_eq!(log.vega_selected_commits(), shas);
+            log.vega_toggle_mark(0, cx);
+            assert_eq!(log.vega_selected_commits(), [shas[1]]);
+            log.vega_toggle_mark(1, cx);
+            assert_eq!(log.vega_selected_commits(), [shas[1]]);
+            log.vega_mark_range(0, cx);
+            assert_eq!(log.vega_selected_commits(), shas);
+            log.vega_mark_range(1, cx);
+            assert_eq!(log.vega_selected_commits(), [shas[1]]);
         });
 
         // A branch in the tree limits the log; the same one again doesn't.
