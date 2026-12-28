@@ -6,6 +6,7 @@ VEGA ("Code Beyond Limits") is an independent, open-source, AI-powered code edit
 
 Product docs live in `vega/`:
 - `vega/HANDOFF.md` — restart point: current state, next tasks, pending decisions.
+- `vega/HISTORY.md` — how each feature was built (code paths, limits, checks); search it, don't take tasks from it. Move finished work there so `HANDOFF.md` stays short.
 - `vega/ROADMAP.md` — phased plan and current status. Check it before starting work and update it when a phase item is done.
 - `vega/BRAND.md` — name, palette, icon rules.
 - `vega/PROMPTS.md` — the A–Z prompt sequence used to drive the fork.
