@@ -981,6 +981,8 @@ mod tests {
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
                     settings.editor.diff_view_style = Some(DiffViewStyle::Unified);
+                    // VEGA: upstream's tests expect upstream's default order.
+                    settings.git_panel.get_or_insert_default().sort_by = Some(GitPanelSortBy::Path);
                 });
             });
             theme_settings::init(theme::LoadThemes::JustBase, cx);
@@ -2277,7 +2279,7 @@ mod tests {
                 ".git": {},
                 "lib": { "foo.rs": "LIB FOO\n" },
                 "src": { "foo.rs": "SRC FOO\n" },
-                "m.rs": "M\n",
+                "M.rs": "M\n",
             }),
         )
         .await;
@@ -2295,17 +2297,17 @@ mod tests {
             &[
                 ("lib/foo.rs", "lib foo\n".into()),
                 ("src/foo.rs", "src foo\n".into()),
-                ("m.rs", "m\n".into()),
+                ("M.rs", "m\n".into()),
             ],
         );
         cx.run_until_parked();
 
-        // Sorted by file name, the two `foo.rs` files come before `m.rs`, and the
+        // Sorted by file name, the two `foo.rs` files come before `M.rs` (case is ignored), and the
         // tie between them is broken by the full path (`lib/` before `src/`).
         // A plain path sort would instead order them `lib/foo.rs`, `m.rs`,
         // `src/foo.rs`.
         let paths = diff.read_with(cx, |diff, cx| diff.excerpt_file_paths(cx));
-        assert_eq!(paths, vec!["lib/foo.rs", "src/foo.rs", "m.rs"]);
+        assert_eq!(paths, vec!["lib/foo.rs", "src/foo.rs", "M.rs"]);
     }
 
     #[gpui::test]

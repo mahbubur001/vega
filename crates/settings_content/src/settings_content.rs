@@ -968,7 +968,7 @@ pub struct GitPanelSettingsContent {
 
     /// How to sort entries in the git panel.
     ///
-    /// Default: path
+    /// Default: name
     pub sort_by: Option<GitPanelSortBy>,
 
     /// How to group entries in the git panel.

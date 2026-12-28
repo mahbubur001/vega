@@ -7293,7 +7293,7 @@ See the [debugger page](../debugger.md) for more information about debugging sup
     "file_icons": true,
     "folder_indicator": "icon",
     "fallback_branch_name": "main",
-    "sort_by": "path",
+    "sort_by": "name",
     "group_by": "status",
     "collapse_untracked_diff": false,
     "tree_view": false,

@@ -6391,9 +6391,10 @@ impl GitPanel {
             let sort_entries = |entries: &mut Vec<GitStatusEntry>| match sort_by {
                 GitPanelSortBy::Path => entries.sort_by(|a, b| a.repo_path.cmp(&b.repo_path)),
                 GitPanelSortBy::Name => entries.sort_by(|a, b| {
-                    a.repo_path
-                        .file_name()
-                        .cmp(&b.repo_path.file_name())
+                    // VEGA: "old.js" before "README.md", as in PhpStorm.
+                    let name = |path: &RepoPath| path.file_name().map(str::to_lowercase);
+                    name(&a.repo_path)
+                        .cmp(&name(&b.repo_path))
                         .then_with(|| a.repo_path.cmp(&b.repo_path))
                 }),
             };
@@ -9172,8 +9173,8 @@ impl GitPanel {
         } else {
             let checkbox = Checkbox::new(checkbox_id, toggle_state)
                 .disabled(!has_write_access || all_conflicts_resolved)
-                .fill()
-                .elevation(ElevationIndex::Surface)
+                // VEGA: an outline that stands out from the row.
+                .style(ui::ToggleStyle::Custom(cx.theme().colors().text))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     if !has_write_access || all_conflicts_resolved {
@@ -9239,8 +9240,12 @@ impl GitPanel {
                     .child(checkbox)
                     .child(
                         Label::new(header.title())
-                            .weight(gpui::FontWeight::MEDIUM)
-                            .size(LabelSize::Small),
+                            // VEGA: PhpStorm's size and weights.
+                            .weight(if section == Section::Tracked {
+                                gpui::FontWeight::BOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            }),
                     )
                     // VEGA: "5 files" beside the title, as in PhpStorm.
                     .when(file_count > 0, |this| {
@@ -9249,8 +9254,7 @@ impl GitPanel {
                                 1 => "1 file".to_string(),
                                 count => format!("{count} files"),
                             })
-                            .color(Color::Muted)
-                            .size(LabelSize::Small),
+                            .color(Color::Placeholder),
                         )
                     }),
             )
@@ -9602,7 +9606,7 @@ impl GitPanel {
         let path_color = if status.is_deleted() {
             Color::Disabled
         } else {
-            Color::Muted
+            Color::Placeholder
         };
 
         let id: ElementId = ElementId::Name(format!("entry_{}_{}", display_name, ix).into());
@@ -9738,8 +9742,8 @@ impl GitPanel {
                         .cursor_pointer()
                         .child(
                             Checkbox::new(checkbox_id, toggle_state)
-                                .fill()
-                                .elevation(ElevationIndex::Surface)
+                                // VEGA: an outline that stands out from the row.
+                                .style(ui::ToggleStyle::Custom(cx.theme().colors().text))
                                 .disabled(!has_write_access || resolved_conflict)
                                 .on_click_ext({
                                     let entry = entry.clone();
@@ -9983,8 +9987,8 @@ impl GitPanel {
                         .child(
                             Checkbox::new(checkbox_id, toggle_state)
                                 .disabled(!has_write_access || resolved_conflict)
-                                .fill()
-                                .elevation(ElevationIndex::Surface)
+                                // VEGA: an outline that stands out from the row.
+                                .style(ui::ToggleStyle::Custom(cx.theme().colors().text))
                                 .on_click({
                                     let entry = entry.clone();
                                     let this = cx.weak_entity();
@@ -11227,6 +11231,7 @@ mod tests {
                     let git_panel = settings.git_panel.get_or_insert_default();
                     git_panel.compact_header = Some(false);
                     git_panel.diff_stats = Some(true);
+                    git_panel.sort_by = Some(GitPanelSortBy::Path);
                 });
             });
         });

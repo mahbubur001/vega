@@ -1178,8 +1178,8 @@
     "fallback_branch_name": "main",
     // How to sort entries in the git panel.
     //
-    // Default: path
-    "sort_by": "path",
+    // Default: name
+    "sort_by": "name",
     // How to group entries in the git panel.
     //
     // Default: status

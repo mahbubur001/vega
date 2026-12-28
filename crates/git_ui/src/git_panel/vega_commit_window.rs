@@ -15,11 +15,11 @@ const MAX_HISTORY_LABEL: usize = 60;
 const MAX_TARGET_LABEL: usize = 24;
 
 impl GitPanel {
-    /// The space before a row's checkbox: files are indented under the checkbox
-    /// of their group, when the list has groups.
+    /// The space before a row's checkbox: files are one step to the right of
+    /// their group's checkbox, when the list has groups.
     pub(super) fn vega_row_indent(&self) -> Pixels {
         if matches!(self.entries.first(), Some(GitListEntry::Header(_))) {
-            px(26.)
+            px(44.)
         } else {
             px(10.)
         }
