@@ -3,14 +3,14 @@
 //! Checkout Tag or Revision; then Recent, Local, Remote and Tags groups. Each
 //! branch shows its incoming and outgoing commits and its upstream, and has a
 //! menu (›) with Checkout, New Branch from…, Compare, Merge, Rebase, Rename,
-//! Delete and favorites (★, listed first; see `favorites.rs`).
+//! Delete and favorites (★, listed first). The commands are in `git_ui`
+//! (`vega_git_actions`), shared with the Git window.
 //!
 //! Tags, recent checkouts, checking out a remote branch or a revision, compare,
 //! merge and rebase run `git` in the repository folder, so they are only offered for
 //! local projects.
 
 mod entries;
-mod favorites;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,11 +18,11 @@ use std::sync::Arc;
 
 use collections::HashSet;
 use entries::{ActionKind, BranchInfo, Data, Entry, Group};
-use futures::channel::oneshot;
-use git_ui::vega_compare::{self, Side};
+use git_ui::vega_favorites;
+use git_ui::vega_git_actions::{GitActions, GitRef, RefKind};
 use gpui::{
-    Action, AnyElement, App, AsyncApp, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable, Render, SharedString, Subscription, Task, WeakEntity, Window, prelude::*, rems,
+    Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    Render, SharedString, Subscription, Task, WeakEntity, Window, prelude::*, rems,
 };
 use picker::{Picker, PickerDelegate};
 use project::git_store::Repository;
@@ -31,9 +31,7 @@ use ui::{
     LabelSize, ListItem, ListItemSpacing, PopoverMenu, PopoverMenuHandle, prelude::*,
 };
 use util::ResultExt as _;
-use vega_dialog::NameModal;
-use workspace::notifications::NotificationId;
-use workspace::{Toast, Workspace};
+use workspace::Workspace;
 
 /// The popup the title bar's branch button opens.
 pub fn build(
@@ -57,18 +55,8 @@ impl BranchPopup {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let work_dir = repository.as_ref().and_then(|repository| {
-            let is_local = workspace
-                .upgrade()
-                .is_some_and(|workspace| workspace.read(cx).project().read(cx).is_local());
-            is_local.then(|| repository.read(cx).work_directory_abs_path.clone())
-        });
         let delegate = BranchPopupDelegate {
-            ops: repository.map(|repository| Ops {
-                workspace: workspace.clone(),
-                repository,
-                work_dir,
-            }),
+            actions: repository.map(|repository| GitActions::new(workspace, repository, cx)),
             data: Data::default(),
             expanded: Group::ALL
                 .into_iter()
@@ -114,266 +102,10 @@ impl Render for BranchPopup {
     }
 }
 
-// ---- operations ---------------------------------------------------------------------------------
-
-#[derive(Clone)]
-struct Ops {
-    workspace: WeakEntity<Workspace>,
-    repository: Entity<Repository>,
-    /// The repository folder, for local projects only.
-    work_dir: Option<Arc<Path>>,
-}
-
-struct BranchToast;
-
-impl Ops {
-    fn show_error(&self, message: String, cx: &mut App) {
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace.show_toast(
-                    Toast::new(NotificationId::unique::<BranchToast>(), message),
-                    cx,
-                )
-            })
-            .ok();
-    }
-
-    /// Reports the error of a repository job, if it fails.
-    fn report(&self, job: oneshot::Receiver<anyhow::Result<()>>, cx: &mut App) {
-        let ops = self.clone();
-        cx.spawn(async move |cx| {
-            let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
-            if let Err(error) = result {
-                cx.update(|cx| ops.show_error(format!("{error:#}"), cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Runs `git args…` in the repository folder (local projects).
-    fn run_git(&self, args: Vec<String>, cx: &mut App) {
-        let Some(work_dir) = self.work_dir.clone() else {
-            return;
-        };
-        let ops = self.clone();
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            let output = util::command::new_command("git")
-                .args(&args)
-                .current_dir(work_dir.as_ref())
-                .output()
-                .await;
-            let problem = match output {
-                Ok(output) if output.status.success() => None,
-                Ok(output) => Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-                Err(error) => Some(format!("couldn't run git: {error}")),
-            };
-            if let Some(problem) = problem {
-                let command = format!("git {}", args.join(" "));
-                cx.update(|cx| ops.show_error(format!("{command} failed: {problem}"), cx));
-            }
-        })
-        .detach();
-    }
-
-    fn checkout(&self, branch: &BranchInfo, cx: &mut App) {
-        if branch.is_current {
-            return;
-        }
-        if branch.is_remote {
-            // A local branch that tracks it, like PhpStorm's Checkout.
-            self.run_git(
-                vec!["checkout".into(), "--track".into(), branch.name.to_string()],
-                cx,
-            );
-        } else {
-            let job = self.repository.update(cx, |repository, _| {
-                repository.change_branch(branch.name.to_string())
-            });
-            self.report(job, cx);
-        }
-    }
-
-    /// Brings a branch that isn't checked out up to date with its upstream,
-    /// fast-forward only (git refuses when the two have diverged).
-    fn update_other(&self, name: &str, upstream: &str, cx: &mut App) {
-        if let Some(args) = update_args(name, upstream) {
-            self.run_git(args, cx);
-        }
-    }
-
-    fn checkout_revision(&self, revision: String, cx: &mut App) {
-        self.run_git(vec!["checkout".into(), revision], cx);
-    }
-
-    fn merge_into_current(&self, name: &str, cx: &mut App) {
-        self.run_git(vec!["merge".into(), name.to_string()], cx);
-    }
-
-    fn rebase_current_onto(&self, name: &str, cx: &mut App) {
-        self.run_git(vec!["rebase".into(), name.to_string()], cx);
-    }
-
-    /// Opens a tab with what `target` changes compared with the current branch.
-    fn compare_with_current(
-        &self,
-        target: &MenuTarget,
-        current_label: SharedString,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let current = Side {
-            revision: "HEAD".to_string(),
-            label: current_label,
-        };
-        let other = Side {
-            revision: target.full_ref(),
-            label: target.name(),
-        };
-        let opened = vega_compare::open(
-            current,
-            other,
-            self.repository.clone(),
-            self.workspace.clone(),
-            window,
-            cx,
-        );
-        let ops = self.clone();
-        cx.spawn(async move |cx| {
-            if let Err(error) = opened.await {
-                cx.update(|cx| ops.show_error(format!("Compare failed: {error:#}"), cx));
-            }
-        })
-        .detach();
-    }
-
-    fn delete(&self, name: &str, cx: &mut App) {
-        let job = self.repository.update(cx, |repository, _| {
-            repository.delete_branch(false, name.to_string(), false)
-        });
-        self.report(job, cx);
-    }
-
-    /// Asks for a name, then creates the branch from `base` (or the current
-    /// commit) and checks it out.
-    fn new_branch(&self, base: Option<String>, window: &mut Window, cx: &mut App) {
-        let ops = self.clone();
-        let title = match &base {
-            Some(base) => format!("New Branch from {base}"),
-            None => "New Branch".to_string(),
-        };
-        self.ask(
-            title,
-            "Branch name",
-            "",
-            branch_name_problem,
-            window,
-            cx,
-            move |name, cx| {
-                let job = ops
-                    .repository
-                    .update(cx, |repository, _| repository.create_branch(name, base));
-                ops.report(job, cx);
-            },
-        );
-    }
-
-    fn rename(&self, old: String, window: &mut Window, cx: &mut App) {
-        let ops = self.clone();
-        let title = format!("Rename {old}");
-        let initial = old.clone();
-        self.ask(
-            title,
-            "New name",
-            &initial,
-            branch_name_problem,
-            window,
-            cx,
-            move |name, cx| {
-                if name == old {
-                    return;
-                }
-                let job = ops
-                    .repository
-                    .update(cx, |repository, _| repository.rename_branch(old, name));
-                ops.report(job, cx);
-            },
-        );
-    }
-
-    fn ask_revision(&self, window: &mut Window, cx: &mut App) {
-        let ops = self.clone();
-        self.ask(
-            "Checkout Tag or Revision".to_string(),
-            "Tag, branch or commit",
-            "",
-            revision_problem,
-            window,
-            cx,
-            move |revision, cx| ops.checkout_revision(revision, cx),
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn ask(
-        &self,
-        title: String,
-        label: &'static str,
-        initial: &str,
-        validate: fn(&str) -> Option<&'static str>,
-        window: &mut Window,
-        cx: &mut App,
-        on_confirm: impl FnOnce(String, &mut App) + 'static,
-    ) {
-        let initial = initial.to_string();
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace.toggle_modal(window, cx, move |window, cx| {
-                    NameModal::with_validator(
-                        title,
-                        label,
-                        &initial,
-                        validate,
-                        move |name, _, cx| on_confirm(name, cx),
-                        window,
-                        cx,
-                    )
-                });
-            })
-            .ok();
-    }
-}
-
-/// Why `name` can't be a git branch name, if it can't (a short version of
-/// `git check-ref-format`).
-fn branch_name_problem(name: &str) -> Option<&'static str> {
-    if name.is_empty() {
-        return Some("Enter a name");
-    }
-    let bad = name
-        .chars()
-        .any(|c| c.is_whitespace() || "~^:?*[\\".contains(c))
-        || name.contains("..")
-        || name.contains("@{")
-        || name.starts_with(['-', '/', '.'])
-        || name.ends_with(['/', '.'])
-        || name.ends_with(".lock");
-    bad.then_some("Not a valid branch name")
-}
-
-fn revision_problem(revision: &str) -> Option<&'static str> {
-    if revision.is_empty() {
-        Some("Enter a tag, branch or commit")
-    } else if revision.chars().any(char::is_whitespace) || revision.starts_with('-') {
-        Some("Not a valid revision")
-    } else {
-        None
-    }
-}
-
 // ---- the list -----------------------------------------------------------------------------------
 
 pub struct BranchPopupDelegate {
-    ops: Option<Ops>,
+    actions: Option<GitActions>,
     data: Data,
     expanded: HashSet<Group>,
     query: String,
@@ -385,14 +117,13 @@ pub struct BranchPopupDelegate {
 impl BranchPopupDelegate {
     /// Loads branches (and, for local projects, tags and recent checkouts).
     fn load(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
-        let Some(ops) = self.ops.clone() else {
+        let Some(actions) = self.actions.clone() else {
             return;
         };
-        let branches = ops
-            .repository
-            .update(cx, |repository, _| repository.branches());
-        let work_dir = ops.work_dir.clone();
-        let favorites = favorites::load(&ops.repository, cx);
+        let repository = actions.repository();
+        let branches = repository.update(cx, |repository, _| repository.branches());
+        let work_dir = actions.directory().cloned();
+        let favorites = vega_favorites::load(repository, cx);
         cx.spawn_in(window, async move |picker, cx| {
             let branches = branches
                 .await
@@ -437,19 +168,15 @@ impl BranchPopupDelegate {
     }
 
     fn toggle_favorite(&mut self, name: &SharedString, cx: &mut Context<Picker<Self>>) {
-        let Some(ops) = &self.ops else {
+        let Some(actions) = &self.actions else {
             return;
         };
-        let favorites = favorites::toggle(&ops.repository, name, cx);
+        let favorites = vega_favorites::toggle(actions.repository(), name, cx);
         for branch in &mut self.data.branches {
             branch.is_favorite = favorites.contains(branch.name.as_ref());
         }
         self.rebuild();
         cx.notify();
-    }
-
-    fn current_branch(&self) -> Option<&BranchInfo> {
-        self.data.branches.iter().find(|branch| branch.is_current)
     }
 
     fn run_action(&self, action: ActionKind, window: &mut Window, cx: &mut App) {
@@ -458,13 +185,13 @@ impl BranchPopupDelegate {
             ActionKind::Commit => window.dispatch_action(git::ExpandCommitEditor.boxed_clone(), cx),
             ActionKind::Push => window.dispatch_action(git::Push.boxed_clone(), cx),
             ActionKind::NewBranch => {
-                if let Some(ops) = &self.ops {
-                    ops.new_branch(None, window, cx);
+                if let Some(actions) = &self.actions {
+                    actions.new_branch(None, None, window, cx);
                 }
             }
             ActionKind::CheckoutRevision => {
-                if let Some(ops) = &self.ops {
-                    ops.ask_revision(window, cx);
+                if let Some(actions) = &self.actions {
+                    actions.ask_revision(window, cx);
                 }
             }
         }
@@ -477,121 +204,24 @@ impl BranchPopupDelegate {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<ContextMenu>> {
-        let ops = self.ops.clone()?;
-        let local = ops.work_dir.is_some();
-        let current_label: SharedString = self
-            .current_branch()
-            .map(|branch| branch.name.clone())
-            .unwrap_or_else(|| "HEAD".into());
-        Some(ContextMenu::build(window, cx, move |menu, _, _| {
-            let name = target.name();
-            let (is_current, is_branch, is_remote) = match &target {
-                MenuTarget::Branch(branch) => (branch.is_current, true, branch.is_remote),
-                MenuTarget::Tag(_) => (false, false, false),
+        let actions = self.actions.clone()?;
+        Some(ContextMenu::build(window, cx, move |menu, _, cx| {
+            let menu = actions.ref_menu(menu, &target.git_ref(), cx);
+            let MenuTarget::Branch(branch) = target else {
+                return menu;
             };
-            let other_upstream = match &target {
-                MenuTarget::Branch(branch) if !branch.is_current && !branch.is_remote => {
-                    branch.upstream.clone()
-                }
-                _ => None,
+            let label = if branch.is_favorite {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
             };
-            let mut menu = menu;
-            if !is_current {
-                let ops = ops.clone();
-                let target = target.clone();
-                menu = menu.entry("Checkout", None, move |_, cx| match &target {
-                    MenuTarget::Branch(branch) => ops.checkout(branch, cx),
-                    MenuTarget::Tag(tag) => ops.checkout_revision(tag.to_string(), cx),
-                });
-            }
-            {
-                let ops = ops.clone();
-                let base = name.to_string();
-                menu = menu.entry(
-                    format!("New Branch from '{name}'…"),
-                    None,
-                    move |window, cx| ops.new_branch(Some(base.clone()), window, cx),
-                );
-            }
-            if !is_current && local {
-                menu = menu.separator();
-                {
-                    let ops = ops.clone();
-                    let target = target.clone();
-                    let current_label = current_label.clone();
-                    menu = menu.entry(
-                        format!("Compare with '{current_label}'"),
-                        None,
-                        move |window, cx| {
-                            ops.compare_with_current(&target, current_label.clone(), window, cx)
-                        },
-                    );
-                }
-                menu = menu.separator();
-                {
-                    let ops = ops.clone();
-                    let name = name.to_string();
-                    menu = menu.entry(
-                        format!("Rebase '{current_label}' onto '{name}'"),
-                        None,
-                        move |_, cx| ops.rebase_current_onto(&name, cx),
-                    );
-                }
-                {
-                    let ops = ops.clone();
-                    let name = name.to_string();
-                    menu = menu.entry(
-                        format!("Merge '{name}' into '{current_label}'"),
-                        None,
-                        move |_, cx| ops.merge_into_current(&name, cx),
-                    );
-                }
-                if let Some(upstream) = other_upstream {
-                    let ops = ops.clone();
-                    let name = name.to_string();
-                    menu = menu.separator().entry("Update", None, move |_, cx| {
-                        ops.update_other(&name, &upstream, cx)
-                    });
-                }
-            }
-            if is_current {
-                menu = menu
-                    .separator()
-                    .entry("Update", Some(git::Pull.boxed_clone()), |window, cx| {
-                        window.dispatch_action(git::Pull.boxed_clone(), cx)
+            menu.separator().entry(label, None, move |_, cx| {
+                picker
+                    .update(cx, |picker, cx| {
+                        picker.delegate.toggle_favorite(&branch.name, cx)
                     })
-                    .entry("Push…", Some(git::Push.boxed_clone()), |window, cx| {
-                        window.dispatch_action(git::Push.boxed_clone(), cx)
-                    });
-            }
-            if is_branch && !is_remote {
-                menu = menu.separator();
-                {
-                    let ops = ops.clone();
-                    let name = name.to_string();
-                    menu = menu.entry("Rename…", None, move |window, cx| {
-                        ops.rename(name.clone(), window, cx)
-                    });
-                }
-                if !is_current {
-                    let name = name.to_string();
-                    menu = menu.entry("Delete", None, move |_, cx| ops.delete(&name, cx));
-                }
-            }
-            if let MenuTarget::Branch(branch) = &target {
-                let name = branch.name.clone();
-                let label = if branch.is_favorite {
-                    "Remove from Favorites"
-                } else {
-                    "Add to Favorites"
-                };
-                menu = menu.separator().entry(label, None, move |_, cx| {
-                    picker
-                        .update(cx, |picker, cx| picker.delegate.toggle_favorite(&name, cx))
-                        .ok();
-                });
-            }
-            menu
+                    .ok();
+            })
         }))
     }
 }
@@ -604,22 +234,24 @@ enum MenuTarget {
 }
 
 impl MenuTarget {
-    fn name(&self) -> SharedString {
+    fn git_ref(&self) -> GitRef {
         match self {
-            MenuTarget::Branch(branch) => branch.name.clone(),
-            MenuTarget::Tag(tag) => tag.clone(),
+            MenuTarget::Branch(branch) => branch_ref(branch),
+            MenuTarget::Tag(tag) => GitRef::tag(tag.clone()),
         }
     }
+}
 
-    /// The unambiguous name git resolves, e.g. `refs/heads/dev`.
-    fn full_ref(&self) -> String {
-        match self {
-            MenuTarget::Branch(branch) if branch.is_remote => {
-                format!("refs/remotes/{}", branch.name)
-            }
-            MenuTarget::Branch(branch) => format!("refs/heads/{}", branch.name),
-            MenuTarget::Tag(tag) => format!("refs/tags/{tag}"),
-        }
+fn branch_ref(branch: &BranchInfo) -> GitRef {
+    GitRef {
+        name: branch.name.clone(),
+        kind: if branch.is_remote {
+            RefKind::Remote
+        } else {
+            RefKind::Local
+        },
+        is_current: branch.is_current,
+        upstream: branch.upstream.clone(),
     }
 }
 
@@ -656,20 +288,6 @@ async fn git_output(dir: &Path, args: &[&str]) -> String {
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default()
-}
-
-/// `git fetch origin dev:dev` for local branch `dev` tracking `origin/dev`:
-/// fetches and fast-forwards a branch that isn't checked out.
-fn update_args(name: &str, upstream: &str) -> Option<Vec<String>> {
-    let (remote, branch) = upstream.split_once('/')?;
-    if remote.is_empty() || branch.is_empty() {
-        return None;
-    }
-    Some(vec![
-        "fetch".into(),
-        remote.into(),
-        format!("{branch}:{name}"),
-    ])
 }
 
 fn count(n: u32) -> String {
@@ -755,14 +373,14 @@ impl PickerDelegate for BranchPopupDelegate {
                     if branch.behind > 0 {
                         window.dispatch_action(git::Pull.boxed_clone(), cx);
                     }
-                } else if let Some(ops) = &self.ops {
-                    ops.checkout(&branch, cx);
+                } else if let Some(actions) = &self.actions {
+                    actions.checkout(&branch_ref(&branch), cx);
                 }
             }
             Entry::Tag(tag, _) => {
                 cx.emit(DismissEvent);
-                if let Some(ops) = &self.ops {
-                    ops.checkout_revision(tag.to_string(), cx);
+                if let Some(actions) = &self.actions {
+                    actions.checkout(&GitRef::tag(tag), cx);
                 }
             }
         }
@@ -922,61 +540,5 @@ impl BranchPopupDelegate {
                 picker.delegate.branch_menu(target, weak_picker, window, cx)
             })
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn updates_another_branch_by_fast_forward_fetch() {
-        assert_eq!(
-            update_args("main", "origin/main"),
-            Some(vec!["fetch".into(), "origin".into(), "main:main".into()])
-        );
-        assert_eq!(
-            update_args("fb", "origin/feature/fb"),
-            Some(vec![
-                "fetch".into(),
-                "origin".into(),
-                "feature/fb:fb".into()
-            ])
-        );
-        assert_eq!(update_args("main", "main"), None);
-    }
-
-    #[test]
-    fn compares_full_refs_so_a_tag_cannot_shadow_a_branch() {
-        let branch = |name: &'static str, is_remote| {
-            MenuTarget::Branch(BranchInfo {
-                name: name.into(),
-                is_current: false,
-                is_remote,
-                is_favorite: false,
-                behind: 0,
-                ahead: 0,
-                upstream: None,
-            })
-        };
-        assert_eq!(branch("dev", false).full_ref(), "refs/heads/dev");
-        assert_eq!(
-            branch("origin/dev", true).full_ref(),
-            "refs/remotes/origin/dev"
-        );
-        assert_eq!(MenuTarget::Tag("v1".into()).full_ref(), "refs/tags/v1");
-    }
-
-    #[test]
-    fn checks_branch_names_like_git() {
-        assert_eq!(branch_name_problem("feature/login"), None);
-        assert!(branch_name_problem("").is_some());
-        assert!(branch_name_problem("has space").is_some());
-        assert!(branch_name_problem("a..b").is_some());
-        assert!(branch_name_problem("-x").is_some());
-        assert!(branch_name_problem("x.lock").is_some());
-        assert!(branch_name_problem("x/").is_some());
-        assert_eq!(revision_problem("v6.0.2"), None);
-        assert!(revision_problem("a b").is_some());
     }
 }

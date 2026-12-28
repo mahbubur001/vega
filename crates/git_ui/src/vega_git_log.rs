@@ -1,7 +1,7 @@
 //! VEGA: PhpStorm's Git tool window: a tree of branches and tags beside the
 //! Log, and a History tab for each file it was opened for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use collections::HashSet;
@@ -9,30 +9,32 @@ use db::kvp::KeyValueStore;
 use editor::{Editor, EditorEvent};
 use git::repository::{Branch, LogSource, RepoPath};
 use gpui::{
-    Action, App, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    Pixels, Render, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, actions, px,
-    uniform_list,
+    Action, Anchor, App, Context, DismissEvent, DragMoveEvent, Entity, EventEmitter, FocusHandle,
+    Focusable, Global, MouseButton, MouseDownEvent, Pixels, Point, Render, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window, actions, anchored, deferred, px, uniform_list,
 };
 use project::git_store::{GitStore, GitStoreEvent, RepositoryEvent, RepositoryId};
-use ui::{Tooltip, prelude::*};
+use ui::{ContextMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 use workspace::Workspace;
 use workspace::dock::{DockPosition, Panel, PanelEvent};
 
 use crate::git_graph::GitGraph;
 use crate::git_graph::vega_log::{chevron, short_ref_name};
-use crate::vega_git_commands;
+use crate::vega_git_actions::{GitActions, GitRef, RefKind};
+use crate::{vega_favorites, vega_git_commands};
 
 actions!(
     git_log,
     [
         /// Opens the Git window with the log, or hides it.
         ToggleFocus,
+        /// Opens the menu of the selected commit at the mouse pointer.
+        ShowCommitMenu,
     ]
 );
 
 const DOCK_POSITION_KEY: &str = "vega_git_log_dock_position";
-const FAVORITES_KEY: &str = "vega_git_log_favorites";
 const HEAD: &str = "HEAD";
 const ROW_HEIGHT: Pixels = px(22.);
 const MIN_TREE_WIDTH: Pixels = px(130.);
@@ -183,17 +185,10 @@ impl RefFolder {
     }
 }
 
-/// `main` and `master` are favorites until they are unmarked: `toggled` holds
-/// the branches that were changed by hand.
-fn is_favorite(ref_name: &str, toggled: &HashSet<String>) -> bool {
-    let by_default = matches!(ref_name, "refs/heads/main" | "refs/heads/master");
-    by_default != toggled.contains(ref_name)
-}
-
 fn tree_rows(
     branches: &[Branch],
     tags: &[SharedString],
-    toggled_favorites: &HashSet<String>,
+    favorites: &BTreeSet<String>,
     collapsed: &HashSet<String>,
     query: &str,
 ) -> Vec<TreeRow> {
@@ -208,7 +203,7 @@ fn tree_rows(
             revision: Some(branch.ref_name.clone()),
             is_current: branch.is_head,
             kind: TreeKind::Branch {
-                favorite: branch.is_head || is_favorite(&branch.ref_name, toggled_favorites),
+                favorite: branch.is_head || favorites.contains(branch.name()),
                 ahead: tracking.map_or(0, |tracking| tracking.ahead),
                 behind: tracking.map_or(0, |tracking| tracking.behind),
             },
@@ -297,7 +292,8 @@ pub struct GitLogPanel {
     tags: Vec<SharedString>,
     /// Keys of folders in the tree.
     collapsed: HashSet<String>,
-    toggled_favorites: HashSet<String>,
+    favorites: BTreeSet<String>,
+    context_menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
     scroll_handle: UniformListScrollHandle,
     tags_task: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -321,12 +317,6 @@ impl GitLogPanel {
             Some("right") => DockPosition::Right,
             _ => DockPosition::Bottom,
         };
-        let toggled_favorites = kvp
-            .read_kvp(FAVORITES_KEY)
-            .log_err()
-            .flatten()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
         let tree_filter = cx.new(|cx| {
             let mut editor = Editor::single_line(window, cx);
             editor.set_placeholder_text("Branch or tag", window, cx);
@@ -364,7 +354,8 @@ impl GitLogPanel {
             rows: Arc::default(),
             tags: Vec::new(),
             collapsed: HashSet::default(),
-            toggled_favorites,
+            favorites: BTreeSet::new(),
+            context_menu: None,
             scroll_handle: UniformListScrollHandle::new(),
             tags_task: Task::ready(()),
             _subscriptions: subscriptions,
@@ -385,6 +376,7 @@ impl GitLogPanel {
             GitStoreEvent::RepositoryUpdated(_, event, is_active) if *is_active => match event {
                 RepositoryEvent::HeadChanged | RepositoryEvent::BranchListChanged => {
                     self.load_tags(cx);
+                    self.forget_missing_revisions(false, cx);
                     self.update_rows(cx);
                 }
                 RepositoryEvent::TagsChanged => self.load_tags(cx),
@@ -531,6 +523,7 @@ impl GitLogPanel {
             .unwrap_or_default();
             this.update(cx, |this, cx| {
                 this.tags = tags;
+                this.forget_missing_revisions(true, cx);
                 this.update_rows(cx);
             })
             .ok();
@@ -538,11 +531,19 @@ impl GitLogPanel {
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
+        // Read again each time: the branch popup changes them too.
+        if let Some(repository) = self.git_store.read(cx).active_repository() {
+            self.favorites = vega_favorites::load(&repository, cx);
+        }
+        self.rebuild_rows(cx);
+    }
+
+    fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
         self.rows = match self.git_store.read(cx).active_repository() {
             Some(repository) => Arc::new(tree_rows(
                 &repository.read(cx).branch_list,
                 &self.tags,
-                &self.toggled_favorites,
+                &self.favorites,
                 &self.collapsed,
                 &self.tree_filter.read(cx).text(cx),
             )),
@@ -576,21 +577,93 @@ impl GitLogPanel {
             .cloned()
     }
 
-    fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
-        let Some(revision) = self.selected_revision(cx) else {
+    fn actions(&self, cx: &App) -> Option<GitActions> {
+        let repository = self.git_store.read(cx).active_repository()?;
+        Some(GitActions::new(self.workspace.clone(), repository, cx))
+    }
+
+    fn git_ref(&self, revision: &str, cx: &App) -> Option<GitRef> {
+        if let Some(tag) = revision.strip_prefix("refs/tags/") {
+            return Some(GitRef::tag(tag.to_string().into()));
+        }
+        let repository = self.git_store.read(cx).active_repository()?;
+        let repository = repository.read(cx);
+        repository
+            .branch_list
+            .iter()
+            .find(|branch| {
+                branch.ref_name.as_ref() == revision || (revision == HEAD && branch.is_head)
+            })
+            .map(GitRef::from_branch)
+    }
+
+    fn selected_ref(&self, cx: &App) -> Option<GitRef> {
+        self.git_ref(&self.selected_revision(cx)?, cx)
+    }
+
+    fn toggle_favorite(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(repository) = self.git_store.read(cx).active_repository() {
+            self.favorites = vega_favorites::toggle(&repository, name, cx);
+            self.rebuild_rows(cx);
+        }
+    }
+
+    /// A branch or tag that was deleted or renamed can't limit the log.
+    fn forget_missing_revisions(&mut self, tags_loaded: bool, cx: &mut Context<Self>) {
+        for tab in self.tabs.clone() {
+            let Some(revision) = tab.read(cx).vega_revision().cloned() else {
+                continue;
+            };
+            let is_missing = if revision.starts_with("refs/tags/") {
+                tags_loaded && !self.tags.contains(&revision)
+            } else {
+                revision.starts_with("refs/") && self.git_ref(&revision, cx).is_none()
+            };
+            if is_missing {
+                tab.update(cx, |tab, cx| tab.vega_set_revision(None, cx));
+            }
+        }
+    }
+
+    fn show_ref_menu(
+        &mut self,
+        revision: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(actions), Some(target)) = (self.actions(cx), self.git_ref(revision, cx)) else {
             return;
         };
-        let revision = revision.to_string();
-        if !self.toggled_favorites.remove(&revision) {
-            self.toggled_favorites.insert(revision);
-        }
-        if let Some(json) = serde_json::to_string(&self.toggled_favorites).log_err() {
-            let kvp = KeyValueStore::global(cx);
-            db::write_and_log(cx, move || async move {
-                kvp.write_kvp(FAVORITES_KEY.into(), json).await
+        let is_favorite = self.favorites.contains(target.name.as_ref());
+        let panel = cx.weak_entity();
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            let menu = actions.ref_menu(menu, &target, cx);
+            if target.kind == RefKind::Tag {
+                return menu;
+            }
+            let label = if is_favorite {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            };
+            menu.separator().entry(label, None, move |_, cx| {
+                panel
+                    .update(cx, |panel, cx| panel.toggle_favorite(&target.name, cx))
+                    .ok();
+            })
+        });
+        window.focus(&menu.focus_handle(cx), cx);
+        let subscription =
+            cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+                if menu.focus_handle(cx).contains_focused(window, cx) {
+                    this.focus_handle.focus(window, cx);
+                }
+                this.context_menu.take();
+                cx.notify();
             });
-        }
-        self.update_rows(cx);
+        self.context_menu = Some((menu, position, subscription));
+        cx.notify();
     }
 
     fn toggle_zoom(&mut self, _: &workspace::ToggleZoom, _: &mut Window, cx: &mut Context<Self>) {
@@ -728,9 +801,18 @@ impl GitLogPanel {
                 .icon_size(IconSize::Small)
                 .icon_color(color)
         };
-        let can_favorite = self.selected_revision(cx).is_some_and(|revision| {
-            revision.starts_with("refs/") && !revision.starts_with("refs/tags/")
+        let selected = self.selected_ref(cx);
+        let is_local = self.actions(cx).is_some_and(|actions| actions.is_local());
+        let can_favorite = selected
+            .as_ref()
+            .is_some_and(|target| target.kind != RefKind::Tag);
+        let can_update = selected
+            .as_ref()
+            .is_some_and(|target| target.is_current || (is_local && target.can_update()));
+        let can_delete = selected.as_ref().is_some_and(|target| {
+            target.can_delete() && (is_local || target.kind == RefKind::Local)
         });
+        let can_compare = is_local && selected.as_ref().is_some_and(|target| !target.is_current);
         v_flex()
             .flex_none()
             .w(px(32.))
@@ -760,6 +842,55 @@ impl GitLogPanel {
                     cx.notify();
                 })),
             )
+            .when(self.show_tree, |this| {
+                this.child(
+                    button("vega-git-new-branch", IconName::Plus, Color::Muted)
+                        .tooltip(Tooltip::text("New Branch…"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let Some(actions) = this.actions(cx) else {
+                                return;
+                            };
+                            let base = this.selected_ref(cx).map(|target| target.name.to_string());
+                            actions.new_branch(base.clone(), base.as_deref(), window, cx);
+                        })),
+                )
+                .child(
+                    button("vega-git-update", IconName::ArrowDown, Color::Info)
+                        .disabled(!can_update)
+                        .tooltip(Tooltip::text("Update Selected"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let (Some(actions), Some(target)) =
+                                (this.actions(cx), this.selected_ref(cx))
+                            {
+                                actions.update(&target, window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    button("vega-git-delete", IconName::Trash, Color::Muted)
+                        .disabled(!can_delete)
+                        .tooltip(Tooltip::text("Delete"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let (Some(actions), Some(target)) =
+                                (this.actions(cx), this.selected_ref(cx))
+                            {
+                                actions.delete(&target, window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    button("vega-git-compare", IconName::Diff, Color::Info)
+                        .disabled(!can_compare)
+                        .tooltip(Tooltip::text("Compare with Current"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let (Some(actions), Some(target)) =
+                                (this.actions(cx), this.selected_ref(cx))
+                            {
+                                actions.compare_with_current(&target, window, cx);
+                            }
+                        })),
+                )
+            })
             .child(
                 button("vega-git-fetch", IconName::ArrowCircle, Color::Success)
                     .tooltip(Tooltip::text("Fetch All Remotes"))
@@ -770,7 +901,11 @@ impl GitLogPanel {
                     button("vega-git-favorite", IconName::Star, Color::Warning)
                         .disabled(!can_favorite)
                         .tooltip(Tooltip::text("Mark or Unmark as Favorite"))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(target) = this.selected_ref(cx) {
+                                this.toggle_favorite(&target.name, cx);
+                            }
+                        })),
                 )
                 .child(
                     button("vega-git-expand", IconName::ExpandVertical, Color::Muted)
@@ -916,7 +1051,17 @@ impl GitLogPanel {
             _ => content,
         };
         let clicked = row.clone();
+        let menu_for = row.revision.clone();
         content
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if let Some(revision) = &menu_for {
+                        this.show_ref_menu(revision, event.position, window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .on_click(cx.listener(
                 move |this, _, _, cx| match (&clicked.kind, &clicked.revision) {
                     (TreeKind::Folder { key, .. }, _) => {
@@ -1021,6 +1166,16 @@ impl Render for GitLogPanel {
             .bg(cx.theme().colors().panel_background)
             .child(self.render_title(cx))
             .child(body)
+            .children(self.context_menu.as_ref().map(|(menu, position, _)| {
+                deferred(
+                    anchored()
+                        .position(*position)
+                        .anchor(Anchor::TopLeft)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.clone()),
+                )
+                .with_priority(1)
+            }))
     }
 }
 
@@ -1225,8 +1380,9 @@ mod tests {
         ];
         let tags = ["refs/tags/v2".into(), "refs/tags/rel/v1".into()];
         let none = HashSet::default();
+        let favorites = BTreeSet::from(["main".to_string()]);
         assert_eq!(
-            labels(&tree_rows(&branches, &tags, &none, &none, "")),
+            labels(&tree_rows(&branches, &tags, &favorites, &none, "")),
             [
                 "HEAD (Current Branch)",
                 "Local",
@@ -1243,7 +1399,7 @@ mod tests {
             ]
         );
         let collapsed = HashSet::from_iter(["/Local/fix".to_string(), "/Tags".to_string()]);
-        let favorites = HashSet::from_iter(["refs/heads/main".to_string()]);
+        let favorites = BTreeSet::new();
         assert_eq!(
             labels(&tree_rows(&branches, &tags, &favorites, &collapsed, "")),
             [
@@ -1259,7 +1415,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&tree_rows(&branches, &tags, &none, &collapsed, " DEV")),
+            labels(&tree_rows(&branches, &tags, &favorites, &collapsed, " DEV")),
             ["dev", "origin/dev"]
         );
     }

@@ -54,6 +54,20 @@ pub struct Side {
     pub label: SharedString,
 }
 
+impl Side {
+    /// The files on disk; only for the new side.
+    pub fn working_tree() -> Self {
+        Self {
+            revision: String::new(),
+            label: "Working Tree".into(),
+        }
+    }
+
+    fn is_working_tree(&self) -> bool {
+        self.revision.is_empty()
+    }
+}
+
 #[derive(Debug)]
 struct Comparison {
     old_only_commits: usize,
@@ -174,18 +188,39 @@ async fn read_object(dir: &Path, object: Option<RawObject>) -> Result<Content> {
     }
 }
 
+/// A file as it is on disk. For a link that is where it points, as in Git.
+fn read_from_disk(dir: &Path, path: &str) -> Result<Content> {
+    let path = dir.join(path);
+    let metadata = std::fs::symlink_metadata(&path)?;
+    if metadata.is_dir() {
+        return Ok(Content::NotShown("(submodule not shown)"));
+    }
+    if metadata.is_symlink() {
+        let target = std::fs::read_link(&path)?;
+        return Ok(Content::Text(target.to_string_lossy().into_owned()));
+    }
+    if metadata.len() > MAX_FILE_BYTES as u64 {
+        return Ok(Content::NotShown("(large file not shown)"));
+    }
+    Ok(Content::from_bytes(std::fs::read(&path)?))
+}
+
 async fn load(dir: &Path, old: &Side, new: &Side) -> Result<Comparison> {
-    let range = format!("{}...{}", old.revision, new.revision);
-    let raw_args = [
+    let on_disk = new.is_working_tree();
+    let new_commit = if on_disk { "HEAD" } else { &new.revision };
+    let range = format!("{}...{new_commit}", old.revision);
+    let mut raw_args = vec![
         "diff",
         "--raw",
         "--no-abbrev",
         "--no-renames",
         "-z",
         &old.revision,
-        &new.revision,
-        "--",
     ];
+    if !on_disk {
+        raw_args.push(&new.revision);
+    }
+    raw_args.push("--");
     let count_args = ["rev-list", "--left-right", "--count", &range, "--"];
     let (raw, counts) = futures::try_join!(git(dir, &raw_args), git(dir, &count_args))?;
     let (old_only_commits, new_only_commits) =
@@ -195,8 +230,17 @@ async fn load(dir: &Path, old: &Side, new: &Side) -> Result<Comparison> {
     let total_files = changes.len();
     let files = stream::iter(changes.into_iter().take(MAX_FILES))
         .map(|change| async move {
-            let (old, new) =
-                futures::try_join!(read_object(dir, change.old), read_object(dir, change.new))?;
+            // Git gives no id for a file that is only on disk.
+            let is_on_disk =
+                on_disk && change.new.is_none() && change.status != StatusCode::Deleted;
+            let new = async {
+                if is_on_disk {
+                    read_from_disk(dir, &change.path)
+                } else {
+                    read_object(dir, change.new).await
+                }
+            };
+            let (old, new) = futures::try_join!(read_object(dir, change.old), new)?;
             anyhow::Ok(ComparedFile {
                 path: RepoPath::from_rel_path(RelPath::from_unix_str(&change.path)?),
                 status: change.status,
@@ -453,6 +497,9 @@ impl CompareView {
         } else {
             plural(self.total_files, "file")
         };
+        if self.new.is_working_tree() {
+            return files;
+        }
         format!(
             "{files} · {} only in {} · {} only in {}",
             plural(self.new_only_commits, "commit"),
@@ -712,6 +759,25 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn compares_with_the_files_on_disk() {
+        let dir = diverged_repository();
+        let dir = dir.path();
+        std::fs::write(dir.join("on-disk.txt"), "staged\n").expect("writes");
+        run_git(dir, &["add", "on-disk.txt"]);
+        std::fs::write(dir.join("on-disk.txt"), "disk\n").expect("writes");
+        let comparison =
+            futures::executor::block_on(load(dir, &side("main"), &Side::working_tree()))
+                .expect("compares");
+        let file = comparison
+            .files
+            .iter()
+            .find(|file| file.path.as_unix_str() == "on-disk.txt")
+            .expect("lists the file");
+        assert_eq!(file.old, Content::Missing);
+        assert_eq!(file.new, text("disk\n"));
     }
 
     #[test]

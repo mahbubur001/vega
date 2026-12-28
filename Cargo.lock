@@ -21340,17 +21340,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "collections",
- "db",
- "futures 0.3.34",
  "git",
  "git_ui",
  "gpui",
  "picker",
  "project",
- "serde_json",
  "ui",
  "util",
- "vega_dialog",
  "workspace",
 ]
 

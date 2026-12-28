@@ -228,6 +228,126 @@ fn with_lines(old: &str, new: &str, rows: &Range<u32>) -> String {
     result
 }
 
+/// Taking over a commit's changes, or undoing them, as a new commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    CherryPick,
+    Revert,
+}
+
+impl Pick {
+    fn command(self) -> &'static str {
+        match self {
+            Pick::CherryPick => "cherry-pick",
+            Pick::Revert => "revert",
+        }
+    }
+
+    fn head(self) -> &'static str {
+        match self {
+            Pick::CherryPick => "CHERRY_PICK_HEAD",
+            Pick::Revert => "REVERT_HEAD",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PickOutcome {
+    Done,
+    /// The branch already is as the commit would make it.
+    NothingToDo,
+    /// Git waits for these files to be resolved.
+    Conflicts(Vec<String>),
+}
+
+async fn revision_exists(directory: &Path, revision: &str) -> bool {
+    run(directory, &["rev-parse", "--quiet", "--verify", revision])
+        .await
+        .is_ok()
+}
+
+pub(crate) async fn pick(directory: &Path, pick: Pick, sha: &str) -> Result<PickOutcome> {
+    // Otherwise what was started before could be taken for this pick.
+    for head in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_HEAD"] {
+        ensure!(
+            !revision_exists(directory, head).await,
+            "Finish or abort the merge, cherry-pick or revert in progress first"
+        );
+    }
+    let editor = [("GIT_EDITOR", Path::new("true"))];
+    let Err(error) = run_with(directory, &editor, &[pick.command(), sha]).await else {
+        return Ok(PickOutcome::Done);
+    };
+    let conflicts = run_text(directory, &["diff", "--name-only", "--diff-filter=U", "-z"]).await?;
+    let conflicts: Vec<String> = conflicts
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !conflicts.is_empty() {
+        return Ok(PickOutcome::Conflicts(conflicts));
+    }
+    let is_waiting = revision_exists(directory, pick.head()).await;
+    let nothing_staged = run(directory, &["diff", "--cached", "--quiet"])
+        .await
+        .is_ok();
+    // An empty revert only says so on stdout.
+    if nothing_staged && (is_waiting || error.to_string().is_empty()) {
+        if is_waiting {
+            abort_pick(directory, pick).await?;
+        }
+        return Ok(PickOutcome::NothingToDo);
+    }
+    Err(error)
+}
+
+pub(crate) async fn abort_pick(directory: &Path, pick: Pick) -> Result<()> {
+    run(directory, &[pick.command(), "--abort"]).await?;
+    Ok(())
+}
+
+/// What a commit changed, in all files or in one; a merge is compared with the
+/// branch it was made on.
+pub(crate) async fn commit_patch(
+    directory: &Path,
+    sha: &str,
+    path: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "show",
+        "-m",
+        "--first-parent",
+        "--format=",
+        "--binary",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        sha,
+        "--",
+    ];
+    args.extend(path);
+    let patch = run(directory, &args).await?;
+    ensure!(!patch.is_empty(), "The commit changes no files");
+    Ok(patch)
+}
+
+/// Takes back what a commit did to one file, on disk only.
+pub(crate) async fn revert_file(directory: &Path, sha: &str, path: &str) -> Result<()> {
+    let patch = commit_patch(directory, sha, Some(path)).await?;
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(&patch)?;
+    file.flush()?;
+    let patch = file.path().to_string_lossy();
+    run(
+        directory,
+        &["apply", "--reverse", "--whitespace=nowarn", "--", &patch],
+    )
+    .await?;
+    Ok(())
+}
+
 /// The repository's own setting for a command to run before each commit. Git
 /// never copies it with a clone, so nobody else can choose the command.
 const BEFORE_COMMIT_KEY: &str = "vega.beforeCommit";
@@ -438,6 +558,101 @@ mod tests {
 
     fn read(directory: &Path, file: &str) -> String {
         std::fs::read_to_string(directory.join(file)).unwrap()
+    }
+
+    async fn head(directory: &Path) -> String {
+        let sha = run_text(directory, &["rev-parse", "HEAD"]).await.unwrap();
+        sha.trim().to_string()
+    }
+
+    #[gpui::test]
+    async fn picks_and_reverts_commits(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = repository().await;
+        let directory = folder.path();
+        commit(directory, "a.txt", "one\n", "first").await;
+        run(directory, &["switch", "--quiet", "-c", "fix"])
+            .await
+            .unwrap();
+        commit(directory, "b.txt", "b\n", "add b").await;
+        let add_b = head(directory).await;
+        commit(directory, "a.txt", "fix\n", "change a").await;
+        let change_a = head(directory).await;
+        run(directory, &["switch", "--quiet", "main"])
+            .await
+            .unwrap();
+
+        // Changes that aren't in the way stay.
+        std::fs::write(directory.join("a.txt"), "local\n").unwrap();
+        let picked = pick(directory, Pick::CherryPick, &add_b).await.unwrap();
+        assert_eq!(picked, PickOutcome::Done);
+        assert_eq!(read(directory, "b.txt"), "b\n");
+        assert_eq!(read(directory, "a.txt"), "local\n");
+        // Changes that are in the way stop it, and nothing is left half done.
+        assert!(pick(directory, Pick::CherryPick, &change_a).await.is_err());
+        assert_eq!(read(directory, "a.txt"), "local\n");
+        let again = pick(directory, Pick::CherryPick, &add_b).await.unwrap();
+        assert_eq!(again, PickOutcome::NothingToDo);
+        assert_eq!(read(directory, "a.txt"), "local\n");
+        assert!(!revision_exists(directory, "CHERRY_PICK_HEAD").await);
+
+        let reverted = pick(directory, Pick::Revert, &add_b).await.unwrap();
+        assert_eq!(reverted, PickOutcome::Done);
+        assert!(!directory.join("b.txt").exists());
+        let again = pick(directory, Pick::Revert, &add_b).await.unwrap();
+        assert_eq!(again, PickOutcome::NothingToDo);
+
+        // A conflict waits until it is resolved or aborted.
+        commit(directory, "a.txt", "main\n", "change a too").await;
+        let before = head(directory).await;
+        let conflict = pick(directory, Pick::CherryPick, &change_a).await.unwrap();
+        assert_eq!(conflict, PickOutcome::Conflicts(vec!["a.txt".to_string()]));
+        assert!(pick(directory, Pick::Revert, &before).await.is_err());
+        abort_pick(directory, Pick::CherryPick).await.unwrap();
+        assert_eq!(read(directory, "a.txt"), "main\n");
+        assert_eq!(head(directory).await, before);
+    }
+
+    #[gpui::test]
+    async fn makes_patches_of_commits(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = repository().await;
+        let directory = folder.path();
+        commit(directory, "a.txt", "one\n", "first").await;
+        let first = head(directory).await;
+        std::fs::write(directory.join("b.txt"), "b\n").unwrap();
+        commit(directory, "a.txt", "two\n", "second").await;
+        let second = head(directory).await;
+        run(directory, &["switch", "--quiet", "-c", "side", &first])
+            .await
+            .unwrap();
+        commit(directory, "c.txt", "c\n", "side").await;
+        run(directory, &["switch", "--quiet", "main"])
+            .await
+            .unwrap();
+        run(directory, &["merge", "--quiet", "--no-edit", "side"])
+            .await
+            .unwrap();
+        let merge = head(directory).await;
+
+        let patch = async |sha: &str, path| {
+            String::from_utf8(commit_patch(directory, sha, path).await.unwrap()).unwrap()
+        };
+        assert!(patch(&first, None).await.starts_with("diff --git"));
+        let both = patch(&second, None).await;
+        assert!(both.contains("+two") && both.contains("+b"));
+        assert!(!patch(&second, Some("a.txt")).await.contains("+b"));
+        let merged = patch(&merge, None).await;
+        assert!(merged.contains("+c") && !merged.contains("+two"));
+
+        // Only the one file, only on disk.
+        revert_file(directory, &second, "a.txt").await.unwrap();
+        assert_eq!(read(directory, "a.txt"), "one\n");
+        assert_eq!(read(directory, "b.txt"), "b\n");
+        assert_eq!(head(directory).await, merge);
+        assert!(revert_file(directory, &second, "a.txt").await.is_err());
+        revert_file(directory, &second, "b.txt").await.unwrap();
+        assert!(!directory.join("b.txt").exists());
     }
 
     #[gpui::test]

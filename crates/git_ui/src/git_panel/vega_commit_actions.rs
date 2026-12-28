@@ -226,7 +226,11 @@ impl GitPanel {
             return;
         };
         let name = match paths.as_slice() {
-            [path] => path.rsplit('/').next().unwrap_or(path).to_string(),
+            // Without the file's own ending: macOS hides `.patch`, so the name
+            // would look like the file itself.
+            [path] => std::path::Path::new(path)
+                .file_stem()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
             _ => "changes".to_string(),
         };
         let target = cx.prompt_for_new_path(&directory, Some(&format!("{name}.patch")));

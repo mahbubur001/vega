@@ -585,6 +585,13 @@ impl GitGraph {
             .on_action(cx.listener(|this, _: &OpenCommitView, window, cx| {
                 this.open_selected_commit_view(window, cx);
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::vega_git_log::ShowCommitMenu, window, cx| {
+                    if let Some(ix) = this.selected_entry_idx {
+                        this.vega_show_commit_menu(ix, window.mouse_position(), window, cx);
+                    }
+                },
+            ))
             .on_action(cx.listener(Self::copy_selected_commit_sha))
             .on_action(cx.listener(Self::copy_selected_commit_tag))
             .on_action(
@@ -673,6 +680,7 @@ impl GitGraph {
                     anchored()
                         .position(context_menu.position)
                         .anchor(Anchor::TopLeft)
+                        .snap_to_window_with_margin(px(8.))
                         .child(context_menu.menu.clone()),
                 )
                 .with_priority(1)
@@ -771,6 +779,20 @@ impl GitGraph {
                 h_flex()
                     .flex_none()
                     .gap_0p5()
+                    .when(self.vega_is_local(cx), |this| {
+                        this.child(
+                            IconButton::new("vega-log-cherry-pick", IconName::GitCommit)
+                                .icon_size(IconSize::Small)
+                                .icon_color(Color::Warning)
+                                .disabled(!self.vega_can_cherry_pick(cx))
+                                .tooltip(Tooltip::text("Cherry-Pick"))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.vega_cherry_pick_selected(cx)
+                                    }),
+                                ),
+                        )
+                    })
                     .child(
                         IconButton::new("vega-log-refresh", IconName::RotateCw)
                             .icon_size(IconSize::Small)
@@ -1451,7 +1473,8 @@ impl GitGraph {
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.select_entry(ix, ScrollStrategy::Nearest, cx);
-                            this.handle_entry_secondary_mouse_down(ix, event, window, cx);
+                            this.vega_show_commit_menu(ix, event.position, window, cx);
+                            cx.stop_propagation();
                         }),
                     )
                     .child(div().flex_none().h_full().overflow_hidden().child(graph))
@@ -1571,6 +1594,13 @@ impl GitGraph {
             .unwrap_or_default()
     }
 
+    pub(super) fn vega_selected_file(&self, cx: &App) -> Option<ChangedFileEntry> {
+        let selected = self.vega_log.as_ref()?.selected_file.as_ref()?;
+        self.vega_changed_files(cx)
+            .into_iter()
+            .find(|file| file.repo_path == *selected)
+    }
+
     fn vega_open_file_diff(
         &self,
         file: &ChangedFileEntry,
@@ -1631,20 +1661,12 @@ impl GitGraph {
                     has_commit,
                 )
                 .tooltip(Tooltip::text("Show Diff"))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let selected = this
-                        .vega_log
-                        .as_ref()
-                        .and_then(|log| log.selected_file.clone());
-                    let file = this
-                        .vega_changed_files(cx)
-                        .into_iter()
-                        .find(|file| Some(&file.repo_path) == selected.as_ref());
-                    match file {
+                .on_click(
+                    cx.listener(|this, _, window, cx| match this.vega_selected_file(cx) {
                         Some(file) => this.vega_open_file_diff(&file, window, cx),
                         None => this.open_selected_commit_view(window, cx),
-                    }
-                })),
+                    }),
+                ),
             )
             .child(
                 button(
@@ -1660,6 +1682,22 @@ impl GitGraph {
                     cx.notify();
                 })),
             )
+            .when(self.vega_is_local(cx), |this| {
+                this.child(
+                    button(
+                        "vega-log-revert-file",
+                        IconName::Undo,
+                        Color::Muted,
+                        self.vega_selected_file(cx).is_some(),
+                    )
+                    .tooltip(Tooltip::text("Revert Changes in Selected File"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.vega_revert_selected_file(window, cx)
+                        }),
+                    ),
+                )
+            })
             .child(div().flex_1())
             .child(
                 button(

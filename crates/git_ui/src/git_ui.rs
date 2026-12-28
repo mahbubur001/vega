@@ -66,6 +66,8 @@ mod vega_code_checks;
 pub mod vega_commit_check;
 mod vega_commit_warnings;
 pub mod vega_compare;
+pub mod vega_favorites;
+pub mod vega_git_actions;
 mod vega_git_commands;
 pub mod vega_git_log;
 

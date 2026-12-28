@@ -1,5 +1,6 @@
 //! Favorite (★) branches, remembered per repository in the key-value store.
-//! Names are as the popup shows them: `dev`, or `origin/dev` for a remote one.
+//! Names are as the branch popup and the Git window show them: `dev`, or
+//! `origin/dev` for a remote one.
 
 use std::collections::BTreeSet;
 
@@ -10,18 +11,19 @@ use util::ResultExt as _;
 
 const NAMESPACE: &str = "vega_favorite_branches";
 
-pub(crate) fn load(repository: &Entity<Repository>, cx: &App) -> BTreeSet<String> {
+pub fn load(repository: &Entity<Repository>, cx: &App) -> BTreeSet<String> {
     KeyValueStore::global(cx)
         .scoped(NAMESPACE)
         .read(&key(repository, cx))
         .log_err()
         .flatten()
         .map(|saved| parse(&saved))
-        .unwrap_or_default()
+        // Until the first change, as in PhpStorm.
+        .unwrap_or_else(|| ["main", "master"].map(str::to_string).into())
 }
 
 /// Stars `name`, or removes its star, and returns the favorites after that.
-pub(crate) fn toggle(repository: &Entity<Repository>, name: &str, cx: &App) -> BTreeSet<String> {
+pub fn toggle(repository: &Entity<Repository>, name: &str, cx: &App) -> BTreeSet<String> {
     let favorites = toggled(load(repository, cx), name);
     let key = key(repository, cx);
     let store = KeyValueStore::global(cx);

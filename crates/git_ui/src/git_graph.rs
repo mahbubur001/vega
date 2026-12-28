@@ -1,4 +1,5 @@
 pub(crate) mod vega_log;
+mod vega_log_actions;
 
 pub use crate::commit_context_menu::{CopyCommitSha, CopyCommitTag, OpenCommitView};
 use crate::{
