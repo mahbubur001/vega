@@ -54,16 +54,12 @@ if [[ "$build" == 1 ]]; then
     features=(--features gpui_platform/runtime_shaders)
   fi
 
-  # The channel is compiled in from this file; put it back whatever happens.
-  channel_file=crates/zed/RELEASE_CHANNEL
-  previous_channel="$(cat "$channel_file")"
-  restore_channel() { printf '%s\n' "$previous_channel" > "$channel_file"; }
-  trap restore_channel EXIT
-  printf '%s\n' "$channel" > "$channel_file"
+  # Not through crates/zed/RELEASE_CHANNEL: writing that file makes cargo
+  # compile the 150 crates above release_channel again on every build.
+  export ZED_RELEASE_CHANNEL="$channel"
 
   echo "Building VEGA ($channel, release). The first build takes a long time."
   CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli ${features[@]+"${features[@]}"}
-  restore_channel
 fi
 [[ "$bundle" == 1 ]] || exit 0
 

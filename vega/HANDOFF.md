@@ -20,7 +20,7 @@ _Last updated: 2026-12-28, third session (PhpStorm's Commit window, see "Commit 
 5. Disk: the debug build cache grows by tens of GB per session. When space runs low, run `script/vega-clean-deps` (removes `target/debug/incremental` and every old copy in `target/debug/deps`, keeping the newest of each name; it freed 15 GB and 11 GB on 2026-11-21). Safe: cargo rebuilds what it needs.
 6. Optional: `export GITHUB_TOKEN=<a read-only token>` before launching VEGA. Language-server downloads use GitHub's API, which allows 60 requests an hour without a token; without one VEGA falls back to reading github.com's release pages, which works but is slower.
    Before pushing, also run `cargo check -p zed` (without `--all-targets`): tests and clippy build with `test-support` on, so they accept test-only functions such as `Project::open_buffer_with_lsp` that the real app doesn't have.
-   Commit with explicit paths, never `git add -A` or `commit -a`, while `script/vega-release-app` runs: it keeps `crates/zed/RELEASE_CHANNEL` at `preview` until it ends (that got pushed once, in `d71f966ac4`; fixed in `50992ee4ee`).
+   `script/vega-release-app` sets the channel with `ZED_RELEASE_CHANNEL`. It used to write `crates/zed/RELEASE_CHANNEL`, which made every release build compile 150 of the 254 crates again and once got `preview` committed (`d71f966ac4`, fixed in `50992ee4ee`). That file stays `dev`.
 7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, so run `cargo fmt --all` before every push.
 
 ## Where things stand
