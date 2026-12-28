@@ -767,7 +767,7 @@ impl GitPanel {
         })
     }
 
-    fn compare_against_base_submenu(
+    pub(super) fn compare_against_base_submenu(
         menu: ContextMenu,
         panel: WeakEntity<GitPanel>,
         window: &mut Window,

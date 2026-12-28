@@ -40,6 +40,7 @@ pub struct GitPanelSettings {
     pub warn_detached_head: bool,
     pub reformat_before_commit: bool,
     pub analyze_before_commit: bool,
+    pub compact_header: bool,
     pub preview_before_push: bool,
     pub commit_body_max_length: usize,
 }
@@ -98,6 +99,7 @@ impl Settings for GitPanelSettings {
             warn_detached_head: git_panel.warn_detached_head.unwrap(),
             reformat_before_commit: git_panel.reformat_before_commit.unwrap(),
             analyze_before_commit: git_panel.analyze_before_commit.unwrap(),
+            compact_header: git_panel.compact_header.unwrap(),
             preview_before_push: git_panel.preview_before_push.unwrap(),
             commit_body_max_length: git_panel.commit_body_max_length.unwrap(),
         }

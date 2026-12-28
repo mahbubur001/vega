@@ -7085,8 +7085,10 @@ impl GitPanel {
 
         PopoverMenu::new(id.into())
             .trigger_with_tooltip(
-                IconButton::new("view-options-menu-trigger", IconName::Filter)
-                    .icon_size(IconSize::Small),
+                // VEGA: PhpStorm's eye.
+                IconButton::new("view-options-menu-trigger", IconName::Eye)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Info),
                 Tooltip::text("View Options"),
             )
             .menu(move |window, cx| {
@@ -9129,7 +9131,8 @@ impl GitPanel {
     }
 
     fn list_item_height(&self) -> Rems {
-        rems(1.75)
+        // VEGA: PhpStorm's row height; upstream uses 1.75.
+        rems(1.375)
     }
 
     fn render_list_header(
@@ -9577,12 +9580,15 @@ impl GitPanel {
         let is_created = status.is_created();
 
         let label_color = if status_style == StatusStyle::LabelColor {
+            // VEGA: PhpStorm's colors: blue for changed, red for unversioned files.
             if has_conflict {
                 Color::VersionControlConflict
+            } else if status.is_untracked() {
+                Color::Error
             } else if is_created {
                 Color::VersionControlAdded
             } else if is_modified {
-                Color::VersionControlModified
+                Color::Info
             } else if is_deleted {
                 // We don't want a bunch of red labels in the list
                 Color::Disabled
@@ -10483,10 +10489,18 @@ impl Render for GitPanel {
             .child(
                 v_flex()
                     .size_full()
-                    .child(self.render_tab_bar(cx))
+                    .map(|this| {
+                        if GitPanelSettings::get_global(cx).compact_header {
+                            this.child(self.vega_render_title(cx))
+                        } else {
+                            this.child(self.render_tab_bar(cx))
+                        }
+                    })
                     .map(|this| match self.active_tab {
                         GitPanelTab::Changes => this
-                            .children(self.render_changes_header(window, cx))
+                            .when(!GitPanelSettings::get_global(cx).compact_header, |this| {
+                                this.children(self.render_changes_header(window, cx))
+                            })
                             .children(self.vega_render_toolbar(cx))
                             .when(!self.commit_editor_layout.is_expanded(), |this| {
                                 this.map(|this| {
@@ -11207,6 +11221,14 @@ mod tests {
             language_model::init(cx);
             editor::init(cx);
             crate::init(cx);
+            // VEGA: upstream's tests cover upstream's header.
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    let git_panel = settings.git_panel.get_or_insert_default();
+                    git_panel.compact_header = Some(false);
+                    git_panel.diff_stats = Some(true);
+                });
+            });
         });
     }
 
@@ -11626,6 +11648,38 @@ mod tests {
             assert_eq!(saved.message.as_deref(), Some("My draft"));
             assert_eq!(saved.original_message, None);
         });
+    }
+
+    #[gpui::test]
+    async fn test_vega_compact_header_replaces_the_tabs(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (_, _, workspace, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "file": "modified\n" }),
+            &[("file", StatusCode::Modified)],
+        )
+        .await;
+        let cx = &mut cx;
+        mount_git_panel(&workspace, &panel, cx);
+        draw_panel_frames(cx);
+        assert!(cx.debug_bounds("git-panel-changes-header").is_some());
+
+        cx.update(|_, cx| {
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.git_panel.get_or_insert_default().compact_header = Some(true);
+                });
+            });
+        });
+        draw_panel_frames(cx);
+        assert!(cx.debug_bounds("git-panel-changes-header").is_none());
+        let eye = cx
+            .debug_bounds("ICON-Eye")
+            .expect("View Options moved to the toolbar");
+        let menu = cx
+            .debug_bounds("ICON-EllipsisVertical")
+            .expect("the title has a menu");
+        assert!(menu.origin.y < eye.origin.y);
     }
 
     #[gpui::test]
@@ -16525,7 +16579,7 @@ mod tests {
             draw_panel_frames(cx);
             if header_popover {
                 let trigger = cx
-                    .debug_bounds("ICON-Filter")
+                    .debug_bounds("ICON-Eye")
                     .expect("View Options should be rendered");
                 cx.simulate_click(trigger.center(), Modifiers::none());
             } else {

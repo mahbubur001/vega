@@ -988,7 +988,7 @@ pub struct GitPanelSettingsContent {
 
     /// Whether to show the addition/deletion change count next to each file in the Git panel.
     ///
-    /// Default: true
+    /// Default: false
     pub diff_stats: Option<bool>,
 
     /// Whether to show a badge on the git panel icon with the count of uncommitted changes.
@@ -1041,6 +1041,12 @@ pub struct GitPanelSettingsContent {
     ///
     /// Default: false
     pub analyze_before_commit: Option<bool>,
+
+    /// VEGA: One title row and one toolbar above the changes, as in PhpStorm,
+    /// instead of the Changes and History tabs and the View Diff row.
+    ///
+    /// Default: true
+    pub compact_header: Option<bool>,
 
     /// VEGA: Show the commits and ask before a push.
     ///

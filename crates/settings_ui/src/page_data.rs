@@ -6773,7 +6773,7 @@ fn panels_page() -> SettingsPage {
         ]
     }
 
-    fn git_panel_section() -> [SettingsPageItem; 27] {
+    fn git_panel_section() -> [SettingsPageItem; 28] {
         [
             SettingsPageItem::SectionHeader("Git Panel"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -7217,6 +7217,25 @@ fn panels_page() -> SettingsPage {
                             .git_panel
                             .get_or_insert_default()
                             .analyze_before_commit = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Compact Header",
+                description: "One title row and one toolbar, as in PhpStorm, instead of tabs and the View Diff row.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("git_panel.compact_header"),
+                    pick: |settings_content| {
+                        settings_content.git_panel.as_ref()?.compact_header.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .git_panel
+                            .get_or_insert_default()
+                            .compact_header = value;
                     },
                 }),
                 metadata: None,

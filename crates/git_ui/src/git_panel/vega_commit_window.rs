@@ -31,6 +31,151 @@ impl GitPanel {
         INDENT_GUIDE_LEFT_OFFSET - px(10.) + self.vega_row_indent() + checkbox
     }
 
+    /// PhpStorm's title row: the window's name, a menu with what the toolbar
+    /// has no button for, and Hide.
+    pub(super) fn vega_render_title(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_history = self.active_tab == GitPanelTab::History;
+        let panel = cx.weak_entity();
+        h_flex()
+            .flex_none()
+            .h(Tab::container_height(cx))
+            .w_full()
+            .pl_2p5()
+            .pr_1()
+            .gap_1()
+            .justify_between()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .when(is_history, |this| {
+                        this.child(
+                            IconButton::new("vega-back-to-changes", IconName::ArrowLeft)
+                                .icon_size(IconSize::Small)
+                                .tooltip(Tooltip::text("Back to Commit"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.set_active_tab(GitPanelTab::Changes, window, cx)
+                                })),
+                        )
+                    })
+                    .child(
+                        Label::new(if is_history { "History" } else { "Commit" })
+                            .weight(gpui::FontWeight::SEMIBOLD),
+                    )
+                    .when(self.is_branch_mode() && !is_history, |this| {
+                        this.child(self.render_changes_mode_menu(cx))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_0p5()
+                    .child(
+                        PopoverMenu::new("vega-title-menu")
+                            .trigger_with_tooltip(
+                                IconButton::new(
+                                    "vega-title-menu-trigger",
+                                    IconName::EllipsisVertical,
+                                )
+                                .icon_size(IconSize::Small)
+                                .icon_color(Color::Warning),
+                                Tooltip::text("Options"),
+                            )
+                            .menu(move |window, cx| {
+                                Self::vega_title_menu(panel.clone(), window, cx)
+                            })
+                            .anchor(Anchor::TopRight),
+                    )
+                    .child(
+                        IconButton::new("vega-hide", IconName::Dash)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Warning)
+                            .tooltip(Tooltip::text("Hide"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::Close))),
+                    ),
+            )
+    }
+
+    fn vega_title_menu(
+        panel: WeakEntity<GitPanel>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<ContextMenu>> {
+        let state = panel
+            .read_with(cx, |panel, _| {
+                (
+                    panel.active_tab == GitPanelTab::History,
+                    panel.is_branch_mode(),
+                    panel.has_unstaged_changes(),
+                    panel.has_staged_changes(),
+                    !panel.stash_entries.entries.is_empty(),
+                    panel.list_focus_handle.clone(),
+                )
+            })
+            .ok()?;
+        let (is_history, is_branch_mode, has_unstaged, has_staged, has_stash, focus_handle) = state;
+        Some(ContextMenu::build(window, cx, move |menu, _, _| {
+            let show = |tab: GitPanelTab| {
+                let panel = panel.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    panel
+                        .update(cx, |panel, cx| panel.set_active_tab(tab, window, cx))
+                        .ok();
+                }
+            };
+            let menu = menu
+                .context(focus_handle)
+                .toggleable_entry(
+                    "Commit",
+                    !is_history,
+                    IconPosition::End,
+                    Some(ActivateChangesTab.boxed_clone()),
+                    show(GitPanelTab::Changes),
+                )
+                .toggleable_entry(
+                    "History",
+                    is_history,
+                    IconPosition::End,
+                    Some(ActivateHistoryTab.boxed_clone()),
+                    show(GitPanelTab::History),
+                );
+            if is_history {
+                return menu;
+            }
+            let uncommitted = panel.clone();
+            menu.separator()
+                .toggleable_entry(
+                    "Uncommitted Changes",
+                    !is_branch_mode,
+                    IconPosition::End,
+                    None,
+                    move |window, cx| {
+                        uncommitted
+                            .update(cx, |panel, cx| panel.enter_uncommitted_mode(window, cx))
+                            .ok();
+                    },
+                )
+                .submenu("Compare Against Base", move |menu, window, cx| {
+                    Self::compare_against_base_submenu(menu, panel.clone(), window, cx)
+                })
+                .when(!is_branch_mode, |menu| {
+                    menu.separator()
+                        .action("View Diff", Diff.boxed_clone())
+                        .action_disabled_when(!has_unstaged, "Stage All", StageAll.boxed_clone())
+                        .action_disabled_when(!has_staged, "Unstage All", UnstageAll.boxed_clone())
+                        .separator()
+                        .action("View Stash", zed_actions::git::ViewStash.boxed_clone())
+                        .action_disabled_when(!has_stash, "Stash Pop", StashPop.boxed_clone())
+                        .separator()
+                        .action("Apply Patch…", ApplyPatch.boxed_clone())
+                        .action(
+                            "Apply Patch from Clipboard",
+                            ApplyPatchFromClipboard.boxed_clone(),
+                        )
+                })
+        }))
+    }
+
     pub(super) fn vega_render_toolbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.active_repository.as_ref()?;
         if matches!(self.git_access, Some(Ok(GitAccess::No) | Err(_))) {
@@ -41,6 +186,7 @@ impl GitPanel {
                 .get_selected_entry()
                 .is_some_and(GitListEntry::is_selectable);
         let can_change = self.has_write_access(cx) && !self.project.read(cx).is_read_only(cx);
+        let compact = GitPanelSettings::get_global(cx).compact_header;
         let button = |id, icon, enabled: bool| {
             IconButton::new(id, icon)
                 .icon_size(IconSize::Small)
@@ -54,6 +200,14 @@ impl GitPanel {
                 .flex_none()
                 .gap_0p5()
                 .child(
+                    button("vega-refresh", IconName::RotateCw, true)
+                        .icon_color(Color::Success)
+                        .tooltip(Tooltip::text("Refresh"))
+                        .on_click(|_, _, cx| {
+                            project::git_store::GitStore::rescan_after_global_config_write(cx)
+                        }),
+                )
+                .child(
                     button("vega-rollback", IconName::Undo, has_file && can_change)
                         .tooltip(Tooltip::text("Rollback…"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -62,6 +216,7 @@ impl GitPanel {
                 )
                 .child(
                     button("vega-show-diff", IconName::FileDiff, has_file)
+                        .when(has_file, |button| button.icon_color(Color::Error))
                         .tooltip(Tooltip::text("Show Diff"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_solo_diff(&menu::SecondaryConfirm, window, cx)
@@ -87,6 +242,10 @@ impl GitPanel {
                         this.prompt_for_stash_message(kind, window, cx);
                     })),
                 )
+                .when(compact, |this| {
+                    this.child(self.render_view_options_menu("vega-view-options"))
+                })
+                .child(Divider::vertical().h_4().mx_1())
                 .child(
                     button(
                         "vega-select-opened",

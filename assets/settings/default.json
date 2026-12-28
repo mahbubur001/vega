@@ -1209,8 +1209,8 @@
     },
     // Whether to show the addition/deletion change count next to each file in the Git panel.
     //
-    // Default: true
-    "diff_stats": true,
+    // Default: false
+    "diff_stats": false,
     // Maximum length of the commit message title before a warning is shown.
     // Set to 0 to disable.
     //
@@ -1226,6 +1226,10 @@
     "reformat_before_commit": false,
     // Ask before committing files in which the language servers see errors.
     "analyze_before_commit": false,
+    // One title row and one toolbar above the changes, as in PhpStorm; the other
+    // commands are in the title's menu. When off, the panel has Changes and
+    // History tabs, and a row with View Diff and Stage All.
+    "compact_header": true,
     // Show the commits and ask before a push.
     "preview_before_push": true,
     // Warn when a line below the commit message's title is longer. 0 turns it off.
