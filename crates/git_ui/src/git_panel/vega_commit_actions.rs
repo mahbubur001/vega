@@ -647,7 +647,11 @@ impl GitPanel {
         .detach_and_log_err(cx);
     }
 
-    fn vega_amend_older_commit(&mut self, commit: UnpushedCommit, cx: &mut Context<Self>) {
+    pub(super) fn vega_amend_older_commit(
+        &mut self,
+        commit: UnpushedCommit,
+        cx: &mut Context<Self>,
+    ) {
         // Keeps the message being written, and brings it back afterwards.
         self.set_amend_pending(false, cx);
         self.set_amend_pending(true, cx);
@@ -656,6 +660,7 @@ impl GitPanel {
         // The author of an older commit stays the same.
         self.vega_author = None;
         self.vega_amend_target = Some(commit);
+        self.serialize(cx);
         cx.notify();
     }
 

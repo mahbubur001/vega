@@ -2458,8 +2458,15 @@ impl GitPanel {
                     .as_ref()
                     .is_none_or(|commit_template| commit_template.template.trim() != trimmed_text);
             let message = use_buffer_text.then_some(text);
-            let original_message = self.original_commit_message.clone();
-            let amend_pending = self.amend_pending;
+            let mut message = message;
+            let mut original_message = self.original_commit_message.clone();
+            let mut amend_pending = self.amend_pending;
+            // VEGA: amending an older commit ends with the session. Restoring it
+            // without its commit would put its message on the latest one.
+            if self.vega_amend_target.is_some() {
+                message = original_message.take();
+                amend_pending = false;
+            }
             if message.is_some() || original_message.is_some() || amend_pending {
                 commit_messages.insert(
                     work_directory_abs_path,
@@ -9653,7 +9660,8 @@ impl GitPanel {
                 let icon = file_icon
                     .map(Icon::from_path)
                     .unwrap_or_else(|| Icon::new(IconName::File))
-                    .size(IconSize::Small)
+                    // VEGA: the project panel's size.
+                    .size(IconSize::default())
                     .color(Color::Muted);
                 let reserves_chevron_slot =
                     tree_view && folder_indicator.shows_chevron() && folder_indicator.shows_icon();
@@ -9664,7 +9672,7 @@ impl GitPanel {
                             .gap_0p5()
                             .child(
                                 h_flex()
-                                    .size(IconSize::Small.rems())
+                                    .size(IconSize::default().rems())
                                     .invisible()
                                     .flex_none(),
                             )
@@ -9923,7 +9931,7 @@ impl GitPanel {
                     themed
                         .map(Icon::from_path)
                         .unwrap_or_else(|| Icon::new(fallback))
-                        .size(IconSize::Small)
+                        .size(IconSize::default())
                         .color(Color::Muted)
                 };
 
@@ -11589,6 +11597,35 @@ mod tests {
         });
         cx.run_until_parked();
         panel.read_with(&cx, |panel, _| assert_eq!(panel.vega_author, None));
+    }
+
+    #[gpui::test]
+    async fn test_vega_amending_an_older_commit_is_not_restored(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (_, _, _, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "file": "modified\n" }),
+            &[("file", StatusCode::Modified)],
+        )
+        .await;
+        panel.update(&mut cx, |panel, cx| {
+            panel
+                .commit_message_buffer(cx)
+                .update(cx, |buffer, cx| buffer.set_text("My draft", cx));
+            panel.vega_amend_older_commit(
+                crate::vega_git_commands::UnpushedCommit {
+                    sha: "abc".into(),
+                    message: "Older".into(),
+                },
+                cx,
+            );
+            assert_eq!(panel.commit_message_buffer(cx).read(cx).text(), "Older");
+            let saved = panel.serialized_commit_messages(cx);
+            let saved = saved.values().next().unwrap();
+            assert!(!saved.amend_pending);
+            assert_eq!(saved.message.as_deref(), Some("My draft"));
+            assert_eq!(saved.original_message, None);
+        });
     }
 
     #[gpui::test]
