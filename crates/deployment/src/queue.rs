@@ -53,6 +53,9 @@ pub struct TaskInfo {
     /// Local path for uploads, remote for downloads.
     pub source: String,
     pub target: String,
+    /// Part of a paste: `target` was chosen by the user, not by the mappings.
+    #[serde(default)]
+    pub pasted: bool,
     pub status: TaskStatus,
     pub bytes: u64,
     pub total: u64,
@@ -87,6 +90,7 @@ pub struct TaskSpec {
     pub server_name: String,
     pub source: String,
     pub target: String,
+    pub pasted: bool,
     /// Tasks sharing a key run strictly in order; queued uploads/downloads with the same key coalesce.
     pub key: String,
     /// Parallel tasks allowed for this server.
@@ -230,6 +234,7 @@ impl TransferQueue {
                 server_name: spec.server_name,
                 source: spec.source,
                 target: spec.target,
+                pasted: spec.pasted,
                 status: TaskStatus::Queued,
                 bytes: 0,
                 total: 0,
@@ -407,6 +412,14 @@ impl TransferQueue {
     }
 
     /// Removes finished entries from the history (Retry keeps working until then).
+    /// Drops a finished task from the list, as when it is started again.
+    pub fn forget(&self, task_id: u64) {
+        self.lock()
+            .history
+            .retain(|task| task.id != task_id || task.status.is_active());
+        let _ = self.events.send(QueueEvent::Idle);
+    }
+
     pub fn clear_finished(&self) {
         self.lock().history.retain(|t| t.status.is_active());
         let _ = self.events.send(QueueEvent::Idle);
@@ -430,6 +443,7 @@ mod tests {
             server_name: server.into(),
             source: key.into(),
             target: key.into(),
+            pasted: false,
             key: key.into(),
             concurrency: 2,
             job: Box::new(move |_p| f()),

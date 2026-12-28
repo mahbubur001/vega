@@ -8,6 +8,7 @@ use deployment::config::{AutoUpload, ConfigStore, Mapping, OverwriteCheck, Serve
 use deployment::credentials::Credentials;
 use deployment::engine::{Engine, PasteProgress};
 use deployment::prompt::*;
+use deployment::queue::TaskStatus;
 use deployment::sync::{CompareMode, SyncAction, SyncState};
 
 fn isolate() {
@@ -535,6 +536,35 @@ async fn pastes_folders_between_the_server_and_any_local_folder() {
 }
 
 #[tokio::test]
+async fn a_failed_file_of_a_paste_is_retried_to_where_it_was_pasted() {
+    let f = fixture(|_, _| {});
+    write(&f.remote.join("www/a.php"), "new");
+    let source = slash(&f.remote.join("www/a.php"));
+    let outside = f._dir.path().join("elsewhere");
+    // A file where the folder should be.
+    std::fs::write(&outside, "").unwrap();
+    let copies = [(source, outside.join("a.php"))];
+    let summary = f
+        .engine
+        .remote_download_to("local", &copies, false, &PasteProgress::new())
+        .await
+        .unwrap();
+    assert_eq!(summary.failed.len(), 1);
+    let failed = f.engine.queue.tasks().remove(0);
+    assert_eq!(failed.status, TaskStatus::Failed);
+
+    std::fs::remove_file(&outside).unwrap();
+    f.engine.retry(&failed).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(outside.join("a.php")).unwrap(),
+        "new"
+    );
+    let tasks = f.engine.queue.tasks();
+    assert_eq!(tasks.len(), 1, "the failed task is gone");
+    assert_eq!(tasks[0].status, TaskStatus::Done);
+}
+
+#[tokio::test]
 async fn a_cancelled_paste_stops_and_never_moves() {
     let f = fixture(|_, _| {});
     for i in 0..20 {
@@ -588,6 +618,7 @@ async fn remote_host_starts_at_the_root_path_not_the_mapping() {
 
 /// "After commit, upload changed files to": the files the commit touched go up; others don't.
 #[tokio::test]
+#[allow(clippy::disallowed_methods, reason = "a test may wait for git")]
 async fn uploads_the_files_a_commit_changed() {
     let f = fixture(|_, _| {});
     let git = |args: &[&str]| {

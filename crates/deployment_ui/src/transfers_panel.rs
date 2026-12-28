@@ -3,7 +3,6 @@
 //! failures and Cancel while transfers run (their progress is in the status bar).
 
 use std::ops::Range;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use db::kvp::KeyValueStore;
@@ -223,18 +222,7 @@ fn can_retry(task: &TaskInfo) -> bool {
 }
 
 async fn retry_task(engine: Arc<Engine>, task: TaskInfo) {
-    let result = match task.kind {
-        TaskKind::Upload => engine
-            .upload(Some(&task.server_id), &[PathBuf::from(&task.source)], true)
-            .await
-            .map(drop),
-        TaskKind::Download => engine
-            .remote_download(&task.server_id, std::slice::from_ref(&task.source))
-            .await
-            .map(drop),
-        _ => Ok(()),
-    };
-    if let Err(error) = result {
+    if let Err(error) = engine.retry(&task).await {
         engine.log_line(Level::Error, format!("Retry of {}: {error}", task.source));
     }
 }
@@ -365,6 +353,7 @@ mod tests {
             server_name: "S".into(),
             source: "/p/a.php".into(),
             target: "/www/a.php".into(),
+            pasted: false,
             status,
             bytes: 0,
             total: 0,

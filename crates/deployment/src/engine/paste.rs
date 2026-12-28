@@ -16,7 +16,7 @@ use crate::error::{ErrorCode, RemoteError, Result};
 use crate::mapper::join_remote;
 use crate::prompt::Level;
 use crate::protocol::EntryType;
-use crate::queue::TaskOutcome;
+use crate::queue::{TaskInfo, TaskKind, TaskOutcome};
 use crate::with_client;
 
 /// What a paste has done so far, shared between the engine and the UI.
@@ -93,6 +93,38 @@ impl Engine {
         for id in progress.state().task_ids {
             self.queue.cancel_task(id);
         }
+    }
+
+    /// Runs a failed upload or download again, to the same place.
+    pub async fn retry(self: &Arc<Self>, task: &TaskInfo) -> Result<()> {
+        if !matches!(task.kind, TaskKind::Upload | TaskKind::Download) {
+            return Ok(());
+        }
+        self.queue.forget(task.id);
+        let server = &task.server_id;
+        let source = &task.source;
+        let progress = PasteProgress::new();
+        match (task.kind, task.pasted) {
+            (TaskKind::Upload, true) => {
+                let copy = (PathBuf::from(source), task.target.clone());
+                self.remote_upload_to(server, &[copy], false, &progress)
+                    .await?;
+            }
+            (TaskKind::Upload, false) => {
+                self.upload(Some(server), &[PathBuf::from(source)], true)
+                    .await?;
+            }
+            (_, true) => {
+                let copy = (source.clone(), PathBuf::from(&task.target));
+                self.remote_download_to(server, &[copy], false, &progress)
+                    .await?;
+            }
+            (_, false) => {
+                self.remote_download(server, std::slice::from_ref(source))
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Pastes local files or folders onto the server: `copies` are `(local
@@ -297,13 +329,14 @@ impl Engine {
     /// Queues one file of a paste and hands it to [`track`].
     fn send(
         self: &Arc<Self>,
-        spec: crate::queue::TaskSpec,
+        mut spec: crate::queue::TaskSpec,
         source: String,
         destination: String,
         size: u64,
         tx: &mpsc::UnboundedSender<Pending>,
         progress: &PasteProgress,
     ) {
+        spec.pasted = true;
         let (id, rx) = self.queue.enqueue_tracked(spec);
         progress.update(|s| {
             s.files += 1;

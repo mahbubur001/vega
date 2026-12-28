@@ -445,12 +445,12 @@ mod tests {
 
     #[test]
     fn newest_version_first() {
-        let mut dirs = vec![
+        let mut dirs = [
             PathBuf::from("/x/PhpStorm2025.3"),
             PathBuf::from("/x/PhpStorm2026.2"),
             PathBuf::from("/x/PhpStorm2026.10"),
         ];
-        dirs.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+        dirs.sort_by_key(|dir| std::cmp::Reverse(version_key(dir)));
         assert_eq!(dirs[0], PathBuf::from("/x/PhpStorm2026.10"));
         assert_eq!(dirs[2], PathBuf::from("/x/PhpStorm2025.3"));
     }

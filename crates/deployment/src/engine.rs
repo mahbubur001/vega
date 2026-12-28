@@ -489,6 +489,7 @@ impl Engine {
             server_name: t.server.name.clone(),
             source: local.display().to_string(),
             target: remote.clone(),
+            pasted: false,
             key: format!("{}:{remote}", t.server.id),
             concurrency: t.options.concurrency as usize,
             job: Box::new(move |progress| {
@@ -522,6 +523,7 @@ impl Engine {
             server_name: t.server.name.clone(),
             source: remote.clone(),
             target: local.display().to_string(),
+            pasted: false,
             key: format!("{}:{remote}", t.server.id),
             concurrency: t.options.concurrency as usize,
             job: Box::new(move |progress| {
@@ -567,6 +569,7 @@ impl Engine {
             key: format!("{}:{source}", t.server.id),
             source,
             target,
+            pasted: false,
             concurrency: t.options.concurrency as usize,
             job: Box::new(move |_| op(engine, pool, tt)),
         })
