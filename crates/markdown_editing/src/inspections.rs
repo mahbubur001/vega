@@ -35,21 +35,32 @@ pub(crate) const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
 const DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, PartialEq)]
-struct Link {
+pub(crate) struct Link {
     /// The address with its escapes resolved.
-    address: String,
+    pub address: String,
     /// The address as written.
-    range: Range<usize>,
+    pub range: Range<usize>,
+}
+
+pub(crate) struct OutlineHeading {
+    /// The title as written, without the `#`s.
+    pub title: Range<usize>,
+    /// The anchor GitHub makes from the title as shown.
+    pub anchor: String,
 }
 
 #[derive(Default)]
-struct Outline {
-    links: Vec<Link>,
-    anchors: HashSet<String>,
+pub(crate) struct Outline {
+    pub links: Vec<Link>,
+    pub headings: Vec<OutlineHeading>,
+    /// Every anchor of the file.
+    pub anchors: HashSet<String>,
+    /// The ones written out, as in `{#id}` and `<a id="…">`.
+    pub fixed_anchors: HashSet<String>,
 }
 
 /// The links of a file, and the anchors that links to it can name.
-fn outline(text: &str) -> Outline {
+pub(crate) fn outline(text: &str) -> Outline {
     let parser = Parser::new_ext(text, PARSE_OPTIONS);
     let mut outline = Outline::default();
     // What completion offers must never be reported as missing.
@@ -69,7 +80,8 @@ fn outline(text: &str) -> Outline {
 
     // The links the parser is inside of, with where their text ends so far.
     let mut open_links: Vec<Option<(String, usize)>> = Vec::new();
-    let mut heading: Option<String> = None;
+    // The text of the heading the parser is inside of, and where it is.
+    let mut heading: Option<(String, Option<Range<usize>>)> = None;
     let mut seen: HashMap<String, usize> = HashMap::default();
     for (event, range) in parser.into_offset_iter() {
         match event {
@@ -101,33 +113,47 @@ fn outline(text: &str) -> Outline {
                 }
             }
             Event::Start(Tag::Heading { id, .. }) => {
-                outline.anchors.extend(id.map(|id| id.to_lowercase()));
-                heading = Some(String::new());
+                outline.fixed_anchors.extend(id.map(|id| id.to_lowercase()));
+                heading = Some((String::new(), None));
+                continue;
             }
             Event::End(TagEnd::Heading(_)) => {
-                let anchor = heading_anchor(&heading.take().unwrap_or_default());
+                let (title, title_range) = heading.take().unwrap_or_default();
+                let anchor = heading_anchor(&title);
                 let count = seen.entry(anchor.clone()).or_insert(0);
-                outline.anchors.insert(if *count == 0 {
+                let anchor = if *count == 0 {
                     anchor
                 } else {
                     format!("{anchor}-{count}")
-                });
+                };
                 *count += 1;
+                outline.anchors.insert(anchor.clone());
+                outline
+                    .headings
+                    .extend(title_range.map(|title| OutlineHeading { title, anchor }));
             }
             Event::Text(content) | Event::Code(content) => {
-                if let Some(heading) = &mut heading {
+                if let Some((heading, _)) = &mut heading {
                     heading.push_str(&content);
                 }
             }
             Event::Html(html) | Event::InlineHtml(html) => {
-                outline.anchors.extend(html_anchors(&html));
+                outline.fixed_anchors.extend(html_anchors(&html));
             }
             _ => {}
+        }
+        if let Some((_, title)) = &mut heading {
+            *title = Some(title.take().map_or(range.clone(), |title| {
+                title.start.min(range.start)..title.end.max(range.end)
+            }));
         }
         if let Some(Some((_, text_end))) = open_links.last_mut() {
             *text_end = range.end.max(*text_end);
         }
     }
+    outline
+        .anchors
+        .extend(outline.fixed_anchors.iter().cloned());
     outline.links.sort_by_key(|link| link.range.start);
     outline
 }
@@ -213,7 +239,7 @@ fn is_built_in_anchor(anchor: &str) -> bool {
     anchor.is_empty() || anchor == "top" || is_line || anchor.starts_with(":~:")
 }
 
-fn is_markdown_path(path: &str) -> bool {
+pub(crate) fn is_markdown_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|extension| extension == "md" || extension == "markdown")

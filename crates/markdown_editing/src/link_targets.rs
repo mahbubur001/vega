@@ -1,12 +1,13 @@
 //! What a link's address points to: completing files, folders and `#headers`
 //! while it is typed, and going to the header with cmd-click or Go to
-//! Definition. Everything else is left to the providers the editor came with.
+//! Definition. Renaming a header goes through here too. Everything else is left to the providers the editor came with.
 
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use collections::{HashMap, HashSet};
 use editor::{
-    CompletionContext, CompletionProvider, Editor, GotoDefinitionKind, SemanticsProvider,
+    CompletionContext, CompletionProvider, Editor, GotoDefinitionKind, RenameTarget,
+    SemanticsProvider,
 };
 use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity, Window};
 use language::{Anchor, Buffer, BufferRow, BufferSnapshot, CodeLabel, ToOffset as _, ToPoint as _};
@@ -19,7 +20,10 @@ use text::{BufferId, Point};
 use ui::IconName;
 use util::rel_path::RelPath;
 
-use crate::structure_edits::{Heading, headings};
+use crate::{
+    rename_header,
+    structure_edits::{Heading, headings},
+};
 
 /// The address the cursor is in, relative to `line`: the part in parentheses
 /// of `[text](address)`, or what follows `[label]: `.
@@ -533,7 +537,12 @@ impl SemanticsProvider for LinkDefinitions {
         buffer: &Entity<Buffer>,
         position: Anchor,
         cx: &mut App,
-    ) -> Task<anyhow::Result<Option<editor::RenameTarget>>> {
+    ) -> Task<anyhow::Result<Option<RenameTarget>>> {
+        if is_markdown(buffer, cx)
+            && let Some(title) = rename_header::title_range(buffer.read(cx), position)
+        {
+            return Task::ready(Ok(Some(RenameTarget::without_language_server(title))));
+        }
         self.inner.range_for_rename(buffer, position, cx)
     }
 
@@ -545,6 +554,13 @@ impl SemanticsProvider for LinkDefinitions {
         language_server_id: Option<lsp::LanguageServerId>,
         cx: &mut App,
     ) -> Option<Task<anyhow::Result<ProjectTransaction>>> {
+        if is_markdown(buffer, cx)
+            && let Some(project) = self.project.upgrade()
+            && let Some(rename) =
+                rename_header::rename(&project, buffer, position, new_name.clone(), cx)
+        {
+            return Some(rename);
+        }
         self.inner
             .perform_rename(buffer, position, new_name, language_server_id, cx)
     }

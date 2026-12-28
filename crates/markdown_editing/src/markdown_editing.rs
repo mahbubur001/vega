@@ -6,6 +6,7 @@ mod formatting_strip;
 mod inspections;
 mod line_edits;
 mod link_targets;
+mod rename_header;
 mod structure_edits;
 mod table_edits;
 mod text_edits;

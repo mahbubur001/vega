@@ -1600,6 +1600,16 @@ pub struct RenameTarget {
     language_server_id: Option<LanguageServerId>,
 }
 
+// VEGA: lets a `SemanticsProvider` outside this crate rename without a language server.
+impl RenameTarget {
+    pub fn without_language_server(range: Range<text::Anchor>) -> Self {
+        Self {
+            range,
+            language_server_id: None,
+        }
+    }
+}
+
 #[doc(hidden)]
 pub struct RenameState {
     pub range: Range<Anchor>,
