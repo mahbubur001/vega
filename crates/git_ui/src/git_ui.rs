@@ -71,6 +71,7 @@ pub mod vega_favorites;
 pub mod vega_git_actions;
 mod vega_git_commands;
 pub mod vega_git_log;
+mod vega_push_dialog;
 mod vega_rewrite;
 mod vega_rewrite_actions;
 mod vega_rewrite_dialogs;

@@ -431,22 +431,113 @@ async fn upstream(directory: &Path) -> Option<String> {
     Some(name.trim().to_string())
 }
 
+/// Commits a push question lists.
+const MAX_OUTGOING: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChangedFile {
+    /// Git's letter: `A`, `M`, `D`, `R`, …
+    pub status: char,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutgoingCommit {
+    pub hash: String,
+    pub subject: String,
+    /// Empty for merges.
+    pub files: Vec<ChangedFile>,
+}
+
+/// What a push would send.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Outgoing {
     pub upstream: Option<String>,
-    /// `abc1234 Subject`, newest first.
-    pub commits: Vec<String>,
+    pub count: usize,
+    /// Newest first, at most [`MAX_OUTGOING`].
+    pub commits: Vec<OutgoingCommit>,
+    /// Tags on the commits.
+    pub tags: Vec<String>,
 }
 
 /// The commits a push of `revision` would send.
 pub(crate) async fn outgoing(directory: &Path, revision: &str) -> Result<Outgoing> {
     let upstream = upstream(directory).await;
-    let mut args = vec!["log", "--no-color", "--format=%h %s", revision];
-    args.extend(unpushed_range(upstream.is_some()));
-    let log = run_text(directory, &args).await?;
+    let range = unpushed_range(upstream.is_some());
+    let mut count = vec!["rev-list", "--count", revision];
+    count.extend(range);
+    let count = run_text(directory, &count).await?.trim().parse()?;
+    if count == 0 {
+        return Ok(Outgoing {
+            upstream,
+            count,
+            commits: Vec::new(),
+            tags: Vec::new(),
+        });
+    }
+
+    let limit = format!("--max-count={MAX_OUTGOING}");
+    let mut log = vec![
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "--no-color",
+        "--name-status",
+        "--format=%x01%h%x00%s",
+        &limit,
+        revision,
+    ];
+    log.extend(range);
+    let log = run_text(directory, &log).await?;
+
+    let merged = format!("--merged={revision}");
+    let mut tagged = vec!["for-each-ref", "--format=%(refname:strip=2)", &merged];
+    let without: Vec<String> = match &upstream {
+        Some(_) => vec!["--no-merged=@{upstream}".to_string()],
+        None => run_text(
+            directory,
+            &["for-each-ref", "--format=%(refname)", "refs/remotes"],
+        )
+        .await?
+        .lines()
+        .map(|remote| format!("--no-merged={remote}"))
+        .collect(),
+    };
+    tagged.extend(without.iter().map(String::as_str));
+    tagged.push("refs/tags");
+    // The push itself doesn't need them.
+    let tags = run_text(directory, &tagged).await.unwrap_or_default();
     Ok(Outgoing {
         upstream,
-        commits: log.lines().map(str::to_string).collect(),
+        count,
+        commits: parse_outgoing(&log),
+        tags: tags.lines().map(str::to_string).collect(),
     })
+}
+
+fn parse_outgoing(log: &str) -> Vec<OutgoingCommit> {
+    log.split('\u{1}')
+        .filter_map(|record| {
+            let mut lines = record.lines();
+            let (hash, subject) = lines.next()?.split_once('\0')?;
+            let files = lines
+                .filter_map(|line| {
+                    let (status, paths) = line.split_once('\t')?;
+                    // A renamed file has its old name first.
+                    let path = paths.rsplit('\t').next()?;
+                    Some(ChangedFile {
+                        status: status.chars().next()?,
+                        path: path.to_string(),
+                    })
+                })
+                .collect();
+            Some(OutgoingCommit {
+                hash: hash.to_string(),
+                subject: subject.to_string(),
+                files,
+            })
+        })
+        .collect()
 }
 
 fn unpushed_range(has_upstream: bool) -> [&'static str; 2] {
@@ -882,15 +973,38 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let sent = outgoing(directory, "HEAD").await.unwrap();
-        assert_eq!((sent.upstream, sent.commits.len()), (None, 1));
+        assert_eq!(
+            (sent.upstream, sent.count, sent.commits.len()),
+            (None, 1, 1)
+        );
+        run(directory, &["tag", "pushed"]).await.unwrap();
         run(directory, &["push", "--quiet", "-u", "origin", "main"])
             .await
             .unwrap();
+        assert_eq!(outgoing(directory, "HEAD").await.unwrap().count, 0);
         commit(directory, "a.txt", "b\n", "second").await;
         let sent = outgoing(directory, "HEAD").await.unwrap();
         assert_eq!(sent.upstream.as_deref(), Some("origin/main"));
         assert_eq!(sent.commits.len(), 1);
-        assert!(sent.commits[0].ends_with(" second"));
+        assert_eq!(sent.commits[0].subject, "second");
         assert_eq!(unpushed_commits(directory, 30).await.unwrap().len(), 1);
+
+        run(directory, &["tag", "light"]).await.unwrap();
+        run(directory, &["mv", "a.txt", "ü.txt"]).await.unwrap();
+        commit(directory, "c.txt", "c\n", "third").await;
+        run(directory, &["tag", "--annotate", "-m", "v1", "v1"])
+            .await
+            .unwrap();
+        let sent = outgoing(directory, "HEAD").await.unwrap();
+        assert_eq!(sent.tags, ["light", "v1"]);
+        let files: Vec<_> = sent.commits[0]
+            .files
+            .iter()
+            .map(|file| (file.status, file.path.as_str()))
+            .collect();
+        assert_eq!(files, [('A', "c.txt"), ('R', "ü.txt")]);
+        // Only up to a commit: the newer tag stays out.
+        let sent = outgoing(directory, "HEAD^").await.unwrap();
+        assert_eq!((sent.count, sent.tags), (1, vec!["light".to_string()]));
     }
 }

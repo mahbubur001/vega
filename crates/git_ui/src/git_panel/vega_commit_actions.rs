@@ -6,12 +6,11 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::vega_git_commands::{self as commands, UnpushedCommit};
+use crate::vega_push_dialog::PushModal;
+use futures::channel::oneshot;
 use project::ProjectItem as _;
 use vega_dialog::NameModal;
 use zed_actions::deployment;
-
-/// Commits listed in the question before a push.
-const PREVIEWED_COMMITS: usize = 10;
 
 impl GitPanel {
     /// The repository's folder, when Git can be run in it directly.
@@ -750,19 +749,12 @@ impl GitPanel {
                 })?;
                 return anyhow::Ok(());
             }
-            let (question, detail) = push_question(branch.name(), &outgoing, false);
-            let answer = cx.update(|window, cx| {
-                window.prompt(
-                    PromptLevel::Info,
-                    &question,
-                    Some(&detail),
-                    &["Push", "Cancel"],
-                    cx,
-                )
+            let answer = this.update_in(cx, |this, window, cx| {
+                this.vega_ask_push(branch.name(), outgoing, false, window, cx)
             })?;
-            if answer.await != Ok(0) {
+            let Ok(tags) = answer.await else {
                 return Ok(());
-            }
+            };
             if !this.update(cx, |this, cx| {
                 this.start_remote_operation(RemoteOperationKind::Push, cx)
             })? {
@@ -817,7 +809,13 @@ impl GitPanel {
                     cx,
                 )
             });
-            let output = push.await?;
+            let mut output = push.await?;
+            if output.is_ok()
+                && let Err(error) =
+                    Self::vega_push_tags(&this, &repository, &remote, tags, cx).await
+            {
+                output = Err(error);
+            }
             let action = RemoteAction::Push(branch.name().to_owned().into(), remote);
             this.update(cx, |this, cx| match output {
                 Ok(output) => this.show_remote_output(action, output, cx),
@@ -866,41 +864,87 @@ impl GitPanel {
     }
 
     /// Asks before a push, with the commits it would send. `None` when there
-    /// is nothing to ask.
+    /// is nothing to ask; the answer is the tags to push too, or `None` for
+    /// Cancel.
     pub(super) fn vega_preview_push(
         &self,
         force: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Task<bool>> {
+    ) -> Option<Task<Option<Vec<String>>>> {
         if !GitPanelSettings::get_global(cx).preview_before_push {
             return None;
         }
         let directory = self.vega_local_directory(cx).filter(|path| path.is_dir())?;
         let branch = self.active_repository.as_ref()?.read(cx).branch.clone()?;
-        let branch = branch.name().to_string();
-        Some(cx.spawn_in(window, async move |_, cx| {
+        Some(cx.spawn_in(window, async move |this, cx| {
             let Some(outgoing) = commands::outgoing(&directory, "HEAD").await.log_err() else {
-                return true;
+                return Some(Vec::new());
             };
             if outgoing.commits.is_empty() {
-                return true;
+                return Some(Vec::new());
             }
-            let (question, detail) = push_question(&branch, &outgoing, force);
-            let answer = cx.update(|window, cx| {
-                window.prompt(
-                    PromptLevel::Info,
-                    &question,
-                    Some(&detail),
-                    &["Push", "Cancel"],
+            this.update_in(cx, |this, window, cx| {
+                this.vega_ask_push(branch.name(), outgoing, force, window, cx)
+            })
+            .ok()?
+            .await
+            .ok()
+        }))
+    }
+
+    /// Shows the push dialog. The answer is dropped on Cancel.
+    fn vega_ask_push(
+        &self,
+        branch: &str,
+        outgoing: commands::Outgoing,
+        force: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Vec<String>> {
+        let (sender, receiver) = oneshot::channel();
+        let branch = branch.to_string();
+        let workspace = self.workspace.clone();
+        // The workspace may be the one that is calling.
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.toggle_modal(window, cx, |_, cx| {
+                        PushModal::new(&branch, outgoing, force, sender, cx)
+                    })
+                })
+                .ok();
+        });
+        receiver
+    }
+
+    /// Pushes `tags` one by one, after the branch.
+    pub(super) async fn vega_push_tags(
+        this: &WeakEntity<Self>,
+        repository: &Entity<Repository>,
+        remote: &Remote,
+        tags: Vec<String>,
+        cx: &mut AsyncWindowContext,
+    ) -> anyhow::Result<()> {
+        for tag in tags {
+            let askpass = this.update_in(cx, |this, window, cx| {
+                this.askpass_delegate(format!("git push {} {tag}", remote.name), window, cx)
+            })?;
+            let reference = SharedString::from(format!("refs/tags/{tag}"));
+            let push = repository.update(cx, |repository, cx| {
+                repository.push(
+                    reference.clone(),
+                    reference,
+                    remote.name.clone(),
+                    None,
+                    askpass,
                     cx,
                 )
             });
-            match answer {
-                Ok(answer) => answer.await == Ok(0),
-                Err(_) => false,
-            }
-        }))
+            push.await?
+                .with_context(|| format!("The branch is pushed, but not the tag {tag}"))?;
+        }
+        Ok(())
     }
 }
 
@@ -909,31 +953,6 @@ const MAX_AMEND_TARGETS: usize = 30;
 
 /// Characters of a commit's title shown in a menu.
 const MAX_COMMIT_LABEL: usize = 60;
-
-fn push_question(branch: &str, outgoing: &commands::Outgoing, force: bool) -> (String, String) {
-    let count = match outgoing.commits.len() {
-        1 => "1 commit".to_string(),
-        count => format!("{count} commits"),
-    };
-    let target = match &outgoing.upstream {
-        Some(upstream) => format!("to {upstream}"),
-        None => format!("as the new remote branch {branch}"),
-    };
-    let mut lines: Vec<String> = outgoing
-        .commits
-        .iter()
-        .take(PREVIEWED_COMMITS)
-        .cloned()
-        .collect();
-    if outgoing.commits.len() > PREVIEWED_COMMITS {
-        lines.push(format!(
-            "…and {} more",
-            outgoing.commits.len() - PREVIEWED_COMMITS
-        ));
-    }
-    let push = if force { "Force push" } else { "Push" };
-    (format!("{push} {count} {target}?"), lines.join("\n"))
-}
 
 /// Reads `Name <email>`.
 fn parse_author(text: &str) -> Option<(SharedString, SharedString)> {
@@ -1071,19 +1090,5 @@ mod tests {
             None
         );
         assert_eq!(long_body_line("A long title\n\ntoo long", 0), None);
-    }
-
-    #[test]
-    fn the_push_question_lists_the_commits() {
-        let outgoing = |upstream: Option<&str>, count: usize| commands::Outgoing {
-            upstream: upstream.map(str::to_string),
-            commits: vec!["abc Fix".to_string(); count],
-        };
-        let (question, detail) = push_question("main", &outgoing(Some("origin/main"), 1), false);
-        assert_eq!(question, "Push 1 commit to origin/main?");
-        assert_eq!(detail, "abc Fix");
-        let (question, detail) = push_question("topic", &outgoing(None, 12), false);
-        assert_eq!(question, "Push 12 commits as the new remote branch topic?");
-        assert!(detail.ends_with("…and 2 more"));
     }
 }

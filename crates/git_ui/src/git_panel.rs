@@ -1358,7 +1358,7 @@ pub struct GitPanel {
     /// VEGA: Commit and Push; push once the commit being started is made.
     vega_push_after_commit: bool,
     /// VEGA: the question before a push was answered with Push.
-    vega_push_confirmed: bool,
+    vega_push_confirmed: Option<Vec<String>>,
     /// VEGA: the older commit that Amend changes, instead of the last one.
     vega_amend_target: Option<crate::vega_git_commands::UnpushedCommit>,
     /// VEGA: the author of the next commit, when it isn't the user.
@@ -1814,7 +1814,7 @@ impl GitPanel {
                 pending_commit: None,
                 vega_commit_checked: false,
                 vega_push_after_commit: false,
-                vega_push_confirmed: false,
+                vega_push_confirmed: None,
                 vega_amend_target: None,
                 vega_author: None,
                 pending_remote_operation: None,
@@ -5424,15 +5424,16 @@ impl GitPanel {
             return;
         };
         // VEGA: shows the commits first; the push starts again once confirmed.
-        if !std::mem::take(&mut self.vega_push_confirmed)
+        let vega_tags = self.vega_push_confirmed.take();
+        if vega_tags.is_none()
             && !select_remote
             && self.pending_remote_operation.is_none()
             && let Some(answer) = self.vega_preview_push(force_push, window, cx)
         {
             cx.spawn_in(window, async move |this, cx| {
-                if answer.await {
+                if let Some(tags) = answer.await {
                     this.update_in(cx, |this, window, cx| {
-                        this.vega_push_confirmed = true;
+                        this.vega_push_confirmed = Some(tags);
                         this.push(force_push, select_remote, window, cx);
                     })
                     .ok();
@@ -5509,7 +5510,15 @@ impl GitPanel {
                 )
             });
 
-            let remote_output = push.await?;
+            let mut remote_output = push.await?;
+            // VEGA: the tags ticked in the question before the push.
+            if remote_output.is_ok()
+                && let Err(error) =
+                    Self::vega_push_tags(&this, &repo, &remote, vega_tags.unwrap_or_default(), cx)
+                        .await
+            {
+                remote_output = Err(error);
+            }
 
             let action = RemoteAction::Push(branch.name().to_owned().into(), remote);
             this.update(cx, |this, cx| match remote_output {

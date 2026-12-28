@@ -11,8 +11,8 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
    - After publishing: check the public download and Check for Updates.
    - The Git window isn't in this release; it comes in the next version (raise the version number first).
 3. **Git window, batch 3: built.** What is left is clicking a few entries, see "Batch 3" under "Git window like PhpStorm's Git › Log".
-4. **Next task, for the next version:** the push question shows each commit's files and gets a "Push tags" option; Smart Checkout (stash, check out, unstash) when local changes are in the way.
-5. **Around 2026-12-31:** merge upstream, after the release.
+4. **Push dialog and Smart Checkout: built** (see the same section).
+5. **Next task: the upstream merge, around 2026-12-31**, after the release is published. Until then: the stale `origin/…` label after a push ("Open" in the Git window section).
 
 **Waiting for the owner:** click through the entries marked "Not clicked" in the Git window section, above all the right-clicks; say whether macOS still asks for the keychain password after an update (it shouldn't, since the builds are signed with one certificate).
 
@@ -121,6 +121,10 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
 - **How rewrites work:** new commits are made in memory (`git merge-tree`, `git commit-tree`; needs Git 2.40) and the branch moves only when all of them fit. A conflict changes nothing; staged and local changes survive. Only commits that aren't pushed, with no merge above them (up to 200). Amending an older commit uses this too; it used to run `git rebase --abort` on failure, which could end a rebase the owner had open.
 - **Batch 3 code:** `vega_rewrite.rs` (Git), `vega_rewrite_dialogs.rs`, `vega_rewrite_actions.rs`, `vega_log_actions.rs` (menus), `vega_log.rs` (`Marks`, the selection).
 - **Batch 3, clicked and checked with Git:** interactive rebase (move, squash, reword), Undo after it, ⇧↓ and Squash Commits, Undo, Reset (Mixed), Fixup, Edit Commit Message. **Not clicked:** Undo Commit, Squash Into, Drop Commit(s) (its Git part is tested), Push All up to Here (no automated test; the same `git push` was run by hand and moves the remote branch to that commit), ⌘-click and ⇧-click, opening the menu by right-click (background control can't; a key bound to `git_log::ShowCommitMenu` was used).
+- **Smart Checkout:** when a checkout (branch popup, branch tree, commit menu) is refused because of local changes, the message names the files and offers Smart Checkout: stash, check out, put back (staged stays staged). If the changes conflict with the new branch, the files get conflict markers and the stash "Smart Checkout" is kept. New files in the way are only reported. PhpStorm's Force Checkout isn't offered. Upstream's own branch picker doesn't have it. Code: `vega_checkout.rs`.
+- **Push dialog:** replaces the plain question before a push (same setting, Preview Before Push), also for Push All up to Here: commits (up to 200), the files of the selected one, and a checkbox for the tags on these commits, off at first. Tags are pushed one by one after the branch. Tags on commits that are already pushed aren't offered. Code: `vega_push_dialog.rs`, `outgoing` in `vega_git_commands.rs`, `vega_push_tags` in `git_panel/vega_commit_actions.rs`.
+- **Push dialog and Smart Checkout, clicked and checked with Git:** push one commit with its tag to a local remote; a refused checkout from the branch popup, Smart Checkout with a conflict. **Not clicked:** several commits in the push dialog, Force Push, a Smart Checkout without a conflict (tested), a tag push that fails.
+- **Open:** after a push, the log's `origin/…` label stayed on the old commit until the next refresh (seen once, 2026-12-28; the branch tree was right). `GitGraph` reloads on `HeadChanged` and `BranchListChanged`, so it is probably a matter of timing. Not investigated.
 - For a try by an agent: AeroSpace on the owner's Mac resizes the test window all the time, so clicks miss; take a screenshot before each one.
 - Ideas from PhpStorm not planned yet: Show Repository at Revision, Show My Branches.
 - The preview and the test repository are not in this repo; the owner's PhpStorm is the reference.
