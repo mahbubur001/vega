@@ -6,6 +6,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 - **Published:** VEGA Preview 1.36.0, https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre (tag on `7cf42b965e`). Downloads, signature and start were checked.
 - **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
+- **1.36.1 is being prepared** (started 2026-12-29): the version is raised, the notes are in `vega/release-notes/1.36.1-pre.md`, and the "VEGA release" workflow makes the draft `v1.36.1-pre`. Then: put the notes in, check the files, and ask the owner before publishing.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
