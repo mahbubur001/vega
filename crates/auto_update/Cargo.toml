@@ -42,4 +42,5 @@ clock= { workspace = true, "features" = ["test-support"] }
 futures.workspace = true
 gpui = { workspace = true, "features" = ["test-support"] }
 parking_lot.workspace = true
+settings = { workspace = true, features = ["test-support"] }
 zlog.workspace = true

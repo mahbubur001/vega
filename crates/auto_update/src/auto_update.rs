@@ -1,3 +1,5 @@
+mod vega_releases;
+
 use anyhow::{Context as _, Result};
 use client::{Client, CloudUrlExt as _};
 use db::kvp::KeyValueStore;
@@ -357,12 +359,13 @@ pub fn release_notes_url(cx: &mut App) -> Option<String> {
             let mut current_version = auto_updater.current_version.clone();
             current_version.pre = semver::Prerelease::EMPTY;
             current_version.build = semver::BuildMetadata::EMPTY;
+            let channel = release_channel;
             let release_channel = release_channel.dev_name();
             let path = format!("/releases/{release_channel}/{current_version}");
             let http_client = auto_updater.client.http_client();
-            // VEGA has no release notes page of its own yet (P10); never point at zed.dev.
+            // VEGA's own release page; never point at zed.dev.
             if is_zed_hosted(&http_client.base_url()) {
-                return None;
+                return vega_releases::page_url(channel, &current_version);
             }
             http_client.build_url(&path)
         }
@@ -696,13 +699,28 @@ impl AutoUpdater {
     ) -> Result<ReleaseAsset> {
         let client = this.read_with(cx, |this, _| this.client.clone());
 
-        // VEGA must never talk to zed.dev, and has no release host of its own yet (P10).
-        let base_url = client.http_client().base_url();
-        anyhow::ensure!(
-            !is_zed_hosted(&base_url),
-            "VEGA doesn't host {asset} builds yet (server_url is {base_url}). \
-             Install {asset} on the host yourself, or use a dev build, which builds it from source."
-        );
+        // VEGA must never talk to zed.dev: its builds are on GitHub, unless
+        // `server_url` names another server.
+        if is_zed_hosted(&client.http_client().base_url()) {
+            let found = vega_releases::find(
+                release_channel,
+                version.as_ref(),
+                asset,
+                os,
+                arch,
+                client.http_client(),
+            )
+            .await?;
+            return match found {
+                Some(release) => Ok(release),
+                // Nothing is released yet, so nothing is newer than this app.
+                None if asset == "zed" => Ok(ReleaseAsset {
+                    version: Version::new(0, 0, 0).to_string(),
+                    url: String::new(),
+                }),
+                None => anyhow::bail!("VEGA has no {asset} release for {os} {arch} yet"),
+            };
+        }
 
         let (system_id, metrics_id, is_staff) = if client.telemetry().metrics_enabled() {
             (
@@ -1231,7 +1249,8 @@ async fn install_release_macos(
         .file_name()
         .with_context(|| format!("invalid running app path {running_app_path:?}"))?;
 
-    let mount_path = temp_dir.path().join("Zed");
+    // The name of the volume that `script/vega-release-app --dmg` makes.
+    let mount_path = temp_dir.path().join("VEGA");
     let mut mounted_app_path: OsString = mount_path.join(running_app_filename).into();
 
     mounted_app_path.push("/");
@@ -1388,7 +1407,7 @@ mod tests {
     use client::Client;
     use clock::FakeSystemClock;
     use futures::channel::oneshot;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, UpdateGlobal as _};
     use http_client::{FakeHttpClient, Response};
     use settings::default_settings;
     use std::{
@@ -1440,7 +1459,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_remote_server_lookup_never_contacts_zed_dev(cx: &mut TestAppContext) {
+    async fn test_remote_server_lookup_uses_vega_releases_not_zed_dev(cx: &mut TestAppContext) {
         let base_url = "https://zed.dev";
         let requests = Arc::new(AtomicUsize::new(0));
         init_remote_server_lookup(Some(base_url), requests.clone(), cx);
@@ -1449,7 +1468,7 @@ mod tests {
             .spawn(async move |mut cx| {
                 AutoUpdater::get_remote_server_release_url(
                     ReleaseChannel::Stable,
-                    None,
+                    Some("1.2.3-dev+4".parse().unwrap()),
                     "linux",
                     "x86_64",
                     &mut cx,
@@ -1458,10 +1477,12 @@ mod tests {
             })
             .await;
 
-        let error = result.expect_err("lookup against zed.dev must be refused");
-        assert!(
-            error.to_string().contains("VEGA doesn't host"),
-            "unexpected error: {error:#}"
+        assert_eq!(
+            result.unwrap().as_deref(),
+            Some(
+                "https://github.com/mahbubur001/vega/releases/download/v1.2.3/\
+                 vega-remote-server-linux-x86_64.gz"
+            )
         );
         assert_eq!(
             requests.load(atomic::Ordering::SeqCst),
@@ -1496,7 +1517,10 @@ mod tests {
     #[gpui::test]
     fn test_release_notes_url_never_points_at_zed_dev(cx: &mut TestAppContext) {
         init_remote_server_lookup(Some("https://zed.dev"), Arc::new(AtomicUsize::new(0)), cx);
-        assert_eq!(cx.update(|cx| release_notes_url(cx)), None);
+        assert_eq!(
+            cx.update(|cx| release_notes_url(cx)).as_deref(),
+            Some("https://github.com/mahbubur001/vega/releases/tag/v0.100.0")
+        );
     }
 
     #[gpui::test]
@@ -1535,7 +1559,6 @@ mod tests {
     }
 
     #[gpui::test]
-    #[ignore = "VEGA disables update polling until it has its own update server (P10)"]
     async fn test_auto_update_downloads(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
         zlog::init_test();
@@ -1545,6 +1568,9 @@ mod tests {
 
         cx.update(|cx| {
             settings::init(cx);
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| settings.auto_update = Some(true));
+            });
 
             let current_version = semver::Version::new(0, 100, 0);
             release_channel::init_test(current_version, ReleaseChannel::Stable, cx);

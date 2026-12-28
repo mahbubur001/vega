@@ -201,10 +201,10 @@ impl ReleaseChannel {
 
     /// Returns whether we want to poll for updates for this [`ReleaseChannel`]
     ///
-    /// VEGA has no update server yet, so no channel polls; the upstream
-    /// endpoint belongs to Zed.
+    /// VEGA releases stable and preview builds on GitHub, see
+    /// `crates/auto_update/src/vega_releases.rs`.
     pub fn poll_for_updates(&self) -> bool {
-        false
+        matches!(self, ReleaseChannel::Stable | ReleaseChannel::Preview)
     }
 
     /// Returns the display name for this [`ReleaseChannel`].

@@ -1,0 +1,131 @@
+# VEGA: builds a release and puts it on GitHub as a draft. Only runs by hand;
+# nobody sees the draft, and no VEGA updates to it, until it is published on the
+# repository's Releases page.
+#
+# VEGA's updater and SSH projects look for these tags and file names
+# (crates/auto_update/src/vega_releases.rs).
+name: VEGA release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel
+        type: choice
+        options: [preview, stable]
+        default: preview
+
+concurrency:
+  group: vega-release
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CHANNEL: ${{ inputs.channel }}
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: tag
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
+          tag="v$version"
+          [[ "$CHANNEL" == preview ]] && tag="$tag-pre"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::$tag is already released. The updater only sees a higher version: raise the one in crates/zed/Cargo.toml."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macOS app
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: script/vega-release-app --channel "$CHANNEL" --dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: target/release/VEGA-*.dmg
+          if-no-files-found: error
+
+  # The program that VEGA runs on the other side of an SSH project.
+  remote-server:
+    name: Remote server (${{ matrix.arch }})
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          ./script/linux
+          sudo apt-get install -y musl-tools lld
+      - name: Build
+        run: |
+          printf '%s\n' "$CHANNEL" > crates/zed/RELEASE_CHANNEL
+          target="$ARCH-unknown-linux-musl"
+          rustup target add "$target"
+          export "CC_${ARCH}_unknown_linux_musl=musl-gcc"
+          cargo --config .cargo/bundle-config.toml build --release --target "$target" --package remote_server
+          strip --strip-debug "target/$target/release/remote-server"
+          gzip --stdout --best "target/$target/release/remote-server" > "vega-remote-server-linux-$ARCH.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-server-${{ matrix.arch }}
+          path: vega-remote-server-linux-*.gz
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: [version, macos, remote-server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Create the draft
+        run: |
+          flags=()
+          [[ "$CHANNEL" == preview ]] && flags=(--prerelease)
+          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "VEGA $TAG" \
+            --notes "Write what changed before publishing." "${flags[@]}"

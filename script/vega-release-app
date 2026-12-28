@@ -2,27 +2,31 @@
 # VEGA: build an optimized app for daily use on this Mac, without Apple
 # signing keys or cargo-bundle (script/bundle-mac needs both, and Xcode).
 #
-#   script/vega-release-app [--channel preview|stable] [--install] [--open]
+#   script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]
 #
 # Builds target/release/vega for the channel, wraps it as "VEGA Preview.app"
 # (or "VEGA.app") in target/release/, and signs it ad hoc so it runs on this
-# machine. --install copies it to /Applications; --open launches it.
+# machine. --install copies it to /Applications; --open launches it. --dmg also
+# makes the disk image that VEGA's updater downloads (see
+# .github/workflows/vega_release.yml).
 #
 # The app is not notarized: on another Mac, Gatekeeper refuses it until the
-# user allows it. It has no auto-update and no file associations.
+# user allows it. It has no file associations.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 channel=preview
 install=0
+dmg=0
 open_app=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel) channel="${2:-}"; shift 2 ;;
+    --dmg) dmg=1; shift ;;
     --install) install=1; shift ;;
     --open) open_app=1; shift ;;
-    *) echo "usage: script/vega-release-app [--channel preview|stable] [--install] [--open]" >&2; exit 2 ;;
+    *) echo "usage: script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]" >&2; exit 2 ;;
   esac
 done
 
@@ -112,6 +116,19 @@ rm -f "$entitlements"
 codesign --verify --deep "$app"
 
 echo "Built $app ($version, $commit, $(du -sh "$app" | cut -f1))"
+
+if [[ "$dmg" == 1 ]]; then
+  arch="$(uname -m)"
+  [[ "$arch" == arm64 ]] && arch=aarch64
+  image="target/release/VEGA-$arch.dmg"
+  staging="$(mktemp -d)"
+  cp -R "$app" "$staging/"
+  ln -s /Applications "$staging/Applications"
+  # The updater looks for a volume of this name.
+  hdiutil create -quiet -volname VEGA -srcfolder "$staging" -ov -format UDZO "$image"
+  rm -rf "$staging"
+  echo "Built $image ($(du -h "$image" | cut -f1))"
+fi
 
 if [[ "$install" == 1 ]]; then
   target="/Applications/$name.app"
