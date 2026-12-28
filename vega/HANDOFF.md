@@ -216,7 +216,7 @@ Known problems: Toggle comment (#13) is skipped on purpose, see the audit.
 3. Right-click menus: icons on the left in one column, a few colored; Deployment submenu icons.
 4. Sync tab re-compares after Apply/OK in the Servers dialog (mapping now `/domains/radiustheme.net/public_html/test-md`).
 5. Remote Host opens at the root path, and the mapped folder is bold green with the "↔ vega-merge-test" tag.
-Fixed 2026-12-28: Retry in the Transfers panel puts pasted files where they were pasted, and a retried task leaves the failed list. Known gap: `VEGA Preview.app` in /Applications is older than all of this; `script/vega-release-app --install` rebuilds it (full build, `target/release` was deleted).
+Fixed 2026-12-28: Retry in the Transfers panel puts pasted files where they were pasted, and a retried task leaves the failed list. `VEGA Preview.app` was rebuilt and installed the same day (`fcf3da1a7f`, 12 minutes, about 20 GB in `target/release`).
 
 **Before 2026-12-10:** the owner tries `/Applications/VEGA Preview.app` (see "Local beta" above). Then the owner's checks of 2026-12-08 (PhpStorm shortcuts, Claude Code Accept, cursor on save, Scratches section, language picker, terminal icons).
 
