@@ -6,6 +6,7 @@
 
 mod list_picker;
 mod naming;
+mod new_scratch_picker;
 mod section;
 
 use std::collections::HashSet;
@@ -20,10 +21,10 @@ use file_icons::FileIcons;
 use fs::Fs;
 use futures::StreamExt as _;
 use gpui::{
-    App, AppContext as _, AsyncWindowContext, Context, Global, Render, Task, WeakEntity, Window,
+    App, AppContext as _, AsyncWindowContext, Context, Global, Render, Task, TaskExt as _,
+    WeakEntity, Window,
 };
 use language::LanguageRegistry;
-use language_selector::LanguageSelector;
 use project::{Project, ProjectPath};
 use project_panel::ProjectPanel;
 use project_panel::project_panel_settings::ProjectPanelSettings;
@@ -44,6 +45,7 @@ use zed_actions::scratches::{
 
 use crate::list_picker::{ListPicker, PickerEntry};
 use crate::naming::{extension_of, free_name, next_buffer_name, run_command};
+use crate::new_scratch_picker::{NewScratchPicker, load_recent, recent_from_scratches};
 
 /// Where scratch files live (outside every project).
 pub fn scratches_dir() -> PathBuf {
@@ -285,23 +287,55 @@ fn selection_and_language(
     ((!text.is_empty()).then_some(text), language)
 }
 
-/// File › New › Scratch File: choose a language (VEGA's language picker),
+/// File › New › Scratch File: choose a language (recently used ones first),
 /// then create and open `scratch.<ext>` (with the editor's selection, if any).
 pub(crate) fn new_scratch_file(
     workspace: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let registry = workspace.project().read(cx).languages().clone();
     let (selection, language) = selection_and_language(workspace, window, cx);
+    if let Some(recent) = load_recent(cx) {
+        pick_scratch_language(workspace, recent, selection, language, window, cx);
+        return;
+    }
+    // The first time, the history comes from the scratches that exist.
+    let registry = workspace.project().read(cx).languages().clone();
+    let fs = workspace.project().read(cx).fs().clone();
+    cx.spawn_in(window, async move |workspace, cx| {
+        let scratches: Vec<PathBuf> = all_scratches(fs.as_ref())
+            .await
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let recent = recent_from_scratches(&registry, &scratches);
+        workspace.update_in(cx, |workspace, window, cx| {
+            pick_scratch_language(workspace, recent, selection, language, window, cx);
+        })
+    })
+    .detach_and_log_err(cx);
+}
+
+fn pick_scratch_language(
+    workspace: &mut Workspace,
+    recent: Vec<String>,
+    selection: Option<String>,
+    language: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let registry = workspace.project().read(cx).languages().clone();
     let fs = workspace.project().read(cx).fs().clone();
     let handle = cx.entity().downgrade();
+    // Selected text goes into the scratch, so its language is the likely one.
+    let preselect = language.filter(|_| selection.is_some());
     workspace.toggle_modal(window, cx, move |window, cx| {
-        LanguageSelector::pick(
-            registry.clone(),
-            language,
+        NewScratchPicker::new(
+            &registry.clone(),
+            recent,
+            preselect,
             move |name, window, cx| {
-                let (stem, extension) = scratch_file_for(&registry, name.as_ref());
+                let (stem, extension) = scratch_file_for(&registry, &name);
                 create_scratch(
                     handle,
                     fs,

@@ -86,8 +86,7 @@ impl LanguageSelector {
     }
 
     /// VEGA: the same picker, handing the chosen language to `on_pick`
-    /// instead of setting a buffer's language (New Scratch File, Change
-    /// Language of a scratch). `current` is marked "(current)" and preselected.
+    /// instead of setting a buffer's language (Change Language of a scratch). `current` is marked "(current)" and preselected.
     pub fn pick(
         language_registry: Arc<LanguageRegistry>,
         current: Option<String>,
@@ -351,7 +350,7 @@ impl PickerDelegate for LanguageSelectorDelegate {
         } else {
             (Vec::new(), 0)
         };
-        // A picker that hands the language on (New Scratch File) opens on the
+        // A picker that hands the language on (Change Language of a scratch) opens on the
         // most recent language; one for a buffer opens on the buffer's language.
         let select_most_recent = recent_row_count > 0 && matches!(self.target, Target::Callback(_));
         cx.spawn_in(window, async move |this, cx| {

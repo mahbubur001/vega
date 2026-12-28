@@ -1,5 +1,6 @@
 //! VEGA: the languages picked most recently, listed first in the language
-//! picker (New Scratch File, Change Language, the status bar's language).
+//! picker (Change Language of a scratch, the status bar's language). New Scratch
+//! File has its own popup and history (`scratches`, `new_scratch_picker.rs`).
 
 use db::kvp::KeyValueStore;
 use gpui::App;
