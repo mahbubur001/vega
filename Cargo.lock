@@ -23758,6 +23758,7 @@ dependencies = [
  "url",
  "util",
  "uuid",
+ "worktree",
  "zed_actions",
  "zlog",
 ]

@@ -28,6 +28,7 @@ mod toast_layer;
 mod toolbar;
 pub mod vega_autosave;
 pub mod vega_reload;
+pub mod vega_trust;
 pub mod welcome;
 pub mod workspace_error;
 mod workspace_settings;

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VEGA: trust window preview</title>
+<style>
+  /* The owner's Gruvbox colors, as in the other previews */
+  :root { --back:#3c3836; --panel:#3a3634; --header:#32302f; --editor:#282828; --raised:#494340; --hover:#544c47;
+    --border:#5b534d; --border-v:#494340; --text:#fbf1c7; --muted:#c5b597; --faint:#a89984; --accent:#83a598; --yellow:#fabd2f; --green:#b8bb26;
+    --ui:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,sans-serif; --mono:"JetBrains Mono","SF Mono",Menlo,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#282828; color:var(--text); font:15px/1.45 var(--ui); }
+  main { max-width:760px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  .lead { color:var(--muted); margin:0 0 18px; }
+  nav { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+  nav button { background:none; border:1px solid var(--border); color:var(--muted); padding:5px 12px; border-radius:6px; cursor:pointer; font:inherit; font-size:14px; }
+  nav button[aria-pressed=true] { background:var(--raised); color:var(--text); border-color:var(--accent); }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .stage { background:var(--back); border:1px solid var(--border-v); border-radius:10px; padding:36px 20px; display:flex; justify-content:center; }
+  .modal { width:100%; max-width:560px; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:0 14px 40px rgba(0,0,0,.4); overflow:hidden; }
+  .pad { padding:16px 18px; }
+  .head { background:var(--header); border-bottom:1px solid var(--border-v); }
+  .head h2 { margin:0 0 12px; font-size:16px; font-weight:600; }
+  .proj { display:flex; align-items:center; gap:10px; min-width:0; }
+  .proj + .proj { margin-top:8px; }
+  .tile { flex:none; width:30px; height:30px; border-radius:7px; display:grid; place-items:center; font-weight:600; font-size:13px; color:#282828; }
+  .proj b { display:block; font-weight:600; line-height:1.25; } .proj span { color:var(--muted); font-size:13.5px; overflow-wrap:anywhere; }
+  p { margin:0; } .muted { color:var(--muted); }
+  .sect { margin-top:16px; } .sect > h3 { font-size:13.5px; font-weight:500; color:var(--muted); margin:0 0 7px; }
+  .off { display:grid; grid-template-columns:1fr 1fr; gap:7px 16px; } .off div, .found div { display:flex; gap:8px; align-items:center; }
+  svg { width:16px; height:16px; flex:none; stroke:var(--faint); fill:none; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }
+  .found { border:1px solid var(--border-v); border-radius:6px; background:var(--editor); }
+  .found div { padding:7px 10px; } .found div + div { border-top:1px solid var(--border-v); }
+  .found code { font:13px var(--mono); } .found small { margin-left:auto; color:var(--muted); font-size:13px; text-align:right; } .found svg { stroke:var(--yellow); }
+  .none svg { stroke:var(--green); }
+  .also { margin-top:16px; padding-top:14px; border-top:1px solid var(--border-v); }
+  label { display:flex; align-items:center; gap:9px; cursor:pointer; } input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+  label code { font:13.5px var(--mono); }
+  .scope { margin:9px 0 0 25px; } .scope input { width:100%; background:var(--editor); border:1px solid var(--border); border-radius:5px; color:var(--text); font:13.5px var(--mono); padding:6px 9px; }
+  .scope p { color:var(--yellow); font-size:13.5px; margin-top:6px; }
+  .foot { display:flex; align-items:center; gap:8px; justify-content:flex-end; border-top:1px solid var(--border-v); padding:12px 18px; flex-wrap:wrap; }
+  .foot button { font:inherit; font-size:14.5px; border-radius:6px; padding:5px 11px; cursor:pointer; display:flex; gap:8px; align-items:center; color:var(--text); background:none; border:1px solid var(--border); }
+  .foot button:hover { background:var(--hover); } .foot kbd { font:12px var(--ui); color:var(--muted); }
+  .foot .go { background:var(--accent); border-color:var(--accent); color:#1d2021; font-weight:600; } .foot .go:hover { background:#95b5a9; } .foot .go kbd { color:#1d2021; }
+  .later { margin-top:9px; font-size:13.5px; color:var(--muted); }
+  .why { margin:22px 0 0; padding-left:20px; color:var(--muted); } .why li { margin:5px 0; } .why b { color:var(--text); font-weight:600; }
+  [hidden] { display:none !important; }
+  @media (max-width:520px) { .off { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Trust window: preview</h1>
+  <p class="lead">Pick a case. The checkbox works; the two buttons do nothing here.</p>
+  <nav id="nav">
+    <button data-s="plain" aria-pressed="true">Your project (EAT)</button>
+    <button data-s="found" aria-pressed="false">Project with its own settings</button>
+    <button data-s="many" aria-pressed="false">Several projects</button>
+  </nav>
+  <div class="stage"><div class="modal" role="dialog" aria-labelledby="t">
+    <div class="head pad"><h2 id="t"></h2><div id="projects"></div></div>
+    <div class="pad">
+      <p id="intro"></p>
+      <div class="sect"><h3 id="setup"></h3><div class="found" id="found"></div></div>
+      <div class="sect"><h3 id="off"></h3>
+        <div class="off">
+          <div><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 11.5h12"/><circle cx="6" cy="4.5" r="1.7"/><circle cx="10" cy="11.5" r="1.7"/></svg>Project settings</div>
+          <div><svg viewBox="0 0 16 16"><path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"/></svg>Language servers</div>
+          <div><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.8h.01M4.5 11.3h.01"/></svg>MCP servers</div>
+          <div><svg viewBox="0 0 16 16"><path d="m8 1.8 5.5 3v6.4L8 14.2l-5.5-3V4.8zM2.5 4.8 8 8l5.5-3.2M8 8v6.2"/></svg>Dev containers</div>
+        </div><p class="later" id="later"></p></div>
+      <div class="also">
+        <label><input type="checkbox" id="all"><span id="alltext"></span></label>
+        <div class="scope" id="scope" hidden><input id="path" value="/Users/mahbubur/dev" aria-label="Folder to trust"><p>This includes projects you add to this folder later.</p></div>
+      </div>
+    </div>
+    <div class="foot">
+      <button>Stay Restricted <kbd>⌃⌘S</kbd></button><button class="go"><span id="go"></span><kbd>↵</kbd></button></div>
+  </div></div>
+  <ul class="why">
+    <li><b>The title asks the question</b>, and the project's name and color tile show which one is meant.</li>
+    <li><b>New: it looks for you.</b> Today you're told to review two files yourself, even when the project has neither, as in EAT.</li>
+    <li><b>The folder field appears only when you tick the box</b>, with a note about what it covers.</li>
+    <li><b>The main button is easy to spot</b>, and it says what it does. Shortcuts stay the same.</li>
+  </ul>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const warn='<svg viewBox="0 0 16 16"><path d="M9.5 1.8H4a1 1 0 0 0-1 1v10.4a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.3zM9.3 2v3.5H13"/></svg>';
+const ok='<svg viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>';
+const tile=(n,p,c)=>`<div class="proj"><div class="tile" style="background:${c}">${n[0].toUpperCase()}</div><div><b>${n}</b><span>${p}</span></div></div>`;
+const none=t=>`<div class="none">${ok}<span>${t}</span></div>`;
+const row=(f,t)=>`<div>${warn}<code>${f}</code><small>${t}</small></div>`;
+const S={
+ plain:{t:'Do you trust this project?',p:tile('EAT','~/dev/EAT','#d79921'),f:none('No VEGA settings or dev container found'),go:'Trust Project',all:'Also trust every project in <code>~/dev</code>'},
+ found:{t:'Do you trust this project?',p:tile('shop-api','~/Downloads/shop-api','#b16286'),f:row('.vega/settings.json','2 language servers, 1 MCP server')+row('.devcontainer','1 dev container'),go:'Trust Project',all:'Also trust every project in <code>~/Downloads</code>'},
+ many:{t:'Do you trust these 3 projects?',p:tile('EAT','~/dev/EAT','#d79921')+tile('itemcoder','~/dev/itemcoder','#98971a')+tile('shop-api','~/Downloads/shop-api','#b16286'),f:row('shop-api/.vega/settings.json','2 language servers, 1 MCP server'),go:'Trust All 3',all:'Also trust every project in their parent folders'}};
+let cur='plain';
+function draw(){const s=S[cur];$('t').textContent=s.t;$('projects').innerHTML=s.p;$('found').innerHTML=s.f;$('go').textContent=s.go;$('alltext').innerHTML=s.all;
+ $('intro').textContent=`VEGA can run programs that a project asks for. Trust ${cur==='many'?'them':'it'} only if you know where the files come from.`;
+ const m=cur==='many',it=m?'them':'it';$('setup').textContent=m?'Set up by these projects':'Set up by this project';$('off').textContent=`Off until you trust ${it}`;$('later').textContent=`Not sure? Stay restricted, and trust ${it} later from the title bar.`;
+ $('path').value=cur==='found'?'/Users/mahbubur/Downloads':'/Users/mahbubur/dev';$('scope').hidden=!$('all').checked||cur==='many';
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===cur));}
+$('nav').onclick=e=>{if(e.target.dataset.s){cur=e.target.dataset.s;$('all').checked=false;draw();}};
+$('all').onchange=draw;
+const h=location.hash.slice(1).split('+');if(S[h[0]])cur=h[0];if(h[1])$('all').checked=true;draw();
+</script>
+</body>
+</html>

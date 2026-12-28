@@ -2,10 +2,13 @@
 //! and entries for the title bar's user menu while signed in.
 
 use gpui::{
-    Action as _, Animation, AnimationExt as _, App, Entity, Subscription, pulsating_between,
+    Action, Animation, AnimationExt as _, AnyElement, App, Div, Entity, FontWeight, Subscription,
+    pulsating_between,
 };
 use std::time::Duration;
-use ui::{Avatar, ContextMenu, Indicator, Tooltip, prelude::*};
+use ui::{
+    Avatar, CommonAnimationExt as _, ContextMenu, Indicator, ListItemSpacing, Tooltip, prelude::*,
+};
 
 use crate::account::{AccountStatus, GitHubAccount};
 use crate::engine::{SettingsSync, SyncStatus};
@@ -105,41 +108,77 @@ pub fn add_account_entries(menu: ContextMenu, cx: &App) -> ContextMenu {
     else {
         return menu;
     };
-    let (sync_status, sync_enabled, last_synced) = sync_state(cx);
+    let (sync_status, sync_enabled, _) = sync_state(cx);
     let profile_url = format!("https://github.com/{}", user.login);
 
     let menu = menu
+        .fixed_width(rems(18.).into())
+        .spacing(ListItemSpacing::Sparse)
         .custom_entry(
-            {
-                let login = format!("@{}", user.login);
-                move |_, _| {
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(Icon::new(IconName::Github).size(IconSize::Small))
-                        .child(Label::new(login.clone()))
-                        .into_any_element()
-                }
+            move |_, _| {
+                h_flex()
+                    .w_full()
+                    .py_1()
+                    .gap_2()
+                    .child(Avatar::new(user.avatar_url.clone()).size(px(32.)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Label::new(user.login.clone())
+                                    .weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .child(
+                                Label::new("GitHub account")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        Icon::new(IconName::ArrowUpRight)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .into_any_element()
             },
             move |_, cx| cx.open_url(&profile_url),
         )
-        .separator()
-        .header(status_label(&sync_status, last_synced));
-    let menu = match &sync_status {
-        SyncStatus::Conflict(_) => menu
-            .action(
-                "Keep This Machine's Settings",
-                UseLocalSettings.boxed_clone(),
-            )
-            .action("Use Settings from GitHub", UseSyncedSettings.boxed_clone()),
-        _ if sync_enabled => menu.action("Sync Now", SyncNow.boxed_clone()),
-        _ => menu,
+        .separator();
+
+    let menu = match status_action(&sync_status, sync_enabled) {
+        Some((label, action)) => menu.custom_entry(
+            move |_, cx| status_row(Some(label), cx),
+            move |window, cx| window.dispatch_action(action.boxed_clone(), cx),
+        ),
+        None => menu.custom_row(|_, cx| status_row(None, cx)),
+    };
+    let menu = if matches!(sync_status, SyncStatus::Conflict(_)) {
+        menu.custom_entry(
+            |_, cx| choice("Keep This Machine's Settings", cx),
+            |window, cx| window.dispatch_action(UseLocalSettings.boxed_clone(), cx),
+        )
+        .custom_entry(
+            |_, cx| choice("Use Settings from GitHub", cx),
+            |window, cx| window.dispatch_action(UseSyncedSettings.boxed_clone(), cx),
+        )
+    } else {
+        menu
     };
     let menu = if sync_enabled {
-        menu.action("Sync History…", ShowHistory.boxed_clone())
-            .action("Turn Off Settings Sync", TurnOffSync.boxed_clone())
+        menu.submenu_with_colored_icon(
+            "Settings Sync",
+            IconName::ArrowCircle,
+            Color::Muted,
+            |menu, _, _| {
+                menu.action("Sync History…", ShowHistory.boxed_clone())
+                    .action("Turn Off Settings Sync", TurnOffSync.boxed_clone())
+                    .with_action_icons(menu_icon)
+            },
+        )
     } else {
-        menu.action("Turn On Settings Sync", TurnOnSync.boxed_clone())
+        menu
     };
     menu.separator()
 }
@@ -149,10 +188,100 @@ pub fn add_sign_out_entry(menu: ContextMenu, cx: &App) -> ContextMenu {
     let is_signed_in =
         GitHubAccount::global(cx).is_some_and(|account| account.read(cx).user().is_some());
     if is_signed_in {
-        menu.separator().action("Sign Out", SignOut.boxed_clone())
+        menu.separator()
+            .action("Sign Out", SignOut.boxed_clone())
+            .with_action_icons(menu_icon)
     } else {
         menu
     }
+}
+
+fn menu_icon(action: &dyn Action) -> Option<(IconName, Color)> {
+    let action = action.as_any();
+    let icon = if action.is::<ShowHistory>() {
+        IconName::Clock
+    } else if action.is::<TurnOffSync>() {
+        IconName::Power
+    } else if action.is::<SignOut>() {
+        IconName::Exit
+    } else {
+        return None;
+    };
+    Some((icon, Color::Muted))
+}
+
+/// The button of the sync row and what it does; `None` while there is nothing
+/// to do.
+fn status_action(status: &SyncStatus, enabled: bool) -> Option<(&'static str, Box<dyn Action>)> {
+    match status {
+        SyncStatus::Conflict(_) => None,
+        _ if !enabled => Some(("Turn On", TurnOnSync.boxed_clone())),
+        SyncStatus::Syncing => None,
+        SyncStatus::Error(_) => Some(("Try Again", SyncNow.boxed_clone())),
+        SyncStatus::Off | SyncStatus::Idle => Some(("Sync Now", SyncNow.boxed_clone())),
+    }
+}
+
+/// The state of Settings Sync, read again whenever the menu is drawn. The
+/// whole row is the menu entry, so `button` only looks like one.
+fn status_row(button: Option<&'static str>, cx: &App) -> AnyElement {
+    let (status, _, last_synced) = sync_state(cx);
+    let (title, detail) = status_text(&status, last_synced);
+    let (icon, color) = match &status {
+        SyncStatus::Off => (IconName::CloudDownload, Color::Muted),
+        SyncStatus::Idle => (IconName::Check, Color::Success),
+        SyncStatus::Syncing => (IconName::LoadCircle, Color::Accent),
+        SyncStatus::Conflict(_) => (IconName::Warning, Color::Warning),
+        SyncStatus::Error(_) => (IconName::XCircle, Color::Error),
+    };
+    let icon = Icon::new(icon).size(IconSize::Small).color(color);
+    h_flex()
+        .w_full()
+        .py_0p5()
+        .gap_1p5()
+        .child(if status == SyncStatus::Syncing {
+            icon.with_rotate_animation(2).into_any_element()
+        } else {
+            icon.into_any_element()
+        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(Label::new(title))
+                .when_some(detail, |this, detail| {
+                    this.child(
+                        Label::new(detail)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .line_clamp(3),
+                    )
+                }),
+        )
+        .when_some(button, |this, label| {
+            this.child(button_look(label, cx).flex_none())
+        })
+        .into_any_element()
+}
+
+fn choice(label: &'static str, cx: &App) -> AnyElement {
+    div()
+        .w_full()
+        .pl_6()
+        .child(button_look(label, cx).w_full())
+        .into_any_element()
+}
+
+fn button_look(label: &'static str, cx: &App) -> Div {
+    let colors = cx.theme().colors();
+    div()
+        .px_2()
+        .py_0p5()
+        .rounded_sm()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.element_background)
+        .child(Label::new(label).size(LabelSize::Small))
 }
 
 fn sync_state(cx: &App) -> (SyncStatus, bool, Option<std::time::SystemTime>) {
@@ -178,19 +307,32 @@ fn time_ago(elapsed: std::time::Duration) -> String {
     }
 }
 
-fn status_label(status: &SyncStatus, last_synced: Option<std::time::SystemTime>) -> SharedString {
+/// What the sync row says: a title, and a smaller line below it.
+fn status_text(
+    status: &SyncStatus,
+    last_synced: Option<std::time::SystemTime>,
+) -> (SharedString, Option<SharedString>) {
     let since = last_synced
         .and_then(|time| time.elapsed().ok())
         .map(time_ago);
     match status {
-        SyncStatus::Off => "Settings Sync is off".into(),
-        SyncStatus::Idle => match since {
-            Some(since) => format!("Settings are synced · {since}").into(),
-            None => "Settings are synced".into(),
-        },
-        SyncStatus::Syncing => "Syncing settings…".into(),
-        SyncStatus::Conflict(labels) => format!("Sync conflict: {}", labels.join(", ")).into(),
-        SyncStatus::Error(message) => format!("Sync failed: {message}").into(),
+        SyncStatus::Off => (
+            "Settings Sync is off".into(),
+            Some("Keep settings on GitHub".into()),
+        ),
+        SyncStatus::Idle => ("Settings synced".into(), since.map(Into::into)),
+        SyncStatus::Syncing => (
+            "Syncing settings…".into(),
+            since.map(|since| format!("Last synced {since}").into()),
+        ),
+        SyncStatus::Conflict(labels) => (
+            "Choose which settings to keep".into(),
+            Some(format!("Changed here and on GitHub: {}", labels.join(", ")).into()),
+        ),
+        SyncStatus::Error(message) => (
+            "Settings didn't sync".into(),
+            Some(message.to_string().into()),
+        ),
     }
 }
 
@@ -210,15 +352,44 @@ mod tests {
     }
 
     #[test]
-    fn idle_status_shows_the_last_sync() {
+    fn the_sync_row_fits_the_state() {
         let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let row = |status: SyncStatus, enabled, last_synced| {
+            let (title, detail) = status_text(&status, last_synced);
+            let button = status_action(&status, enabled).map(|(label, _)| label);
+            (
+                title.to_string(),
+                detail.map(|text| text.to_string()),
+                button,
+            )
+        };
         assert_eq!(
-            status_label(&SyncStatus::Idle, Some(an_hour_ago)).as_ref(),
-            "Settings are synced · 1 h ago"
+            row(SyncStatus::Idle, true, Some(an_hour_ago)),
+            (
+                "Settings synced".into(),
+                Some("1 h ago".into()),
+                Some("Sync Now")
+            )
         );
+        assert_eq!(row(SyncStatus::Idle, true, None).1, None);
+        assert_eq!(row(SyncStatus::Syncing, true, None).2, None);
+        assert_eq!(row(SyncStatus::Off, false, None).2, Some("Turn On"));
         assert_eq!(
-            status_label(&SyncStatus::Idle, None).as_ref(),
-            "Settings are synced"
+            row(SyncStatus::Error("No connection".into()), true, None),
+            (
+                "Settings didn't sync".into(),
+                Some("No connection".into()),
+                Some("Try Again")
+            )
+        );
+        // The two choices below the row are the way out of a conflict.
+        assert_eq!(
+            row(SyncStatus::Conflict(vec!["Keymap".into()]), true, None),
+            (
+                "Choose which settings to keep".into(),
+                Some("Changed here and on GitHub: Keymap".into()),
+                None
+            )
         );
     }
 }

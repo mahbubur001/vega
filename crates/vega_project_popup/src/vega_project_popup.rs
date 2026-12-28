@@ -89,6 +89,16 @@ fn remote_label(connection: &RemoteConnectionOptions, path: Option<&Path>) -> Sh
     format!("{}: {path}", connection.display_name()).into()
 }
 
+/// Lets the trust window show a project's icon.
+pub fn init(cx: &mut App) {
+    cx.set_global(workspace::vega_trust::ProjectIcon(
+        |name, path, is_local, size, cx| {
+            let color = looks::color(&path.to_string_lossy(), cx);
+            looks::avatar(name, color, is_local.then_some(path), size, cx)
+        },
+    ));
+}
+
 // ---- the title bar widget -----------------------------------------------------------------------
 
 /// The Project widget for the title bar.

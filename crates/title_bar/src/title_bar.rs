@@ -88,6 +88,7 @@ actions!(
 
 pub fn init(cx: &mut App) {
     platform_title_bar::PlatformTitleBar::init(cx);
+    vega_project_popup::init(cx);
 
     update_layout_action_filter(cx);
 
@@ -1430,8 +1431,11 @@ impl TitleBar {
                             zed_actions::Extensions::default().boxed_clone(),
                         )
                         .when(ai_enabled, |menu| {
-                            menu.separator()
-                                .submenu("Panel Layout", move |menu, _window, _cx| {
+                            menu.submenu_with_colored_icon(
+                                "Panel Layout",
+                                IconName::ThreadsSidebarLeftOpen,
+                                Color::Muted,
+                                move |menu, _window, _cx| {
                                     menu.toggleable_entry(
                                         "Classic",
                                         is_editor,
@@ -1463,14 +1467,35 @@ impl TitleBar {
                                                 .disabled(true),
                                         )
                                     })
-                                })
-                        });
+                                },
+                            )
+                        })
+                        .with_action_icons(user_menu_icon);
                     settings_sync::add_sign_out_entry(menu, cx)
                 })
                 .into()
             })
             .anchor(Anchor::TopRight)
     }
+}
+
+/// VEGA: the icons of the user menu's entries.
+fn user_menu_icon(action: &dyn Action) -> Option<(IconName, Color)> {
+    let action = action.as_any();
+    let icon = if action.is::<zed_actions::OpenSettings>() {
+        IconName::Settings
+    } else if action.is::<zed_actions::OpenKeymap>() {
+        IconName::Keyboard
+    } else if action.is::<zed_actions::theme_selector::Toggle>() {
+        IconName::Screen
+    } else if action.is::<zed_actions::icon_theme_selector::Toggle>() {
+        IconName::Image
+    } else if action.is::<zed_actions::Extensions>() {
+        IconName::Blocks
+    } else {
+        return None;
+    };
+    Some((icon, Color::Muted))
 }
 
 fn delta_checkout_identity<'a>(

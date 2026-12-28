@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Trust window and account menu (2026-12-29; the owner approved both previews, `vega/mockups/trust-project.html` and `account-menu.html`):** for the version after 1.36.0.
+- **Trust window:** asks "Do you trust this project?" with the project's icon and path, lists the files that set something up, shows what stays off, and has the folder field only when the checkbox is ticked. What trusting does didn't change. Code: `crates/workspace/src/security_modal.rs` (upstream's file: `render`, `start_scan`, `set_trust_parents`) and `crates/workspace/src/vega_trust.rs` (the search, the rows, the filled button). The icon comes from `vega_project_popup::init` through the global `ProjectIcon`, because that crate depends on `workspace`.
+- **What it looks for:** `.vega/settings.json`, `tasks.json`, `debug.json`, `.vscode/tasks.json`, `launch.json` (also in subfolders, once the project is scanned) and dev containers in the root. These are the files a restricted project may not apply (`SettingsObserver`). Files that can't be read, and projects on another computer, give "Not everything could be checked", never "none found".
+- **Account menu:** `add_account_entries` in `crates/settings_sync/src/account_button.rs`: account header, one sync row whose button fits the state, the two choices in a conflict, Sync History and Turn Off in the Settings Sync submenu. Icons: `user_menu_icon` in `title_bar.rs`.
+- **Clicked in VEGA Dev:** trust one project, stay restricted, open it again from Restricted Mode, checkbox on and off; two projects (seen); account menu, submenu, Sync Now. The tests of `workspace` and `settings_sync` have to be run separately.
+
 # HANDOFF.md as of 2026-12-28
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.

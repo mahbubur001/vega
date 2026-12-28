@@ -2,10 +2,10 @@
 
 Where work stopped, what is open, and how to set up a computer. Keep it at about 100 lines: rewrite entries instead of adding dated ones, and move finished work to the top of `HISTORY.md`, which has the details of every feature (code paths, limits, what was checked).
 
-## Current state (2026-12-28)
+## Current state (2026-12-29)
 
 - **Published:** VEGA Preview 1.36.0, https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre (tag on `7cf42b965e`). Downloads, signature and start were checked.
-- **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries). All pushed to `vega`; no feature is half-built.
+- **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
@@ -39,6 +39,8 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Git window, branches: Update Selected, delete tag, merge, rebase, favorites, Fetch.
 - [ ] Git window, list: ⌘-click and ⇧-click, double-click on a file, dragging column edges, the filters Paths, Select… dates, regex and case.
 - [ ] Push dialog: several commits, Force Push, a tag push that fails. Smart Checkout without a conflict.
+- [ ] Account menu: the states Conflict, Failed and Sync off (only tested in code), Sync History and Turn Off in the submenu.
+- [ ] Trust window: a wrong folder in the field, a project over SSH (says that not everything could be checked), a single file.
 
 **Can be tried in 1.36.0:**
 - [ ] Check for Updates: should say it is up to date. "GitHub answered 403" means the hourly limit is used up; try again within the hour.

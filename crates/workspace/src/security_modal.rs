@@ -8,7 +8,8 @@ use std::{
 
 use collections::{HashMap, HashSet};
 use gpui::{
-    DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Task, WeakEntity,
+    DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ScrollHandle, Task,
+    WeakEntity,
 };
 
 use project::{
@@ -19,15 +20,15 @@ use project::{
 use remote::RemoteConnectionIdentity;
 use smallvec::SmallVec;
 use theme::ActiveTheme;
-use ui::{
-    AlertModal, Checkbox, FluentBuilder, KeyBinding, ListBulletItem, ToggleState, WithScrollbar,
-    prelude::*,
-};
+use ui::{AlertModal, Checkbox, FluentBuilder, KeyBinding, ToggleState, WithScrollbar, prelude::*};
 use ui_input::InputField;
 
 use util::{ResultExt, paths::PathStyle};
 
-use crate::{DismissDecision, ModalView, ToggleWorktreeSecurity, WorkspaceDb};
+use crate::{
+    DismissDecision, ModalView, ToggleWorktreeSecurity, WorkspaceDb,
+    vega_trust::{self, Finding, Scan},
+};
 
 pub struct SecurityModal {
     restricted_paths: HashMap<WorktreeId, RestrictedPath>,
@@ -43,6 +44,9 @@ pub struct SecurityModal {
     /// Editable trust scope shown inline with the checkbox when a single
     /// project is being prompted for; read-only until the checkbox is ticked.
     trust_path_input: Entity<InputField>,
+    /// What the projects set up, listed in the window.
+    scan: Scan,
+    _scan_task: Task<()>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -98,25 +102,87 @@ impl Render for SecurityModal {
             return v_flex().into_any_element();
         }
 
-        let restricted_count = self.restricted_paths.len();
-        let header_label: SharedString = if restricted_count == 1 {
-            "Unrecognized Project".into()
-        } else {
-            format!("Unrecognized Projects ({})", restricted_count).into()
-        };
-
         let path_style = self.path_style(cx);
         let trust_label = self.build_trust_label(path_style);
+        let count = self.restricted_paths.len();
+        let files = self
+            .restricted_paths
+            .values()
+            .filter(|restricted_path| restricted_path.is_file)
+            .count();
+        let (one, many) = match files {
+            0 => ("project", "projects"),
+            _ if files == count => ("file", "files"),
+            _ => ("project", "projects and files"),
+        };
+        let (title, them, trust_button) = if count == 1 {
+            (
+                format!("Do you trust this {one}?"),
+                "it",
+                if files == 0 {
+                    "Trust Project".to_string()
+                } else {
+                    "Trust File".to_string()
+                },
+            )
+        } else {
+            (
+                format!("Do you trust these {count} {many}?"),
+                "them",
+                format!("Trust All {count}"),
+            )
+        };
 
         // The editable trust-scope field is shown only when a single project is
         // being prompted for (Delta opens one worktree per thread).
         let trust_input = self
             .single_trustable_path()
-            .is_some()
-            .then(|| self.trust_path_input.clone());
+            .filter(|_| self.trust_parents)
+            .map(|_| self.trust_path_input.clone());
+
+        let mut restricted_paths = self.restricted_paths.values().collect::<Vec<_>>();
+        restricted_paths.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
+        let projects = restricted_paths
+            .into_iter()
+            .map(|restricted_path| {
+                let abs_path = restricted_path.abs_path.as_ref();
+                let name = path_style
+                    .file_name(abs_path)
+                    .map_or_else(|| abs_path.to_string_lossy(), |name| name.to_string_lossy())
+                    .into_owned();
+                let shown_path = if restricted_path.is_file {
+                    path_style.parent(abs_path).unwrap_or(abs_path)
+                } else {
+                    abs_path
+                };
+                let shown_path = self.shorten_path(shown_path, path_style);
+                let label = match &restricted_path.host {
+                    Some(remote_host) => format!(
+                        "{} ({})",
+                        shown_path.display(),
+                        remote_host_label(remote_host),
+                    ),
+                    None => shown_path.display().to_string(),
+                };
+                let icon = if restricted_path.is_file {
+                    Icon::new(IconName::File)
+                        .color(Color::Muted)
+                        .into_any_element()
+                } else {
+                    vega_trust::project_icon(&name, abs_path, restricted_path.host.is_none(), cx)
+                };
+                h_flex().gap_2p5().child(icon).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(name).weight(FontWeight::SEMIBOLD))
+                        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
+                )
+            })
+            .collect::<Vec<_>>();
 
         AlertModal::new("security-modal")
-            .width(rems(40.))
+            .width(rems(35.))
             .key_context("SecurityModal")
             .track_focus(&self.focus_handle(cx))
             .on_action(cx.listener(|this, _: &menu::Confirm, _window, cx| {
@@ -127,18 +193,13 @@ impl Render for SecurityModal {
             }))
             .header(
                 v_flex()
-                    .p_3()
-                    .gap_1()
+                    .p_4()
+                    .gap_3()
                     .rounded_t_md()
                     .bg(cx.theme().colors().editor_background.opacity(0.5))
                     .border_b_1()
                     .border_color(cx.theme().colors().border_variant)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(Icon::new(IconName::Warning).color(Color::Warning))
-                            .child(Label::new(header_label)),
-                    )
+                    .child(Headline::new(title).size(HeadlineSize::Small))
                     .child(
                         div()
                             .size_full()
@@ -146,136 +207,99 @@ impl Render for SecurityModal {
                             .child(
                                 v_flex()
                                     .id("paths_container")
-                                    .max_h_24()
+                                    .max_h_40()
+                                    .gap_2()
                                     .overflow_y_scroll()
                                     .track_scroll(&self.project_list_scroll_handle)
-                                    .children(
-                                        self.restricted_paths.values().filter_map(
-                                            |restricted_path| {
-                                                let abs_path = if restricted_path.is_file {
-                                                    path_style.parent(&restricted_path.abs_path)
-                                                } else {
-                                                    Some(restricted_path.abs_path.as_ref())
-                                                }?;
-                                                let path = self.shorten_path(abs_path, path_style);
-                                                let label = match &restricted_path.host {
-                                                    Some(remote_host) => format!(
-                                                        "{} ({})",
-                                                        path.display(),
-                                                        remote_host_label(remote_host),
-                                                    ),
-                                                    None => path.display().to_string(),
-                                                };
-                                                Some(
-                                                    h_flex()
-                                                        .pl(
-                                                            IconSize::default().rems() + rems(0.5),
-                                                        )
-                                                        .child(
-                                                            Label::new(label).color(Color::Muted),
-                                                        ),
-                                                )
-                                            },
-                                        ),
-                                    ),
+                                    .children(projects),
                             ),
                     ),
             )
             .child(
                 v_flex()
-                    .gap_2()
+                    .p_1()
+                    .gap_4()
+                    .child(Label::new(format!(
+                        "VEGA can run programs that a project asks for. \
+                         Trust {them} only if you know where the files come from."
+                    )))
+                    .when(files < count, |this| {
+                        this.child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(vega_trust::section_title(if count == 1 {
+                                    "Set up by this project"
+                                } else {
+                                    "Set up by these projects"
+                                }))
+                                .child(vega_trust::render_scan(&self.scan, cx)),
+                        )
+                    })
                     .child(
                         v_flex()
-                            .child(
-                                Label::new(
-                                    "Untrusted projects are opened in Restricted Mode to protect your system.",
-                                )
-                                .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new(
-                                    "Review .vega/settings.json and .devcontainer for any extensions or commands configured by this project.",
-                                )
-                                .color(Color::Muted),
-                            ),
+                            .gap_1p5()
+                            .child(vega_trust::section_title(format!(
+                                "Off until you trust {them}"
+                            )))
+                            .child(vega_trust::render_restrictions())
+                            .child(vega_trust::section_title(format!(
+                                "Not sure? Stay restricted, and trust {them} later from the title bar."
+                            ))),
                     )
-                    .child(
-                        v_flex()
-                            .child(Label::new("Restricted Mode prevents:").color(Color::Muted))
-                            .child(ListBulletItem::new("Project settings from being applied"))
-                            .child(ListBulletItem::new("Language servers from running"))
-                            .child(ListBulletItem::new("MCP Server integrations from installing"))
-                            .child(ListBulletItem::new("Dev containers from starting")),
-                    )
-                    .map(|this| {
-                        let Some(trust_label) = trust_label else {
-                            return this;
-                        };
-                        match trust_input {
-                            // Single project: the editable scope field replaces
-                            // the static folder name, inline with the checkbox.
-                            Some(input) => this.child(
-                                // Top-aligned so the field's validation error
-                                // grows downward without shifting the checkbox;
-                                // the checkbox sits in a fixed-height box matching
-                                // the input row.
-                                h_flex()
-                                    .items_start()
-                                    .gap_1p5()
-                                    .child(
-                                        h_flex().h_8().child(
-                                        Checkbox::new(
-                                            "trust-parents",
-                                            ToggleState::from(self.trust_parents),
-                                        )
-                                        .label("Trust all projects in")
-                                        .on_click(cx.listener(
-                                            |security_modal, state: &ToggleState, _, cx| {
-                                                let trust_parents = state.selected();
-                                                security_modal.trust_parents = trust_parents;
-                                                let input =
-                                                    security_modal.trust_path_input.clone();
-                                                let editor = input.read(cx).editor().clone();
-                                                editor.set_read_only(!trust_parents, cx);
-                                                if !trust_parents {
-                                                    input.update(cx, |input, cx| {
-                                                        input.set_error(None::<SharedString>, cx)
-                                                    });
-                                                }
-                                                cx.notify();
-                                                cx.stop_propagation();
-                                            },
-                                        )),
+                    .when_some(trust_label, |this, trust_label| {
+                        this.child(
+                            v_flex()
+                                .pt_3()
+                                .gap_2()
+                                .border_t_1()
+                                .border_color(cx.theme().colors().border_variant)
+                                .child(
+                                    Checkbox::new(
+                                        "trust-parents",
+                                        ToggleState::from(self.trust_parents),
+                                    )
+                                    .label(if trust_input.is_some() {
+                                        "Also trust every project in this folder:".into()
+                                    } else {
+                                        trust_label
+                                    })
+                                    .on_click(cx.listener(
+                                        |security_modal, state: &ToggleState, window, cx| {
+                                            security_modal.set_trust_parents(
+                                                state.selected(),
+                                                window,
+                                                cx,
+                                            );
+                                            cx.stop_propagation();
+                                        },
+                                    )),
+                                )
+                                .when_some(trust_input, |this, input| {
+                                    this.child(
+                                        v_flex().pl_6().gap_1().child(input).child(
+                                            Label::new(
+                                                "This includes projects you add to this folder later.",
+                                            )
+                                            .size(LabelSize::Small)
+                                            .color(Color::Warning),
                                         ),
                                     )
-                                    .child(input),
-                            ),
-                            // Zero or several projects: keep the static label.
-                            None => this.child(
-                                Checkbox::new(
-                                    "trust-parents",
-                                    ToggleState::from(self.trust_parents),
-                                )
-                                .label(trust_label)
-                                .on_click(cx.listener(
-                                    |security_modal, state: &ToggleState, _, cx| {
-                                        security_modal.trust_parents = state.selected();
-                                        cx.notify();
-                                        cx.stop_propagation();
-                                    },
-                                )),
-                            ),
-                        }
+                                }),
+                        )
                     }),
             )
             .footer(
                 h_flex()
-                    .px_3()
-                    .pb_3()
-                    .gap_1()
+                    .px_4()
+                    .py_3()
+                    .gap_2()
                     .justify_end()
+                    .border_t_1()
+                    .border_color(cx.theme().colors().border_variant)
                     .child(
-                        Button::new("rm", "Stay in Restricted Mode")
+                        Button::new("rm", "Stay Restricted")
+                            .style(ButtonStyle::Outlined)
+                            .size(ButtonSize::Medium)
                             .key_binding(
                                 KeyBinding::for_action(
                                     &ToggleWorktreeSecurity,
@@ -289,17 +313,16 @@ impl Render for SecurityModal {
                             })),
                     )
                     .child(
-                        Button::new("tc", "Trust and Continue")
-                            .style(ButtonStyle::Filled)
-                            .layer(ui::ElevationIndex::ModalSurface)
-                            .key_binding(
-                                KeyBinding::for_action(&menu::Confirm, cx)
-                                    .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
-                            .on_click(cx.listener(move |security_modal, _, _, cx| {
-                                security_modal.trust_and_dismiss(cx);
-                                cx.stop_propagation();
-                            })),
+                        vega_trust::primary_button(
+                            "tc",
+                            trust_button,
+                            KeyBinding::for_action(&menu::Confirm, cx),
+                            cx,
+                        )
+                        .on_click(cx.listener(move |security_modal, _, _, cx| {
+                            security_modal.trust_and_dismiss(cx);
+                            cx.stop_propagation();
+                        })),
                     ),
             )
             .into_any_element()
@@ -335,6 +358,8 @@ impl SecurityModal {
             trusted: None,
             restriction_inherited: false,
             trust_path_input,
+            scan: Scan::default(),
+            _scan_task: Task::ready(()),
         };
         this.refresh_restricted_paths(cx);
 
@@ -375,12 +400,16 @@ impl SecurityModal {
                     None
                 }
             }
-            1 => Some(Cow::Owned(format!(
-                "Trust all projects in the {:} folder",
-                self.shorten_path(available_parents[0], path_style)
-                    .display()
-            ))),
-            _ => Some(Cow::Borrowed("Trust all projects in the parent folders")),
+            1 => {
+                let folder = self.shorten_path(available_parents[0], path_style);
+                Some(Cow::Owned(format!(
+                    "Also trust every project in {}",
+                    vega_trust::short_folder(&folder)
+                )))
+            }
+            _ => Some(Cow::Borrowed(
+                "Also trust every project in their parent folders",
+            )),
         }
     }
 
@@ -416,6 +445,109 @@ impl SecurityModal {
         let typed = self.trust_path_input.read(cx).text(cx);
         let path_style = self.path_style(cx);
         validate_trust_scope(&typed, &project, self.home_dir.as_deref(), path_style).map(Some)
+    }
+
+    fn set_trust_parents(
+        &mut self,
+        trust_parents: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.trust_parents = trust_parents;
+        let input = self.trust_path_input.clone();
+        let editor = input.read(cx).editor().clone();
+        editor.set_read_only(!trust_parents, cx);
+        if !trust_parents {
+            input.update(cx, |input, cx| input.set_error(None::<SharedString>, cx));
+            // The field is hidden now and can't keep the focus: Enter has to
+            // reach the window.
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Looks for the files that set something up in the restricted projects.
+    fn start_scan(&mut self, cx: &mut Context<Self>) {
+        self.scan = Scan::default();
+        self._scan_task = Task::ready(());
+        let Some(worktree_store) = self.worktree_store.upgrade() else {
+            self.scan.incomplete = true;
+            return;
+        };
+        let several = self.restricted_paths.len() > 1;
+        let mut projects = Vec::new();
+        for (worktree_id, restricted_path) in &self.restricted_paths {
+            if restricted_path.is_file {
+                continue;
+            }
+            let worktree = worktree_store.read(cx).worktree_for_id(*worktree_id, cx);
+            let local = worktree.as_ref().and_then(|worktree| {
+                let local = worktree.read(cx).as_local()?;
+                Some((local.fs().clone(), local.scan_complete()))
+            });
+            // Files on another computer aren't checked.
+            let Some((worktree, (fs, scan_complete))) = worktree.zip(local) else {
+                self.scan.incomplete = true;
+                continue;
+            };
+            let prefix = several
+                .then(|| format!("{}/", worktree.read(cx).root_name_str()))
+                .unwrap_or_default();
+            let root = restricted_path.abs_path.to_path_buf();
+            projects.push((prefix, root, fs, scan_complete, worktree.downgrade()));
+        }
+        if projects.is_empty() {
+            return;
+        }
+        projects.sort_by(|a, b| a.1.cmp(&b.1));
+        self.scan.checking = true;
+        self._scan_task = cx.spawn(async move |this, cx| {
+            for (prefix, root, fs, ..) in &projects {
+                let found = cx
+                    .background_spawn(vega_trust::root_findings(fs.clone(), root.clone()))
+                    .await;
+                this.update(cx, |this, cx| this.add_findings(prefix, found, cx))
+                    .ok();
+            }
+            for (prefix, root, fs, scan_complete, worktree) in projects {
+                scan_complete.await;
+                let Ok(snapshot) = worktree.read_with(cx, |worktree, _| worktree.snapshot()) else {
+                    continue;
+                };
+                let found = cx
+                    .background_spawn(vega_trust::nested_findings(fs, root, snapshot))
+                    .await;
+                this.update(cx, |this, cx| this.add_findings(&prefix, found, cx))
+                    .ok();
+            }
+            this.update(cx, |this, cx| {
+                this.scan.checking = false;
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn add_findings(
+        &mut self,
+        prefix: &str,
+        found: anyhow::Result<Vec<Finding>>,
+        cx: &mut Context<Self>,
+    ) {
+        match found {
+            Ok(found) => self
+                .scan
+                .findings
+                .extend(found.into_iter().map(|finding| Finding {
+                    path: format!("{prefix}{}", finding.path),
+                    ..finding
+                })),
+            Err(error) => {
+                log::warn!("checking a restricted project's files: {error:#}");
+                self.scan.incomplete = true;
+            }
+        }
+        cx.notify();
     }
 
     fn trust_and_dismiss(&mut self, cx: &mut Context<Self>) {
@@ -515,6 +647,7 @@ impl SecurityModal {
                 if self.restricted_paths != new_restricted_worktrees {
                     self.trust_parents = false;
                     self.restricted_paths = new_restricted_worktrees;
+                    self.start_scan(cx);
                     if self.restricted_paths.is_empty() {
                         self.trusted = Some(true);
                         self.dismiss(cx);
