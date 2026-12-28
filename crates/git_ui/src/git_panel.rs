@@ -850,8 +850,9 @@ impl GitHeaderEntry {
     pub fn title(&self) -> &'static str {
         match self.header {
             Section::Conflict => "Conflicts",
-            Section::Tracked => "Tracked",
-            Section::New => "Untracked",
+            // VEGA: PhpStorm's names.
+            Section::Tracked => "Changes",
+            Section::New => "Unversioned Files",
             Section::Staged => "Staged",
             Section::Unstaged => "Unstaged",
             Section::Branch => "Branch Changes",
@@ -7899,9 +7900,15 @@ impl GitPanel {
                     .overflow_hidden()
                     .max_w(relative(0.85))
                     .child(
-                        Label::new("This will update your most recent commit.")
-                            .size(LabelSize::Small)
-                            .truncate(),
+                        // VEGA: an older commit can be chosen too.
+                        Label::new(match &self.vega_amend_target {
+                            Some(commit) => {
+                                format!("This will update the commit “{}”.", commit.subject())
+                            }
+                            None => "This will update your most recent commit.".to_string(),
+                        })
+                        .size(LabelSize::Small)
+                        .truncate(),
                     ),
             )
             .child(
@@ -9222,13 +9229,21 @@ impl GitPanel {
                     .child(checkbox)
                     .child(
                         Label::new(header.title())
+                            .weight(gpui::FontWeight::MEDIUM)
+                            .size(LabelSize::Small),
+                    )
+                    // VEGA: "5 files" beside the title, as in PhpStorm.
+                    .when(file_count > 0, |this| {
+                        this.child(
+                            Label::new(match file_count {
+                                1 => "1 file".to_string(),
+                                count => format!("{count} files"),
+                            })
                             .color(Color::Muted)
                             .size(LabelSize::Small),
-                    ),
+                        )
+                    }),
             )
-            .when(file_count > 0, |this| {
-                this.child(Chip::new(file_count.to_string()).label_color(Color::Muted))
-            })
             .on_click(move |_, window, cx| {
                 weak.update(cx, |this, cx| {
                     this.toggle_section_collapsed(section, window, cx);

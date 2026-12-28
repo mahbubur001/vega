@@ -1164,6 +1164,48 @@ pub mod deployment {
         }
     }
 
+    /// Where a project uploads the files of a new commit, for the git panel's
+    /// commit options.
+    #[derive(Clone, Default)]
+    pub struct UploadAfterCommit {
+        /// Id and name of the servers and groups files can go to.
+        pub servers: Vec<(String, String)>,
+        pub selected: Option<String>,
+    }
+
+    impl UploadAfterCommit {
+        pub fn selected_name(&self) -> &str {
+            let Some(selected) = &self.selected else {
+                return "<None>";
+            };
+            self.servers
+                .iter()
+                .find(|(id, _)| id == selected)
+                .map_or(selected.as_str(), |(_, name)| name.as_str())
+        }
+    }
+
+    /// Reads and changes the upload after a commit. Set by `deployment_ui`.
+    #[derive(Clone)]
+    pub struct UploadAfterCommitHooks {
+        pub get: std::rc::Rc<dyn Fn(&Path, &App) -> Option<UploadAfterCommit>>,
+        pub set: std::rc::Rc<dyn Fn(&Path, Option<String>, &mut App)>,
+    }
+
+    impl Global for UploadAfterCommitHooks {}
+
+    /// `None` when the repository's folder has no deployment servers.
+    pub fn upload_after_commit(work_directory: &Path, cx: &App) -> Option<UploadAfterCommit> {
+        let hooks = cx.try_global::<UploadAfterCommitHooks>()?;
+        (hooks.get)(work_directory, cx)
+    }
+
+    pub fn set_upload_after_commit(work_directory: &Path, id: Option<String>, cx: &mut App) {
+        if let Some(hooks) = cx.try_global::<UploadAfterCommitHooks>().cloned() {
+            (hooks.set)(work_directory, id, cx);
+        }
+    }
+
     /// Label of the "Deployment" context submenu (project panel, editor, tab).
     pub const MENU_LABEL: &str = "Deployment";
 

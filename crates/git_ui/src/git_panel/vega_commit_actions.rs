@@ -8,6 +8,7 @@ use super::*;
 use crate::vega_git_commands::{self as commands, UnpushedCommit};
 use project::ProjectItem as _;
 use vega_dialog::NameModal;
+use zed_actions::deployment;
 
 /// Commits listed in the question before a push.
 const PREVIEWED_COMMITS: usize = 10;
@@ -110,8 +111,20 @@ impl GitPanel {
         if paths.is_empty() {
             return;
         }
-        let stash = repository.update(cx, |repo, cx| repo.stash_entries(paths, None, cx));
-        self.vega_run("stash files", stash, cx);
+        if let Some(directory) = self.vega_local_directory(cx).filter(|path| path.is_dir()) {
+            let paths: Vec<String> = paths
+                .iter()
+                .map(|path| path.as_unix_str().to_string())
+                .collect();
+            self.vega_run(
+                "stash files",
+                async move { commands::stash_files(&directory, &paths).await },
+                cx,
+            );
+        } else {
+            let stash = repository.update(cx, |repo, cx| repo.stash_entries(paths, None, cx));
+            self.vega_run("stash files", stash, cx);
+        }
     }
 
     /// Delete…: moves the selected files to the trash, tracked ones too.
@@ -354,20 +367,58 @@ impl GitPanel {
                     settings.reformat_before_commit,
                     settings.analyze_before_commit,
                 );
+                let check_todo = SettingsStore::global(cx)
+                    .merged_settings()
+                    .todo
+                    .as_ref()
+                    .and_then(|todo| todo.check_before_commit)
+                    .unwrap_or(true);
+                let (signoff, skip_hooks) = (this.signoff_enabled, this.skip_hooks_enabled);
+                let uploads = directory
+                    .as_deref()
+                    .and_then(|directory| deployment::upload_after_commit(directory, cx));
                 let fs = this.project.read(cx).fs().clone();
                 let panel = cx.weak_entity();
                 let menu = ContextMenu::build(window, cx, move |menu, _, _| {
-                    let menu = menu.when(can_set_author, |menu| {
+                    let menu = menu.header("Git").when(can_set_author, |menu| {
                         let panel = panel.clone();
                         menu.entry("Author…", None, move |window, cx| {
                             panel
                                 .update(cx, |panel, cx| panel.vega_edit_author(window, cx))
                                 .ok();
                         })
-                        .separator()
                     });
+                    let signoff_panel = panel.clone();
+                    let hooks_panel = panel.clone();
+                    let menu = menu
+                        .toggleable_entry(
+                            "Sign-off Commit",
+                            signoff,
+                            IconPosition::End,
+                            None,
+                            move |_, cx| {
+                                signoff_panel
+                                    .update(cx, |panel, cx| panel.set_signoff_enabled(!signoff, cx))
+                                    .ok();
+                            },
+                        )
+                        .toggleable_entry(
+                            "Skip Git Hooks",
+                            skip_hooks,
+                            IconPosition::End,
+                            None,
+                            move |_, cx| {
+                                hooks_panel
+                                    .update(cx, |panel, cx| {
+                                        panel.set_skip_hooks_enabled(!skip_hooks, cx)
+                                    })
+                                    .ok();
+                            },
+                        )
+                        .separator();
                     let reformat_fs = fs.clone();
-                    let menu = menu.header("Before Commit").toggleable_entry(
+                    let todo_fs = fs.clone();
+                    let menu = menu.header("Commit Checks").toggleable_entry(
                         "Reformat Code",
                         reformat,
                         IconPosition::End,
@@ -395,10 +446,23 @@ impl GitPanel {
                             })
                         },
                     );
+                    let menu = menu.toggleable_entry(
+                        "Check TODO",
+                        check_todo,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            update_settings_file(todo_fs.clone(), cx, move |settings, _| {
+                                settings.todo.get_or_insert_default().check_before_commit =
+                                    Some(!check_todo);
+                            })
+                        },
+                    );
                     let Some(directory) = directory else {
                         return menu;
                     };
-                    menu.toggleable_entry(
+                    let upload_directory = directory.clone();
+                    let menu = menu.toggleable_entry(
                         "Run Command or Tests…",
                         command.is_some(),
                         IconPosition::End,
@@ -415,7 +479,38 @@ impl GitPanel {
                                 })
                                 .ok();
                         },
-                    )
+                    );
+                    let Some(uploads) = uploads else {
+                        return menu;
+                    };
+                    let label = format!("Upload Files To: {}", uploads.selected_name());
+                    menu.separator()
+                        .header("After Commit")
+                        .submenu(label, move |mut menu, _, _| {
+                            let choices = std::iter::once((None, "<None>".to_string())).chain(
+                                uploads
+                                    .servers
+                                    .iter()
+                                    .map(|(id, name)| (Some(id.clone()), name.clone())),
+                            );
+                            for (id, name) in choices {
+                                let directory = upload_directory.clone();
+                                menu = menu.toggleable_entry(
+                                    name,
+                                    id == uploads.selected,
+                                    IconPosition::End,
+                                    None,
+                                    move |_, cx| {
+                                        deployment::set_upload_after_commit(
+                                            &directory,
+                                            id.clone(),
+                                            cx,
+                                        )
+                                    },
+                                );
+                            }
+                            menu
+                        })
                 });
                 this.set_context_menu(menu, position, None, window, cx);
             })

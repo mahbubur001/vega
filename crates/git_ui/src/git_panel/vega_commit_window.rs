@@ -149,6 +149,8 @@ impl GitPanel {
     pub(super) fn vega_render_amend_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.head_commit(cx)?;
         let is_local = self.project.read(cx).is_local();
+        // A tooltip would cover the first entries of the button's own menu.
+        let menu_open = self.context_menu.is_some();
         let can_amend = self.pending_commit.is_none() && self.has_write_access(cx);
         let label = match &self.vega_amend_target {
             Some(commit) => format!(
@@ -190,7 +192,9 @@ impl GitPanel {
                                     .icon_size(IconSize::XSmall)
                                     .icon_color(Color::Muted)
                                     .disabled(!can_amend)
-                                    .tooltip(Tooltip::text("Choose the Commit to Amend"))
+                                    .when(!menu_open, |button| {
+                                        button.tooltip(Tooltip::text("Choose the Commit to Amend"))
+                                    })
                                     .on_click(cx.listener(
                                         |this, event: &ClickEvent, window, cx| {
                                             this.vega_show_amend_targets(
@@ -201,18 +205,15 @@ impl GitPanel {
                                         },
                                     )),
                             )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .gap_0p5()
+                        })
                         .when(is_local, |this| {
                             this.child(
                                 IconButton::new("vega-message-history", IconName::Clock)
                                     .icon_size(IconSize::Small)
                                     .icon_color(Color::Muted)
-                                    .tooltip(Tooltip::text("Commit Message History"))
+                                    .when(!menu_open, |button| {
+                                        button.tooltip(Tooltip::text("Commit Message History"))
+                                    })
                                     .on_click(cx.listener(
                                         |this, event: &ClickEvent, window, cx| {
                                             this.vega_show_message_history(
@@ -223,23 +224,27 @@ impl GitPanel {
                                         },
                                     )),
                             )
-                        })
-                        .child(
-                            IconButton::new("vega-commit-options", IconName::Settings)
-                                .icon_size(IconSize::Small)
-                                .icon_color(if self.vega_author.is_some() {
-                                    Color::Accent
-                                } else {
-                                    Color::Muted
-                                })
-                                .tooltip(Tooltip::text(match &self.vega_author {
+                        }),
+                )
+                .child(
+                    h_flex().flex_none().gap_0p5().child(
+                        IconButton::new("vega-commit-options", IconName::Settings)
+                            .icon_size(IconSize::Small)
+                            .icon_color(if self.vega_author.is_some() {
+                                Color::Accent
+                            } else {
+                                Color::Muted
+                            })
+                            .when(!menu_open, |button| {
+                                button.tooltip(Tooltip::text(match &self.vega_author {
                                     Some((name, _)) => format!("Commit Options (Author: {name})"),
                                     None => "Commit Options".to_string(),
                                 }))
-                                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                                    this.vega_show_commit_options(event.position(), window, cx)
-                                })),
-                        ),
+                            })
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                this.vega_show_commit_options(event.position(), window, cx)
+                            })),
+                    ),
                 ),
         )
     }

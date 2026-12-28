@@ -61,14 +61,14 @@ changelists off.
 | PhpStorm | VEGA | |
 |---|---|---|
 | Author | ⚙ › Author…, for the next commit only | ☑ batch 2 |
-| Sign-off commit | Commit button's menu | ☑ |
-| Run Git hooks | "Skip Hooks" in the same menu | ☑ |
-| Check TODO | Yes | ☑ |
+| Sign-off commit | ⚙ › Sign-off Commit, also in the Commit button's menu | ☑ |
+| Run Git hooks | ⚙ › Skip Git Hooks, also in the Commit button's menu | ☑ |
+| Check TODO | ⚙ › Check TODO | ☑ |
 | Reformat code | ⚙ › Reformat Code; skips files with unsaved edits, partly staged files, and commits over 100 files | ☑ batch 2 |
 | Optimize imports, Cleanup, Rearrange | They need an IDE engine | – |
 | Analyze code | ⚙ › Analyze Code; errors the language servers already know, not a fresh analysis | ◐ batch 2 |
 | Run Configuration / tests before a commit | ⚙ › Run Command or Tests…; per repository, kept in its local Git configuration (`vega.beforeCommit`), which is never cloned | ☑ batch 3 |
-| Upload files after commit | Yes, Deployment › Options | ☑ |
+| Upload files after commit | ⚙ › Upload Files To (when the project has servers), also Deployment › Options | ☑ |
 | Warn about CRLF, large files, detached HEAD or rebase | Settings › Git Panel | ☑ batch 1 |
 
 ## Changelists, Shelf, Stash
@@ -84,7 +84,8 @@ changelists off.
 ## Status
 
 All three batches were built 2026-12-28. They are covered by tests, most of them against real Git;
-in the running app the window was looked at, but nothing was clicked. Everything that runs Git directly (patches, single lines,
+compared live with PhpStorm 2026.2.3 the same day, with the menus opened in both. In VEGA, amending an older commit, Commit File, Stash File
+and the push question were clicked and checked with Git. Everything that runs Git directly (patches, single lines,
 older commits, push preview, history, ⚙ command) works in local projects only.
 
 Code in `crates/git_ui/src/`: `git_panel/vega_commit_window.rs`, `git_panel/vega_commit_actions.rs`,

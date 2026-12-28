@@ -63,6 +63,38 @@ pub(crate) async fn make_patch(directory: &Path, paths: &[String]) -> Result<Vec
     Ok(patch)
 }
 
+/// Stashes only `paths`, new files included. Git itself would also put every
+/// other staged file into the stash, so this stashes from a throw-away index.
+pub(crate) async fn stash_files(directory: &Path, paths: &[String]) -> Result<()> {
+    let conflicts = run(directory, &["ls-files", "--unmerged"]).await?;
+    ensure!(conflicts.is_empty(), "Resolve the conflicts first");
+    let folder = tempfile::tempdir()?;
+    let index = folder.path().join("index");
+    let env = [("GIT_INDEX_FILE", index.as_path())];
+    run_with(directory, &env, &["read-tree", "HEAD"]).await?;
+    let with_paths = |args: &[&'static str]| -> Vec<String> {
+        args.iter()
+            .map(|arg| arg.to_string())
+            .chain(paths.iter().cloned())
+            .collect()
+    };
+    let stash = with_paths(&[
+        "--literal-pathspecs",
+        "stash",
+        "push",
+        "--quiet",
+        "--include-untracked",
+        "--",
+    ]);
+    let stash: Vec<&str> = stash.iter().map(String::as_str).collect();
+    run_with(directory, &env, &stash).await?;
+    // The files are back to the last commit; so must be what is staged of them.
+    let reset = with_paths(&["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"]);
+    let reset: Vec<&str> = reset.iter().map(String::as_str).collect();
+    run(directory, &reset).await?;
+    Ok(())
+}
+
 /// Applies a patch to the files on disk: all of it, or nothing.
 pub(crate) async fn apply_patch(directory: &Path, patch: &Path) -> Result<()> {
     let patch = patch.to_string_lossy();
@@ -534,6 +566,38 @@ mod tests {
         );
         assert_eq!(read(directory, "b.txt"), "two\n");
         assert!(run(directory, &["symbolic-ref", "HEAD"]).await.is_ok());
+    }
+
+    #[gpui::test]
+    async fn stashing_files_leaves_other_staged_files_alone(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = repository().await;
+        let directory = folder.path();
+        for file in ["a.txt", "b.txt", "gone.txt", "staged.txt"] {
+            commit(directory, file, "old\n", file).await;
+        }
+        for file in ["a.txt", "b.txt", "staged.txt", "new [1].txt", "added.txt"] {
+            std::fs::write(directory.join(file), "changed\n").unwrap();
+        }
+        std::fs::remove_file(directory.join("gone.txt")).unwrap();
+        run(directory, &["add", "staged.txt", "b.txt", "added.txt"])
+            .await
+            .unwrap();
+
+        let files = ["a.txt", "b.txt", "gone.txt", "new [1].txt", "added.txt"];
+        stash_files(directory, &files.map(str::to_string))
+            .await
+            .unwrap();
+        let status = run_text(directory, &["status", "--porcelain"]).await;
+        assert_eq!(status.unwrap(), "M  staged.txt\n");
+        assert_eq!(read(directory, "a.txt"), "old\n");
+
+        // The staged file isn't in the stash, so restoring doesn't clash.
+        run(directory, &["stash", "pop"]).await.unwrap();
+        for file in ["a.txt", "b.txt", "staged.txt", "new [1].txt", "added.txt"] {
+            assert_eq!(read(directory, file), "changed\n", "{file}");
+        }
+        assert!(!directory.join("gone.txt").exists());
     }
 
     #[gpui::test]

@@ -16,7 +16,9 @@ use gpui_tokio::Tokio;
 use language::BufferEvent;
 use project::buffer_store::BufferStoreEvent;
 use project::{PathChange, Project, WorktreeId};
-use zed_actions::deployment::{AfterCommit, ConfiguredRoots, DefaultServerName};
+use zed_actions::deployment::{
+    AfterCommit, ConfiguredRoots, DefaultServerName, UploadAfterCommit, UploadAfterCommitHooks,
+};
 
 use crate::prompter::WindowPrompter;
 
@@ -451,8 +453,62 @@ struct EnginesByRoot(HashMap<PathBuf, std::sync::Weak<Engine>>);
 
 impl gpui::Global for EnginesByRoot {}
 
+/// The engines of the project folders inside a repository, or around it.
+fn engines_of_repository(work_directory: &Path, cx: &App) -> Vec<Arc<Engine>> {
+    let Some(engines) = cx.try_global::<EnginesByRoot>() else {
+        return Vec::new();
+    };
+    let mut engines: Vec<(&PathBuf, Arc<Engine>)> = engines
+        .0
+        .iter()
+        .filter(|(root, _)| root.starts_with(work_directory) || work_directory.starts_with(root))
+        .filter_map(|(root, engine)| Some((root, engine.upgrade()?)))
+        .collect();
+    engines.sort_by_key(|(root, _)| *root);
+    engines.into_iter().map(|(_, engine)| engine).collect()
+}
+
 /// Lets menus name the default server ("Upload to Production").
 pub(crate) fn init(cx: &mut App) {
+    cx.set_global(UploadAfterCommitHooks {
+        get: std::rc::Rc::new(|work_directory, cx| {
+            let engine = engines_of_repository(work_directory, cx)
+                .into_iter()
+                .next()?;
+            let servers: Vec<(String, String)> = engine
+                .servers()
+                .into_iter()
+                .map(|resolved| resolved.server)
+                .filter(|server| {
+                    server.kind.transfers() || server.kind == deployment::config::ServerType::Group
+                })
+                .map(|server| (server.id, server.name))
+                .collect();
+            if servers.is_empty() {
+                return None;
+            }
+            let selected = engine.config().options().upload_after_commit.clone();
+            Some(UploadAfterCommit { servers, selected })
+        }),
+        set: std::rc::Rc::new(|work_directory, id, cx| {
+            let Some(engine) = engines_of_repository(work_directory, cx).into_iter().next() else {
+                return;
+            };
+            let result = {
+                let mut config = engine.config_mut();
+                let mut options = config.options().clone();
+                options.upload_after_commit = id;
+                config.set_options(options)
+            };
+            if let Err(error) = result {
+                engine.prompter().notify(
+                    Level::Error,
+                    &format!("Couldn't change the upload after a commit: {error}"),
+                );
+            }
+            engine.reload_config();
+        }),
+    });
     cx.set_global(DefaultServerName(std::rc::Rc::new(|path, cx| {
         let engines = cx.try_global::<EnginesByRoot>()?;
         let engine = engines
@@ -464,17 +520,7 @@ pub(crate) fn init(cx: &mut App) {
         engine.default_server().map(|server| server.server.name)
     })));
     cx.set_global(AfterCommit(std::rc::Rc::new(|work_directory, cx| {
-        let Some(engines) = cx.try_global::<EnginesByRoot>() else {
-            return;
-        };
-        let engines: Vec<Arc<Engine>> = engines
-            .0
-            .iter()
-            .filter(|(root, _)| {
-                root.starts_with(&work_directory) || work_directory.starts_with(root)
-            })
-            .filter_map(|(_, engine)| engine.upgrade())
-            .collect();
+        let engines = engines_of_repository(&work_directory, cx);
         for engine in engines {
             let Some(server_id) = engine.config().options().upload_after_commit.clone() else {
                 continue;
