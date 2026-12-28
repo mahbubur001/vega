@@ -16,7 +16,10 @@ use smol::io::AsyncReadExt as _;
 
 use crate::ReleaseAsset;
 
+const REPO: &str = "mahbubur001/vega";
 const API_URL: &str = "https://api.github.com/repos/mahbubur001/vega/releases?per_page=50";
+/// The ten newest releases, drafts left out.
+const FEED_URL: &str = "https://github.com/mahbubur001/vega/releases.atom";
 
 #[derive(Deserialize)]
 struct Release {
@@ -96,8 +99,75 @@ pub(crate) async fn find(
         }));
     }
     tag_suffix(channel)?;
+    match newest_from_api(channel, &file, &http_client).await {
+        Ok(found) => Ok(found),
+        // GitHub answers 60 anonymous requests an hour for an internet
+        // address, which others may share. Its web pages have no such limit.
+        Err(api_error) => {
+            log::warn!("{api_error:#}; reading VEGA's releases from github.com");
+            newest_from_web(channel, &file, http_client)
+                .await
+                .map_err(|web_error| {
+                    api_error.context(format!("github.com didn't help either: {web_error:#}"))
+                })
+        }
+    }
+}
+
+async fn newest_from_api(
+    channel: ReleaseChannel,
+    file: &str,
+    http_client: &HttpClientWithUrl,
+) -> Result<Option<ReleaseAsset>> {
+    let body = get(API_URL, http_client).await?;
+    let releases: Vec<Release> =
+        serde_json::from_slice(&body).context("reading the list of VEGA's releases")?;
+    Ok(newest(releases, channel, file))
+}
+
+async fn newest_from_web(
+    channel: ReleaseChannel,
+    file: &str,
+    http_client: Arc<HttpClientWithUrl>,
+) -> Result<Option<ReleaseAsset>> {
+    let feed = get(FEED_URL, &http_client).await?;
+    let feed = String::from_utf8_lossy(&feed);
+    ensure!(
+        feed.contains("<feed"),
+        "{FEED_URL} isn't a list of releases"
+    );
+    for (version, tag) in releases_in_feed(&feed, channel) {
+        let release = github_releases::release_from_web(REPO, &tag, http_client.clone()).await?;
+        if let Some(asset) = release.assets.into_iter().find(|asset| asset.name == file) {
+            return Ok(Some(ReleaseAsset {
+                version: version.to_string(),
+                url: asset.browser_download_url,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The versions of `channel` in the feed with their tags, newest first. Only
+/// the feed's own links count: release notes are escaped, so a link in them
+/// has no plain quotes.
+fn releases_in_feed(feed: &str, channel: ReleaseChannel) -> Vec<(Version, String)> {
+    let link = format!("href=\"{VEGA_REPO_URL}/releases/tag/");
+    let mut releases: Vec<_> = feed
+        .split(&link)
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, _) = rest.split_once('"')?;
+            Some((version_of(tag, channel)?, tag.to_string()))
+        })
+        .collect();
+    releases.sort_by(|(a, _), (b, _)| b.cmp(a));
+    releases
+}
+
+async fn get(url: &str, http_client: &HttpClientWithUrl) -> Result<Vec<u8>> {
     let mut response = http_client
-        .get(API_URL, AsyncBody::default(), true)
+        .get(url, AsyncBody::default(), true)
         .await
         .context("asking GitHub for VEGA's releases")?;
     let mut body = Vec::new();
@@ -107,9 +177,7 @@ pub(crate) async fn find(
         "GitHub answered {} when asked for VEGA's releases",
         response.status().as_u16()
     );
-    let releases: Vec<Release> =
-        serde_json::from_slice(&body).context("reading the list of VEGA's releases")?;
-    Ok(newest(releases, channel, &file))
+    Ok(body)
 }
 
 fn newest(releases: Vec<Release>, channel: ReleaseChannel, file: &str) -> Option<ReleaseAsset> {
@@ -167,5 +235,84 @@ mod tests {
             Some(("1.38.0".into(), "u/v1.38.0-pre".into()))
         );
         assert_eq!(newest(ReleaseChannel::Dev), None);
+    }
+
+    const FEED: &str = r#"<feed>
+        <link type="text/html" rel="alternate" href="https://github.com/mahbubur001/vega/releases"/>
+        <link rel="alternate" href="https://github.com/mahbubur001/vega/releases/tag/extensions"/>
+        <link rel="alternate" href="https://github.com/mahbubur001/vega/releases/tag/v1.9.0-pre"/>
+        <content>&lt;a href=&quot;https://github.com/mahbubur001/vega/releases/tag/v9.0.0-pre&quot;&gt;</content>
+        <link rel="alternate" href="https://github.com/mahbubur001/vega/releases/tag/v1.38.0-pre"/>
+        <link rel="alternate" href="https://github.com/mahbubur001/vega/releases/tag/v1.37.0-pre"/>
+        <link rel="alternate" href="https://github.com/mahbubur001/vega/releases/tag/v1.39.0"/>
+    </feed>"#;
+
+    #[test]
+    fn reads_the_versions_in_the_feed() {
+        let tags = |channel| -> Vec<String> {
+            releases_in_feed(FEED, channel)
+                .into_iter()
+                .map(|(_, tag)| tag)
+                .collect()
+        };
+        assert_eq!(
+            tags(ReleaseChannel::Preview),
+            ["v1.38.0-pre", "v1.37.0-pre", "v1.9.0-pre"]
+        );
+        assert_eq!(tags(ReleaseChannel::Stable), ["v1.39.0"]);
+    }
+
+    /// GitHub's API refuses. `has_pages` is whether github.com still answers.
+    async fn find_without_api(
+        channel: ReleaseChannel,
+        has_pages: bool,
+    ) -> Result<Option<(String, String)>> {
+        let client = http_client::FakeHttpClient::create(move |request| async move {
+            let uri = request.uri().to_string();
+            let (status, body) = match uri.as_str() {
+                API_URL => (403, "rate limit exceeded"),
+                _ if !has_pages => (500, ""),
+                FEED_URL => (200, FEED),
+                // The newest version has no file for this computer.
+                "https://github.com/mahbubur001/vega/releases/expanded_assets/v1.38.0-pre" => {
+                    (200, "<ul></ul>")
+                }
+                "https://github.com/mahbubur001/vega/releases/expanded_assets/v1.37.0-pre" => (
+                    200,
+                    r#"<a href="/mahbubur001/vega/releases/download/v1.37.0-pre/VEGA-aarch64.dmg">"#,
+                ),
+                _ => (404, ""),
+            };
+            Ok(http_client::Response::builder()
+                .status(status)
+                .body(body.to_string().into())?)
+        });
+        let found = find(channel, None, "zed", "macos", "aarch64", client).await?;
+        Ok(found.map(|found| (found.version, found.url)))
+    }
+
+    #[gpui::test]
+    async fn reads_the_web_pages_when_the_api_refuses() {
+        assert_eq!(
+            find_without_api(ReleaseChannel::Preview, true)
+                .await
+                .unwrap(),
+            Some((
+                "1.37.0".into(),
+                "https://github.com/mahbubur001/vega/releases/download/v1.37.0-pre/VEGA-aarch64.dmg"
+                    .into()
+            ))
+        );
+        // Not "up to date" when the list can't be read.
+        let error = find_without_api(ReleaseChannel::Preview, false)
+            .await
+            .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("403") && error.contains("500"), "{error}");
+        assert!(
+            find_without_api(ReleaseChannel::Stable, true)
+                .await
+                .is_err()
+        );
     }
 }

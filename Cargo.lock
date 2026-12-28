@@ -1450,6 +1450,7 @@ dependencies = [
  "db",
  "futures 0.3.34",
  "futures-lite 2.6.1",
+ "github_releases",
  "gpui",
  "gpui_http_client",
  "log",

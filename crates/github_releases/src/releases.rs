@@ -188,7 +188,7 @@ async fn latest_from_web(
 
 /// A release built from github.com's asset list for `tag`
 /// (`/<repo>/releases/expanded_assets/<tag>`).
-async fn release_from_web(
+pub async fn release_from_web(
     repo_name_with_owner: &str,
     tag: &str,
     http: Arc<dyn HttpClient>,
