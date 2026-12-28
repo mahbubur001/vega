@@ -142,6 +142,9 @@
     //    "preview"
     // VEGA follows PhpStorm: Markdown opens as Editor and Preview.
     "default_layout": "split",
+    // Where the preview opens in the Editor and Preview layout: "right" or
+    // "below".
+    "preview_position": "right",
     // Whether scrolling a Markdown editor also scrolls its previews.
     "scroll_preview_with_editor": true,
     // Whether scrolling a Markdown preview also scrolls its editor.
@@ -1801,7 +1804,8 @@
   //
   // Default: false
   "disable_ai": false,
-  // Automatically update Zed. This setting may be ignored on Linux if
+  // Automatically update VEGA from its GitHub releases. Check for Updates in
+  // the menu works either way. This setting may be ignored on Linux if
   // installed through a package manager.
   "auto_update": false,
   // How to render LSP `textDocument/documentColor` colors in the editor.

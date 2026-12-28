@@ -632,6 +632,11 @@ fn markdown_page() -> SettingsPage {
                 default_layout
             ),
             item!(
+                "Preview Position",
+                "Where the preview opens in the Editor and Preview layout. Applies the next time the preview opens.",
+                preview_position
+            ),
+            item!(
                 "Formatting Toolbar",
                 "Show the strip of formatting buttons above Markdown editors.",
                 formatting_toolbar

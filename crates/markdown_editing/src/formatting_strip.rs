@@ -15,11 +15,11 @@ use workspace::{ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemVi
 
 use crate::{
     AlignTableColumnCenter, AlignTableColumnLeft, AlignTableColumnRight, ExportToHtml, ExportToPdf,
-    ExportToWord, InsertLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableRowAbove,
-    InsertTableRowBelow, MarkdownEditingSettings, MoveTableColumnLeft, MoveTableColumnRight,
-    MoveTableRowDown, MoveTableRowUp, ReformatTable, RemoveLink, RemoveTableColumn, RemoveTableRow,
-    ToggleBold, ToggleCheckmarkList, ToggleCode, ToggleItalic, ToggleOrderedList,
-    ToggleStrikethrough, ToggleUnorderedList,
+    ExportToWord, ImportFromWord, InsertLink, InsertTableColumnLeft, InsertTableColumnRight,
+    InsertTableRowAbove, InsertTableRowBelow, MarkdownEditingSettings, MoveTableColumnLeft,
+    MoveTableColumnRight, MoveTableRowDown, MoveTableRowUp, ReformatTable, RemoveLink,
+    RemoveTableColumn, RemoveTableRow, ToggleBold, ToggleCheckmarkList, ToggleCode, ToggleItalic,
+    ToggleOrderedList, ToggleStrikethrough, ToggleUnorderedList,
     folding::heading_level,
     line_edits::{self, ListKind},
     set_header_level, table_column_alignment,
@@ -280,8 +280,8 @@ impl MarkdownFormattingToolbar {
                 IconButton::new("markdown-export-button", IconName::Share)
                     .icon_size(IconSize::Small)
                     .style(ButtonStyle::Subtle)
-                    .aria_label("Export"),
-                Tooltip::text("Export"),
+                    .aria_label("Export and Import"),
+                Tooltip::text("Export and Import"),
             )
             .anchor(Anchor::TopLeft)
             .menu(move |window, cx| {
@@ -291,6 +291,8 @@ impl MarkdownFormattingToolbar {
                         .action("Export to HTML…", Box::new(ExportToHtml))
                         .action("Export to PDF…", Box::new(ExportToPdf))
                         .action("Export to Word…", Box::new(ExportToWord))
+                        .separator()
+                        .action("Import from Word…", Box::new(ImportFromWord))
                 }))
             })
     }

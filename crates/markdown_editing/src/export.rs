@@ -9,7 +9,7 @@ use editor::Editor;
 use gpui::{App, AppContext as _, Context, Window};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use settings::Settings as _;
-use util::command::new_command;
+use util::command::{Command, new_command};
 use workspace::{
     Toast,
     notifications::{NotificationId, NotifyTaskExt as _},
@@ -229,15 +229,19 @@ async fn write_word(document: &Document, target: &Path) -> Result<()> {
     if let Some(directory) = &document.directory {
         command.arg("--resource-path").arg(directory);
     }
+    pandoc_output(command, "Exporting to Word").await
+}
+
+pub(crate) async fn pandoc_output(mut command: Command, purpose: &str) -> Result<()> {
     let output = match command.output().await {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            bail!("Exporting to Word needs Pandoc, see https://pandoc.org/installing.html")
+            bail!("{purpose} needs Pandoc, see https://pandoc.org/installing.html")
         }
         output => output.context("running pandoc")?,
     };
     ensure!(
         output.status.success(),
-        "Pandoc could not make the file: {}",
+        "Pandoc failed: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(())

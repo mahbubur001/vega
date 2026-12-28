@@ -6776,10 +6776,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Pane> {
+        self.adjacent_pane_in_direction(origin, SplitDirection::Right, window, cx)
+    }
+
+    /// VEGA: the pane next to `origin` on that side, made if there is none.
+    pub fn adjacent_pane_in_direction(
+        &mut self,
+        origin: &Entity<Pane>,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
         self.center
-            .find_pane_in_direction(origin, SplitDirection::Right, cx)
+            .find_pane_in_direction(origin, direction, cx)
             .cloned()
-            .unwrap_or_else(|| self.split_pane(origin.clone(), SplitDirection::Right, window, cx))
+            .unwrap_or_else(|| self.split_pane(origin.clone(), direction, window, cx))
     }
 
     pub fn pane_for(&self, handle: &dyn ItemHandle) -> Option<Entity<Pane>> {

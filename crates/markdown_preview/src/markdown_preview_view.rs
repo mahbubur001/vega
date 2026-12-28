@@ -50,7 +50,8 @@ use workspace::searchable::{
     Direction, SearchEvent, SearchOptions, SearchToken, SearchableItem, SearchableItemHandle,
 };
 use workspace::{
-    ItemId, ItemNavHistory, Pane, SaveIntent, Workspace, WorkspaceId, delete_unloaded_items,
+    ItemId, ItemNavHistory, Pane, SaveIntent, SplitDirection, Workspace, WorkspaceId,
+    delete_unloaded_items,
 };
 use zed_actions::{DecreaseBufferFontSize, IncreaseBufferFontSize, ResetBufferFontSize};
 
@@ -286,7 +287,26 @@ impl MarkdownPreviewView {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        let target_pane = workspace.adjacent_pane_of(&origin_pane, window, cx);
+        Self::open_preview_next_to_pane(
+            workspace,
+            editor,
+            origin_pane,
+            SplitDirection::Right,
+            window,
+            cx,
+        );
+    }
+
+    /// VEGA: opens the preview in the pane on that side of `origin_pane`.
+    pub fn open_preview_next_to_pane(
+        workspace: &mut Workspace,
+        editor: Entity<Editor>,
+        origin_pane: Entity<Pane>,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let target_pane = workspace.adjacent_pane_in_direction(&origin_pane, direction, window, cx);
         Self::activate_or_add_preview(
             workspace,
             editor.clone(),

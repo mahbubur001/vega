@@ -1558,6 +1558,10 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: editor
     pub default_layout: Option<MarkdownDefaultLayout>,
+    /// VEGA: where the preview opens in the Editor and Preview layout.
+    ///
+    /// Default: right
+    pub preview_position: Option<MarkdownPreviewPosition>,
     /// VEGA: whether scrolling a Markdown editor also scrolls its previews.
     ///
     /// Default: true
@@ -1607,6 +1611,29 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: 800
     pub max_width: Option<PixelSetting>,
+}
+
+/// VEGA: where the preview opens in the Editor and Preview layout.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    MergeFrom,
+    Default,
+    PartialEq,
+    strum::VariantArray,
+    strum::VariantNames,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkdownPreviewPosition {
+    /// To the right of the editor.
+    #[default]
+    Right,
+    /// Below the editor.
+    Below,
 }
 
 /// VEGA: how a Markdown file is laid out when it is first opened.

@@ -18,11 +18,11 @@ use gpui::{
 use language::{Buffer, BufferEvent, LanguageRegistry};
 use markdown::MarkdownScrolled;
 use markdown_preview::markdown_preview_view::MarkdownPreviewView;
-use settings::{MarkdownDefaultLayout, RegisterSetting, Settings};
+use settings::{MarkdownDefaultLayout, MarkdownPreviewPosition, RegisterSetting, Settings};
 use ui::{ButtonStyle, IconButton, IconName, IconSize, Tooltip, prelude::*};
 use workspace::{
-    Item as _, Pane, SaveIntent, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
-    item::ItemHandle,
+    Item as _, Pane, SaveIntent, SplitDirection, ToolbarItemEvent, ToolbarItemLocation,
+    ToolbarItemView, Workspace, item::ItemHandle,
 };
 
 actions!(
@@ -83,6 +83,7 @@ impl MarkdownLayout {
 #[derive(Clone, Copy, Debug, Default, RegisterSetting)]
 struct MarkdownLayoutSettings {
     default_layout: MarkdownDefaultLayout,
+    preview_position: MarkdownPreviewPosition,
     scroll_preview_with_editor: bool,
     scroll_editor_with_preview: bool,
 }
@@ -93,6 +94,9 @@ impl Settings for MarkdownLayoutSettings {
         Self {
             default_layout: markdown_preview
                 .and_then(|markdown_preview| markdown_preview.default_layout)
+                .unwrap_or_default(),
+            preview_position: markdown_preview
+                .and_then(|markdown_preview| markdown_preview.preview_position)
                 .unwrap_or_default(),
             scroll_preview_with_editor: markdown_preview
                 .and_then(|markdown_preview| markdown_preview.scroll_preview_with_editor)
@@ -508,10 +512,14 @@ pub fn set_layout(
                         pane.activate_item(index, false, false, window, cx);
                     }
                 }),
-                None => MarkdownPreviewView::open_preview_to_the_side_of_pane(
+                None => MarkdownPreviewView::open_preview_next_to_pane(
                     workspace,
                     editor,
                     editor_pane,
+                    match MarkdownLayoutSettings::get_global(cx).preview_position {
+                        MarkdownPreviewPosition::Right => SplitDirection::Right,
+                        MarkdownPreviewPosition::Below => SplitDirection::Down,
+                    },
                     window,
                     cx,
                 ),
@@ -951,6 +959,41 @@ mod tests {
         test.set_layout(MarkdownLayout::EditorOnly, cx);
         assert_eq!(test.visible_tabs(cx), "E");
         assert_eq!(test.tab_count(cx), 1);
+    }
+
+    #[gpui::test]
+    async fn the_preview_can_open_below(cx: &mut TestAppContext) {
+        let test = markdown_workspace(cx).await;
+        set_default_layout(MarkdownDefaultLayout::Split, cx);
+        cx.update(|cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings
+                        .markdown_preview
+                        .get_or_insert_default()
+                        .preview_position = Some(MarkdownPreviewPosition::Below);
+                });
+            });
+        });
+        test.open_guide(cx).await;
+        assert_eq!(test.visible_tabs(cx), "E|P");
+        test.window
+            .update(cx, |_, _, cx| {
+                test.workspace.update(cx, |workspace, cx| {
+                    let editor_pane = workspace.panes()[0].clone();
+                    let preview_pane = workspace.panes()[1].clone();
+                    assert_eq!(workspace.active_pane(), &editor_pane);
+                    assert_eq!(
+                        workspace.find_pane_in_direction(SplitDirection::Right, cx),
+                        None
+                    );
+                    assert_eq!(
+                        workspace.find_pane_in_direction(SplitDirection::Down, cx),
+                        Some(preview_pane)
+                    );
+                })
+            })
+            .unwrap();
     }
 
     #[gpui::test]

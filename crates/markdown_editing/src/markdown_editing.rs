@@ -4,11 +4,13 @@
 mod export;
 mod folding;
 mod formatting_strip;
+mod import;
 mod insert_image;
 mod inspections;
 mod line_edits;
 mod link_targets;
 mod moved_files;
+mod reference_links;
 mod rename_header;
 mod structure_edits;
 mod table_edits;
@@ -65,6 +67,8 @@ actions!(
         InsertLink,
         /// Turns the link under the cursor back into plain text.
         RemoveLink,
+        /// Moves the address of the link under the cursor to the end of the file.
+        ConvertToReferenceLink,
         /// Makes the selected lines a bulleted list, or removes the bullets.
         ToggleUnorderedList,
         /// Makes the selected lines a numbered list, or removes the numbers.
@@ -125,6 +129,8 @@ actions!(
         ExportToPdf,
         /// Exports the file to a Word document. Needs Pandoc.
         ExportToWord,
+        /// Makes a Markdown file from a Word document. Needs Pandoc.
+        ImportFromWord,
     ]
 );
 
@@ -145,6 +151,12 @@ fn default_table_size() -> usize {
 
 pub fn init(cx: &mut App) {
     moved_files::init(cx);
+    cx.observe_new(|workspace: &mut workspace::Workspace, _, _| {
+        workspace.register_action(|workspace, _: &ImportFromWord, window, cx| {
+            import::import_word(workspace, window, cx)
+        });
+    })
+    .detach();
     cx.observe_new(|editor: &mut Editor, window, cx| {
         if !editor.mode().is_full() {
             return;
@@ -176,6 +188,7 @@ pub fn init(cx: &mut App) {
         });
         register::<InsertLink>(editor, &handle, insert_link);
         register::<RemoveLink>(editor, &handle, remove_link);
+        register::<ConvertToReferenceLink>(editor, &handle, convert_to_reference_link);
         register::<ToggleUnorderedList>(editor, &handle, |editor, window, cx| {
             change_list(editor, ListKind::Unordered, window, cx)
         });
@@ -446,6 +459,32 @@ fn remove_link(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor
         .collect();
     if !replacements.is_empty() {
         apply(editor, replacements, window, cx);
+    }
+    true
+}
+
+fn convert_to_reference_link(
+    editor: &mut Editor,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let fix = markdown
+        .selections
+        .last()
+        .and_then(|selection| reference_links::reference_link(&markdown.text, selection));
+    if let Some((_, fix)) = fix {
+        editor.transact(window, cx, |editor, _, cx| {
+            let edits = fix.edits.into_iter().map(|(range, text)| {
+                (
+                    MultiBufferOffset(range.start)..MultiBufferOffset(range.end),
+                    text,
+                )
+            });
+            editor.edit(edits, cx);
+        });
     }
     true
 }

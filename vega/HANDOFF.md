@@ -36,6 +36,12 @@ _Last updated: 2026-12-28, second session (Markdown: the rest of the PhpStorm li
 - Popup fixed: the current window's projects were missing from "Open Projects" (a window can't be read through its handle while it is being updated; it now goes through `window.root()`).
 - Seen on screen: gradient, Project popup with both sections, branch button and its popup, Version Control button and its menu. **Not seen yet:** the right-click menu (Change Project Color, custom icon, Show Project Gradient) and a side-by-side with PhpStorm.
 
+**Updates from GitHub Releases, P10 (2026-12-28; the owner's decision):** nothing is published yet.
+- Stable and Preview look for releases of `mahbubur001/vega` tagged `v1.2.3` and `v1.2.3-pre` (`crates/auto_update/src/vega_releases.rs`). Check for Updates works; checking by itself is off (`auto_update`, default false). A `server_url` other than zed.dev still uses upstream's protocol.
+- SSH, WSL and Docker projects download `vega-remote-server-<os>-<arch>.gz` from the release of the app's own version, so they work only after that version is published.
+- To release: raise the version if that tag exists (the updater compares only `x.y.z`), run the "VEGA release" workflow (`.github/workflows/vega_release.yml`), then write the notes and publish the draft. The workflow has not run yet.
+- Limits: macOS on Apple Silicon only, no Windows or Linux app. The app is signed ad hoc, so macOS may ask for permissions again after an update, and a first download needs the user to allow it. The updater trusts whatever is on the release page; it checks no signature of VEGA's own.
+
 **Markdown, rest of the list (2026-12-28, later):** covered by tests. Seen on screen: the app starts, list number and broken link warnings, the Run arrow next to a shell block, the Export button. Nothing was clicked.
 - **Insert Image (#11):** ⌘U opens a dialog: path, width, height, alternate text, title, Convert to HTML (always on when there is a size). Files dropped on the text become links, images become images; near an edge or on the tabs a drop opens the file as before. Code: `insert_image.rs`; seams in `crates/editor`: `Editor::set_drop_handler`, `Item::handle_drop`.
 - **Quick fixes (#10, #4):** on the light bulb: spaces to `%20`, list numbers, `\|` in code, table side borders, and the new "Outdated table of contents" warning. Code: `text_inspections.rs`, `inspections::QuickFixes`; seam `Editor::add_code_action_provider`.
@@ -191,9 +197,11 @@ The Markdown list of 2026-12-28 is built (details: "Markdown, rest of the list" 
 1. [ ] Math `$…$` in the preview (#15): wait for upstream, as decided earlier (M6).
 2. [x] PlantUML (#19): skipped (owner, 2026-12-28).
 3. [ ] Custom CSS for the preview (#18): not possible, the preview isn't a web page. The CSS setting applies to exports.
-4. [ ] Smaller: Import Word, definition lists, Convert to Reference Link, preview below the editor (#16, #18, #19).
+4. [x] Built 2026-12-28 (tests only): Import from Word (`import.rs`, Pandoc; strip's export menu and `markdown_editing::ImportFromWord`), definition lists in the preview and exports, Convert to Reference Link (light bulb and action, `reference_links.rs`), preview below the editor (`markdown_preview.preview_position`: `right` or `below`).
 
 Built but never tried in the app by the agent (tests only):
+- [ ] Import from Word; Convert to Reference Link; a definition list in the preview; Preview Position = Below.
+- [ ] Check for Updates in VEGA Preview (says it is up to date until a newer release is published).
 - [ ] ⌘U dialog (Tab between the fields, Browse…, a size turns on HTML); dropping an image from the project panel and from Finder on the text; dropping on the tabs or near an edge still opens the file.
 - [ ] Light bulb (⌥Enter) on a Markdown warning; the "Outdated table of contents" warning and its fix.
 - [ ] Typing and Backspace in a lined up table, also with a Bengali input method; Tab and ⇧Tab right after a list marker; ⌘N › Table size grid; `[text][` completion.
@@ -257,6 +265,4 @@ Deployment: PhpStorm parity P1–P6 built 2026-11-19 (DEPLOYMENT.md); owner is c
 ## Waiting on the owner's decision
 
 - **AGENTS.md README banner rule:** upstream's `AGENTS.md` says to put a "remove this line to confirm you've reviewed this PR" banner at the top of `README.md` whenever source changes. It was never applied in this fork and was skipped again on 2026-11-20. Either delete the rule from `AGENTS.md` or say it should be followed.
-- **P10 updates:** where VEGA downloads updates and the remote-server binary from (GitHub Releases needs a public repo or a separate public releases repo).
-- **Extensions:** keep Zed's registry for now (user-initiated only) or plan a replacement catalogue.
 - **P09:** which VEGA-specific AI features to build.

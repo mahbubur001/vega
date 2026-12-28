@@ -19,6 +19,7 @@ use settings::{Settings as _, SettingsStore};
 use crate::{
     MarkdownEditingSettings,
     link_targets::{decode, is_markdown, linked_path},
+    reference_links::reference_link,
     rename_header,
     structure_edits::{heading_anchor, headings},
     text_inspections::{Fix, Problem, text_problems},
@@ -32,6 +33,7 @@ pub(crate) const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_HEADING_ATTRIBUTES)
+    .union(Options::ENABLE_DEFINITION_LIST)
     .union(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
     .union(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS);
 
@@ -549,9 +551,14 @@ pub(crate) fn watch(editor: &mut Editor, cx: &mut Context<Editor>) {
 /// Offers the fixes of the problems at the cursor on the light bulb.
 pub(crate) struct QuickFixes;
 
-fn fixes_at(text: &str, selection: Range<usize>) -> Vec<(Range<usize>, Fix)> {
+fn fixes_at(text: &str, selection: Range<usize>, show_problems: bool) -> Vec<(Range<usize>, Fix)> {
     let mut fixes: Vec<(Range<usize>, Fix)> = Vec::new();
-    for problem in text_problems(text) {
+    let problems = if show_problems {
+        text_problems(text)
+    } else {
+        Vec::new()
+    };
+    for problem in problems {
         let is_here = problem.range.start <= selection.end && selection.start <= problem.range.end;
         if let Some(fix) = problem.fix
             && is_here
@@ -560,6 +567,7 @@ fn fixes_at(text: &str, selection: Range<usize>) -> Vec<(Range<usize>, Fix)> {
             fixes.push((problem.range, fix));
         }
     }
+    fixes.extend(reference_link(text, &selection));
     fixes
 }
 
@@ -575,13 +583,14 @@ impl CodeActionProvider for QuickFixes {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<Vec<CodeAction>>> {
-        if !is_markdown(buffer, cx) || !MarkdownEditingSettings::get_global(cx).show_problems {
+        if !is_markdown(buffer, cx) {
             return Task::ready(Ok(Vec::new()));
         }
+        let show_problems = MarkdownEditingSettings::get_global(cx).show_problems;
         let snapshot = buffer.read(cx).snapshot();
         cx.background_spawn(async move {
             let selection = range.start.to_offset(&snapshot)..range.end.to_offset(&snapshot);
-            Ok(fixes_at(&snapshot.text(), selection)
+            Ok(fixes_at(&snapshot.text(), selection, show_problems)
                 .into_iter()
                 .map(|(range, fix)| CodeAction {
                     server_id: INSPECTIONS,
@@ -609,7 +618,7 @@ impl CodeActionProvider for QuickFixes {
         let snapshot = buffer.read(cx).snapshot();
         let selection =
             action.range.start.to_offset(&snapshot)..action.range.end.to_offset(&snapshot);
-        let fix = fixes_at(&snapshot.text(), selection)
+        let fix = fixes_at(&snapshot.text(), selection, true)
             .into_iter()
             .map(|(_, fix)| fix)
             .find(|fix| fix.title == action.lsp_action.title());

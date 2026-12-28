@@ -374,7 +374,7 @@ pub(crate) struct InlineLink {
 }
 
 /// The index of the bracket that closes the one at `open`.
-fn closing(line: &str, open: usize, pair: (u8, u8)) -> Option<usize> {
+pub(crate) fn closing(line: &str, open: usize, pair: (u8, u8)) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut depth = 0;
     let mut index = open;

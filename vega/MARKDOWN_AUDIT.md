@@ -41,10 +41,10 @@ first, P2 next, P3 later or skip.
 | 13 | **Toggle comment** writes `[//]: # (text)` | Skip: ⌘/ writes `<!-- text -->`, which hides text anywhere; PhpStorm's form shows up as text when it directly follows a paragraph line. |
 | 14 | **Run commands** from shell fences (gutter Run, preview run icons with confirmation) | P2 — Built 2026-12-28: Run button in the preview; the editor's Run arrow ran the whole file and now runs the block. |
 | 15 | **Math** `$…$` / `$$…$$` (MathJax) | P3 (needs a renderer; M6 "wait for upstream") |
-| 16 | **Export** to HTML / PDF / Word, Import Word (Pandoc) | P3 — Export built 2026-12-28 (PDF through an installed browser, Word through Pandoc). Import not built. |
+| 16 | **Export** to HTML / PDF / Word, Import Word (Pandoc) | P3 — Export built 2026-12-28 (PDF through an installed browser, Word through Pandoc), Import Word too. |
 | 17 | **Code style / Reformat** for Markdown (blank lines, spaces, wrap, format tables) | Already there: Format uses Prettier |
-| 18 | Preview: horizontal split, custom CSS (file or rules), preview font size setting, horizontal/vertical layout | P3 |
-| 19 | PlantUML, definition lists, Convert to Reference link, Mermaid theme setting | P3 — PlantUML skipped (owner, 2026-12-28) |
+| 18 | Preview: horizontal split, custom CSS (file or rules), preview font size setting, horizontal/vertical layout | P3 — Preview right or below and font size built 2026-12-28; custom CSS only for exports |
+| 19 | PlantUML, definition lists, Convert to Reference link, Mermaid theme setting | P3 — Definition lists and Convert to Reference Link built 2026-12-28; PlantUML skipped (owner); Mermaid theme setting not built |
 | 20 | Settings page with PhpStorm's labels (Default layout, Preview layout, Preview font size, Sync scroll, Inject languages in code fences, Show problems in code fences, Detect commands, Custom CSS) | P2 — Built 2026-12-28: Settings › Markdown. Custom CSS applies to exports only. |
 
 VEGA-only, keep: two-way sync both directions as separate switches, mermaid zoom, `default_layout`

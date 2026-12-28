@@ -47,11 +47,11 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [~] M2 Default layout — `markdown_preview.default_layout`: `editor` (default), `split`, `preview`; applied once when a file is first opened. Built and tested; not checked in the app
   - [~] M3 Two-way scroll sync — editor and preview keep the same source line at the top; off switches `scroll_preview_with_editor` and `scroll_editor_with_preview`; renderer seam `crates/markdown/src/scroll_sync.rs`. Built and tested; not checked in the app
   - [~] M4 Editing commands — bold, italic, strikethrough, code, insert link, URL paste as link, table Tab / Shift-Tab / Shift-Enter (`markdown_editing`). Built and tested; not checked in the app
-  - [~] M5 Leftovers — built 2026-12-28 (tests only, not checked in the app): table commands, table of contents, formatting strip, warnings with quick fixes, Insert Image and drops, shell block Run, export to HTML/PDF/Word, Settings › Markdown. Not built: preview below the editor, per-file layout memory, one shared preview in the split
+  - [~] M5 Leftovers — built 2026-12-28 (tests only, not checked in the app): table commands, table of contents, formatting strip, warnings with quick fixes, Insert Image and drops, shell block Run, export to HTML/PDF/Word, Settings › Markdown. Preview below the editor built 2026-12-28 too. Not built: per-file layout memory, one shared preview in the split
   - [ ] M6 Math and more HTML tags — wait for upstream
 
 ## Phase 3 — Ship
-- [ ] Own update server / GitHub Releases auto-update (P10) — must also serve `zed-remote-server` for SSH/WSL/Docker projects (`AutoUpdater::get_release_asset`), release notes (`auto_update_ui`, menu item removed), and the Linux build the WSL sandbox helper downloads (`sandbox::windows_wsl::PROVISION_HELPER_FROM_ZED_CLOUD`)
+- [~] Own update server / GitHub Releases auto-update (P10) — built 2026-12-28 for macOS (Apple Silicon) and the Linux remote server, not published yet; workflow "VEGA release". Still open: the other platforms, and the sandbox helper. Original note: must also serve `zed-remote-server` for SSH/WSL/Docker projects (`AutoUpdater::get_release_asset`), release notes (`auto_update_ui`, menu item removed), and the Linux build the WSL sandbox helper downloads (`sandbox::windows_wsl::PROVISION_HELPER_FROM_ZED_CLOUD`)
 - [ ] Signed + notarized macOS bundle (P11)
 - [~] CI (P12): Linux only for now (`.github/workflows/vega_ci.yml`: fmt + tests of the VEGA crates on `ubuntu-latest`). macOS/Windows CI deferred: 10x/2x minutes on a private repo
 - [~] Website, docs, README rewrite (P13) — README rewritten; Settings Sync user docs added
@@ -70,7 +70,7 @@ Every default VEGA changes from Zed (`assets/settings/default.json` unless noted
 |---|---|---|---|---|
 | `telemetry.diagnostics` | `true` | `false` | Never send crash reports to zed.dev | P04 |
 | `telemetry.metrics` | `true` | `false` | Never send telemetry to zed.dev | P04 |
-| `auto_update` | `true` | `false` | No update server until P10 | P04 |
+| `auto_update` | `true` | `false` | Updates come from GitHub Releases (P10); off until releases are regular | P04 |
 | `collaboration_panel.button` | `true` | `false` | Zed's collab server isn't used | P05 |
 | `agent.default_model` | `zed.dev` / `claude-sonnet-4` | `anthropic` / `claude-sonnet-5-5` | Bring your own key. If the user hasn't picked a default and Anthropic has no key, the first provider with a key is used (`agent_ui::built_in_default_or_fallback`) | P05, P08 |
 | `agent.enable_feedback` | `true` | `false` | Feedback went to zed.dev | P05 |

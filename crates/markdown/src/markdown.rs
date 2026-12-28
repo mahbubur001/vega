@@ -3199,6 +3199,30 @@ impl Element for MarkdownElement {
                             };
                             self.push_markdown_list_item(&mut builder, bullet, range, markdown_end);
                         }
+                        MarkdownTag::DefinitionList => builder.push_div(
+                            div().mb(self.style.paragraph_spacing),
+                            range,
+                            markdown_end,
+                        ),
+                        MarkdownTag::DefinitionListTitle => {
+                            builder.push_text_style(TextStyleRefinement {
+                                font_weight: Some(FontWeight::BOLD),
+                                ..Default::default()
+                            });
+                            builder.push_div(
+                                div().line_height(self.style.paragraph_line_height),
+                                range,
+                                markdown_end,
+                            );
+                        }
+                        MarkdownTag::DefinitionListDefinition => builder.push_div(
+                            div()
+                                .pl_6()
+                                .mb_1()
+                                .line_height(self.style.paragraph_line_height),
+                            range,
+                            markdown_end,
+                        ),
                         MarkdownTag::Emphasis => builder.push_text_style(TextStyleRefinement {
                             font_style: Some(FontStyle::Italic),
                             ..Default::default()
@@ -3499,6 +3523,13 @@ impl Element for MarkdownElement {
                     }
                     MarkdownTagEnd::Item => {
                         self.pop_markdown_list_item(&mut builder);
+                    }
+                    MarkdownTagEnd::DefinitionList | MarkdownTagEnd::DefinitionListDefinition => {
+                        builder.pop_div()
+                    }
+                    MarkdownTagEnd::DefinitionListTitle => {
+                        builder.pop_div();
+                        builder.pop_text_style();
                     }
                     MarkdownTagEnd::Emphasis => builder.pop_text_style(),
                     MarkdownTagEnd::Strong => builder.pop_text_style(),
@@ -9381,6 +9412,17 @@ mod tests {
             .borrow()
             .clone()
             .expect("markdown should be rendered in the test view")
+    }
+
+    #[gpui::test]
+    fn renders_definition_lists(cx: &mut TestAppContext) {
+        let rendered = render_markdown("Term\n: One\n: Two *b*\n\nAfter", cx);
+        let lines: Vec<_> = rendered
+            .lines
+            .iter()
+            .map(|line| line.layout.wrapped_text())
+            .collect();
+        assert_eq!(lines, ["Term", "One", "Two b", "After"]);
     }
 
     fn render_markdown(markdown: &str, cx: &mut TestAppContext) -> RenderedText {
