@@ -118,7 +118,7 @@ pub(crate) fn squash_steps(
 
 /// A merge, rebase, cherry-pick or revert that waits for the user would be
 /// mixed up with what happens here.
-async fn ensure_idle(directory: &Path) -> Result<()> {
+pub(crate) async fn ensure_idle(directory: &Path) -> Result<()> {
     let mut is_busy = false;
     for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
         is_busy |= revision_exists(directory, head).await;

@@ -62,6 +62,7 @@ pub mod staged_diff;
 pub mod stash_picker;
 pub mod text_diff_view;
 pub mod unstaged_diff;
+mod vega_checkout;
 mod vega_code_checks;
 pub mod vega_commit_check;
 mod vega_commit_warnings;

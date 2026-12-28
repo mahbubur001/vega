@@ -15,6 +15,7 @@ use vega_dialog::NameModal;
 use workspace::notifications::NotificationId;
 use workspace::{Toast, Workspace};
 
+use crate::vega_checkout::{self, CheckoutOutcome, SmartCheckoutOutcome};
 use crate::vega_compare::{self, Side};
 use crate::vega_git_commands::{self, Pick, PickOutcome};
 
@@ -178,11 +179,18 @@ impl GitActions {
         }
         match target.kind {
             // A local branch that tracks it, like PhpStorm's Checkout.
-            RefKind::Remote => self.run_git(
-                vec!["checkout".into(), "--track".into(), target.name.to_string()],
+            RefKind::Remote => self.checkout_with(
+                vec!["--track".into(), target.name.to_string()],
+                target.name.to_string(),
                 cx,
             ),
             RefKind::Tag => self.checkout_revision(target.full_ref(), cx),
+            RefKind::Local if self.directory.as_ref().is_some_and(|path| path.is_dir()) => self
+                .checkout_with(
+                    vec![target.name.to_string(), "--".into()],
+                    target.name.to_string(),
+                    cx,
+                ),
             RefKind::Local => {
                 let job = self.repository.update(cx, |repository, _| {
                     repository.change_branch(target.name.to_string())
@@ -193,7 +201,66 @@ impl GitActions {
     }
 
     pub fn checkout_revision(&self, revision: String, cx: &mut App) {
-        self.run_git(vec!["checkout".into(), revision], cx);
+        let label = revision.strip_prefix("refs/tags/").unwrap_or(&revision);
+        let is_hash = label.len() == 40 && label.chars().all(|c| c.is_ascii_hexdigit());
+        let label = label.chars().take(if is_hash { 7 } else { 80 }).collect();
+        self.checkout_with(vec![revision, "--".into()], label, cx);
+    }
+
+    /// Runs `git checkout args…`. When local changes are in the way, offers to
+    /// take them along.
+    fn checkout_with(&self, args: Vec<String>, label: String, cx: &mut App) {
+        let Some(directory) = self.directory.clone() else {
+            return;
+        };
+        let actions = self.clone();
+        let async_cx = cx.to_async();
+        self.run(
+            async move {
+                let files = match vega_checkout::checkout(&directory, &args).await? {
+                    CheckoutOutcome::Done => return Ok(()),
+                    CheckoutOutcome::InTheWay(files) => files,
+                };
+                let message = format!(
+                    "Can't check out {label}: your changes in {} would be lost. Smart Checkout \
+                     stashes them, checks out and puts them back.",
+                    files_label(&files)
+                );
+                let toast = Self::toast(message).on_click("Smart Checkout", {
+                    let actions = actions.clone();
+                    move |_, cx| {
+                        actions.dismiss(cx);
+                        actions.smart_checkout(args.clone(), label.clone(), cx);
+                    }
+                });
+                async_cx.update(|cx| actions.show(toast, cx));
+                Ok(())
+            },
+            cx,
+        );
+    }
+
+    fn smart_checkout(&self, args: Vec<String>, label: String, cx: &mut App) {
+        let Some(directory) = self.directory.clone() else {
+            return;
+        };
+        let actions = self.clone();
+        let async_cx = cx.to_async();
+        self.run(
+            async move {
+                let outcome = vega_checkout::smart_checkout(&directory, &args).await?;
+                if let SmartCheckoutOutcome::Conflicts(files) = outcome {
+                    let toast = Self::toast(format!(
+                        "Checked out {label}, but your changes conflict with it in {}. Resolve \
+                         them; your changes are also still in the stash “Smart Checkout”.",
+                        files_label(&files)
+                    ));
+                    async_cx.update(|cx| actions.show(toast, cx));
+                }
+                Ok(())
+            },
+            cx,
+        );
     }
 
     /// Pulls the current branch. Another one is brought up to date with its
@@ -607,11 +674,15 @@ fn conflict_message(pick: Pick, files: &[String]) -> String {
         Pick::CherryPick => "Cherry-pick",
         Pick::Revert => "Revert",
     };
-    let files = match files {
+    let files = files_label(files);
+    format!("{action} stopped at conflicts in {files}. Resolve them, then commit.")
+}
+
+fn files_label(files: &[String]) -> String {
+    match files {
         [file] => file.clone(),
         files => format!("{} files", files.len()),
-    };
-    format!("{action} stopped at conflicts in {files}. Resolve them, then commit.")
+    }
 }
 
 /// `Fix the login` becomes `Fix_the_login.patch`, as in PhpStorm.
