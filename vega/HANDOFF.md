@@ -246,7 +246,6 @@ Deployment: PhpStorm parity P1–P6 built 2026-11-19 (DEPLOYMENT.md); owner is c
 ## Waiting on the owner's decision
 
 - **Markdown ⌘B:** in `.md` files ⌘B is now Toggle Bold (as in IntelliJ) instead of Toggle Left Dock. Keep, or move bold to another key.
-- **Markdown default layout:** `markdown_preview.default_layout` ships as `editor` (no change from Zed). IntelliJ's default is `split`. Change VEGA's default or leave it.
 - **AGENTS.md README banner rule:** upstream's `AGENTS.md` says to put a "remove this line to confirm you've reviewed this PR" banner at the top of `README.md` whenever source changes. It was never applied in this fork and was skipped again on 2026-11-20. Either delete the rule from `AGENTS.md` or say it should be followed.
 - **P10 updates:** where VEGA downloads updates and the remote-server binary from (GitHub Releases needs a public repo or a separate public releases repo).
 - **Extensions:** keep Zed's registry for now (user-initiated only) or plan a replacement catalogue.
