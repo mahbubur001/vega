@@ -15,6 +15,22 @@ const MAX_HISTORY_LABEL: usize = 60;
 const MAX_TARGET_LABEL: usize = 24;
 
 impl GitPanel {
+    /// The space before a row's checkbox: files are indented under the checkbox
+    /// of their group, when the list has groups.
+    pub(super) fn vega_row_indent(&self) -> Pixels {
+        if matches!(self.entries.first(), Some(GitListEntry::Header(_))) {
+            px(26.)
+        } else {
+            px(10.)
+        }
+    }
+
+    /// Lines the tree's guides up with the icons, right of the checkboxes.
+    pub(super) fn vega_indent_guide_offset(&self, show_checkbox: bool) -> Pixels {
+        let checkbox = if show_checkbox { px(22.) } else { px(0.) };
+        INDENT_GUIDE_LEFT_OFFSET - px(10.) + self.vega_row_indent() + checkbox
+    }
+
     pub(super) fn vega_render_toolbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.active_repository.as_ref()?;
         if matches!(self.git_access, Some(Ok(GitAccess::No) | Err(_))) {
@@ -312,6 +328,7 @@ impl GitPanel {
                 },
             )
             .label_size(LabelSize::Small)
+            .style(ButtonStyle::Outlined)
             .layer(ElevationIndex::ModalSurface)
             .disabled(!can_commit || self.modal_open)
             .tooltip(move |_, cx| {

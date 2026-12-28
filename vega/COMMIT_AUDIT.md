@@ -28,6 +28,7 @@ changelists off.
 
 | PhpStorm | VEGA | |
 |---|---|---|
+| Row: checkbox on the left, file type icon, name colored by status, folder in gray | Same (defaults `file_icons: true`, `status_style: label_color`); plus the changed line counts | ☑ |
 | Tick files, folders and groups | Stages them | ☑ |
 | Tick single hunks in the diff | Stage hunk in the diff | ☑ |
 | Tick single lines in the diff | Right-click in a file's editor: Stage Selected Lines (tracked files; not from a diff tab) | ◐ batch 3 |
