@@ -36,7 +36,7 @@ _Last updated: 2026-12-28, second session (Markdown: the rest of the PhpStorm li
 - Popup fixed: the current window's projects were missing from "Open Projects" (a window can't be read through its handle while it is being updated; it now goes through `window.root()`).
 - Seen on screen: gradient, Project popup with both sections, branch button and its popup, Version Control button and its menu. **Not seen yet:** the right-click menu (Change Project Color, custom icon, Show Project Gradient) and a side-by-side with PhpStorm.
 
-**Markdown, rest of the list (2026-12-28, later):** all covered by tests, none seen in the app.
+**Markdown, rest of the list (2026-12-28, later):** covered by tests. Seen on screen: the app starts, list number and broken link warnings, the Run arrow next to a shell block, the Export button. Nothing was clicked.
 - **Insert Image (#11):** ⌘U opens a dialog: path, width, height, alternate text, title, Convert to HTML (always on when there is a size). Files dropped on the text become links, images become images; near an edge or on the tabs a drop opens the file as before. Code: `insert_image.rs`; seams in `crates/editor`: `Editor::set_drop_handler`, `Item::handle_drop`.
 - **Quick fixes (#10, #4):** on the light bulb: spaces to `%20`, list numbers, `\|` in code, table side borders, and the new "Outdated table of contents" warning. Code: `text_inspections.rs`, `inspections::QuickFixes`; seam `Editor::add_code_action_provider`.
 - **Tables (#8, #3):** a table that is lined up stays so while typing (other tables are left alone, columns don't shrink, one undo takes back both). ⌘N › Table is a size grid.
