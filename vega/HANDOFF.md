@@ -189,7 +189,7 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 The Markdown list of 2026-12-28 is built (details: "Markdown, rest of the list" above). What is left of it:
 1. [ ] Math `$…$` in the preview (#15): wait for upstream, as decided earlier (M6).
-2. [ ] PlantUML (#19): needs Java and plantuml.jar, or a server that is sent the diagrams. Owner's decision.
+2. [x] PlantUML (#19): skipped (owner, 2026-12-28).
 3. [ ] Custom CSS for the preview (#18): not possible, the preview isn't a web page. The CSS setting applies to exports.
 4. [ ] Smaller: Import Word, definition lists, Convert to Reference Link, preview below the editor (#16, #18, #19).
 
@@ -206,7 +206,7 @@ Built but never tried in the app by the agent (tests only):
 Owner checks:
 - [ ] Title bar: right-click the project name: Change Project Color, Set Custom Project Icon, Show Project Gradient. Compare the title bar with PhpStorm side by side.
 - [ ] The 2026-12-10 list just below (Remote Host paste, Mappings folder picker, menu icons, Sync re-compare).
-- [ ] Decide on ⌘B in `.md` files (Bold for now); more under "Waiting on the owner's decision".
+- [x] ⌘B in `.md` files stays Bold (owner, 2026-12-28). Open decisions: "Waiting on the owner's decision".
 
 Known problems: Toggle comment (#13) is skipped on purpose, see the audit.
 
@@ -256,7 +256,6 @@ Deployment: PhpStorm parity P1–P6 built 2026-11-19 (DEPLOYMENT.md); owner is c
 
 ## Waiting on the owner's decision
 
-- **Markdown ⌘B:** in `.md` files ⌘B is now Toggle Bold (as in IntelliJ) instead of Toggle Left Dock. Keep, or move bold to another key.
 - **AGENTS.md README banner rule:** upstream's `AGENTS.md` says to put a "remove this line to confirm you've reviewed this PR" banner at the top of `README.md` whenever source changes. It was never applied in this fork and was skipped again on 2026-11-20. Either delete the rule from `AGENTS.md` or say it should be followed.
 - **P10 updates:** where VEGA downloads updates and the remote-server binary from (GitHub Releases needs a public repo or a separate public releases repo).
 - **Extensions:** keep Zed's registry for now (user-initiated only) or plan a replacement catalogue.

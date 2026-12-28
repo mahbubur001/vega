@@ -78,7 +78,7 @@ Every default VEGA changes from Zed (`assets/settings/default.json` unless noted
 | `auto_install_extensions` | `{ "html": true }` | `{}` | No registry calls on startup | P05 |
 | `theme.dark` | `One Dark` | `VEGA Dark` | Brand default (also `settings_content::DEFAULT_DARK_THEME`) | P06 |
 
-Changed default key (`assets/keymaps/default-*.json`): in `.md` files ⌘B / Ctrl-B is `markdown_editing::ToggleBold` instead of `workspace::ToggleLeftDock` (M4; owner's decision pending, see `HANDOFF.md`). ⌘I, ⌘V, Tab, Shift-Tab and Shift-Enter also go to `markdown_editing` first in `.md` files and fall through to their usual action when the command does not apply.
+Changed default key (`assets/keymaps/default-*.json`): in `.md` files ⌘B / Ctrl-B is `markdown_editing::ToggleBold` instead of `workspace::ToggleLeftDock` (M4; owner's decision, 2026-12-28). ⌘I, ⌘V, Tab, Shift-Tab and Shift-Enter also go to `markdown_editing` first in `.md` files and fall through to their usual action when the command does not apply.
 
 ## Ongoing
 - [ ] Weekly upstream sync (P14) — last: 2026-12-24, upstream `51241d4560` (70 commits, 11 conflicts; `VegaPlatform` had to forward the new `install_menus`, see `HANDOFF.md`). Check after each merge: new visible "Zed" strings, test fixtures with a `.zed` folder (rename to `.vega`), icons upstream removed as unused, new hard-coded `.zed` project paths (should use `paths::local_settings_folder_name()` / `.vega`), VEGA guards in `client.rs` (`ZED_ACCOUNTS_ENABLED`), `telemetry.rs` (`UPLOAD_EVENTS`), `auto_update.rs` (`is_zed_hosted`), and no new `build_zed_*_url`/zed.dev calls in code. Test `workspace` on its own (combined test runs enable `remote/test-support` and fail to compile)

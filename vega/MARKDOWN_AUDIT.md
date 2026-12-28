@@ -44,7 +44,7 @@ first, P2 next, P3 later or skip.
 | 16 | **Export** to HTML / PDF / Word, Import Word (Pandoc) | P3 — Export built 2026-12-28 (PDF through an installed browser, Word through Pandoc). Import not built. |
 | 17 | **Code style / Reformat** for Markdown (blank lines, spaces, wrap, format tables) | Already there: Format uses Prettier |
 | 18 | Preview: horizontal split, custom CSS (file or rules), preview font size setting, horizontal/vertical layout | P3 |
-| 19 | PlantUML, definition lists, Convert to Reference link, Mermaid theme setting | P3 |
+| 19 | PlantUML, definition lists, Convert to Reference link, Mermaid theme setting | P3 — PlantUML skipped (owner, 2026-12-28) |
 | 20 | Settings page with PhpStorm's labels (Default layout, Preview layout, Preview font size, Sync scroll, Inject languages in code fences, Show problems in code fences, Detect commands, Custom CSS) | P2 — Built 2026-12-28: Settings › Markdown. Custom CSS applies to exports only. |
 
 VEGA-only, keep: two-way sync both directions as separate switches, mermaid zoom, `default_layout`
