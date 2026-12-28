@@ -2,23 +2,26 @@
 //! that doesn't exist, a `#header` the linked file doesn't have) are found here,
 //! the ones that need only the text in `text_inspections`.
 
-use std::{cell::RefCell, cmp::Reverse, ops::Range, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, cmp::Reverse, ops::Range, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use collections::{HashMap, HashSet};
-use editor::Editor;
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
+use editor::{CodeActionProvider, Editor};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 use language::{
     Buffer, BufferEvent, BufferSnapshot, Diagnostic, DiagnosticEntry, DiagnosticSet, PointUtf16,
-    ToPointUtf16 as _,
+    ToOffset as _, ToPointUtf16 as _,
 };
 use lsp::LanguageServerId;
-use project::{PathChange, Project, ProjectPath};
+use project::{CodeAction, LspAction, PathChange, Project, ProjectPath, ProjectTransaction};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use settings::{Settings as _, SettingsStore};
 
 use crate::{
+    MarkdownEditingSettings,
     link_targets::{decode, is_markdown, linked_path},
+    rename_header,
     structure_edits::{heading_anchor, headings},
-    text_inspections::{Problem, text_problems},
+    text_inspections::{Fix, Problem, text_problems},
 };
 
 /// Diagnostics are stored per language server. No server gets this id, so
@@ -417,6 +420,7 @@ fn show(
                 range,
                 severity,
                 message,
+                fix: _,
             } = problem;
             DiagnosticEntry::new(
                 range.start.to_point_utf16(snapshot)..range.end.to_point_utf16(snapshot),
@@ -452,9 +456,11 @@ async fn inspect(project: WeakEntity<Project>, buffer: WeakEntity<Buffer>, cx: &
     let can_look_up = project.read_with(cx, |project, cx| {
         !project.is_via_collab() && !project.is_disconnected(cx)
     });
-    let is_markdown = cx.update(|cx| is_markdown(&buffer, cx));
+    let is_inspected = cx.update(|cx| {
+        is_markdown(&buffer, cx) && MarkdownEditingSettings::get_global(cx).show_problems
+    });
     let mut problems = Vec::new();
-    if is_markdown {
+    if is_inspected {
         let text = snapshot.text();
         problems = cx
             .background_spawn({
@@ -493,6 +499,17 @@ pub(crate) fn watch(editor: &mut Editor, cx: &mut Context<Editor>) {
     if is_markdown(&buffer, cx) {
         refresh(cx);
     }
+    let mut shown = MarkdownEditingSettings::get_global(cx).show_problems;
+    cx.observe_global::<SettingsStore>({
+        let refresh = refresh.clone();
+        move |_, cx| {
+            let show = MarkdownEditingSettings::get_global(cx).show_problems;
+            if std::mem::replace(&mut shown, show) != show {
+                refresh(cx);
+            }
+        }
+    })
+    .detach();
     cx.subscribe(&buffer, {
         let refresh = refresh.clone();
         move |_, buffer, event, cx| {
@@ -527,6 +544,85 @@ pub(crate) fn watch(editor: &mut Editor, cx: &mut Context<Editor>) {
         }
     })
     .detach();
+}
+
+/// Offers the fixes of the problems at the cursor on the light bulb.
+pub(crate) struct QuickFixes;
+
+fn fixes_at(text: &str, selection: Range<usize>) -> Vec<(Range<usize>, Fix)> {
+    let mut fixes: Vec<(Range<usize>, Fix)> = Vec::new();
+    for problem in text_problems(text) {
+        let is_here = problem.range.start <= selection.end && selection.start <= problem.range.end;
+        if let Some(fix) = problem.fix
+            && is_here
+            && !fixes.iter().any(|(_, other)| other.title == fix.title)
+        {
+            fixes.push((problem.range, fix));
+        }
+    }
+    fixes
+}
+
+impl CodeActionProvider for QuickFixes {
+    fn id(&self) -> Arc<str> {
+        "markdown-fixes".into()
+    }
+
+    fn code_actions(
+        &self,
+        buffer: &Entity<Buffer>,
+        range: Range<text::Anchor>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Vec<CodeAction>>> {
+        if !is_markdown(buffer, cx) || !MarkdownEditingSettings::get_global(cx).show_problems {
+            return Task::ready(Ok(Vec::new()));
+        }
+        let snapshot = buffer.read(cx).snapshot();
+        cx.background_spawn(async move {
+            let selection = range.start.to_offset(&snapshot)..range.end.to_offset(&snapshot);
+            Ok(fixes_at(&snapshot.text(), selection)
+                .into_iter()
+                .map(|(range, fix)| CodeAction {
+                    server_id: INSPECTIONS,
+                    range: snapshot.anchor_before(range.start)..snapshot.anchor_after(range.end),
+                    lsp_action: LspAction::Action(Box::new(lsp::CodeAction {
+                        title: fix.title,
+                        kind: Some(lsp::CodeActionKind::QUICKFIX),
+                        ..Default::default()
+                    })),
+                    resolved: true,
+                })
+                .collect())
+        })
+    }
+
+    fn apply_code_action(
+        &self,
+        buffer: Entity<Buffer>,
+        action: CodeAction,
+        _push_to_history: bool,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<ProjectTransaction>> {
+        // Worked out again, as the text may have changed since it was offered.
+        let snapshot = buffer.read(cx).snapshot();
+        let selection =
+            action.range.start.to_offset(&snapshot)..action.range.end.to_offset(&snapshot);
+        let fix = fixes_at(&snapshot.text(), selection)
+            .into_iter()
+            .map(|(_, fix)| fix)
+            .find(|fix| fix.title == action.lsp_action.title());
+        cx.spawn(async move |cx| {
+            let mut transaction = ProjectTransaction::default();
+            if let Some(fix) = fix
+                && let Some(applied) = rename_header::apply(&buffer, fix.edits, cx)
+            {
+                transaction.0.insert(buffer, applied);
+            }
+            Ok(transaction)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -652,6 +748,47 @@ mod tests {
         ]
         .map(|(range, message)| (range.to_string(), message.to_string()));
         assert_eq!(messages(&project, readme, broken, cx).await, expected);
+    }
+
+    #[gpui::test]
+    async fn applies_the_fix_at_the_cursor(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let store = settings::SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+        let language = language::Language::new(
+            language::LanguageConfig {
+                name: "Markdown".into(),
+                ..Default::default()
+            },
+            None,
+        );
+        let buffer = cx.new(|cx| {
+            Buffer::local("[a](b c.md)\n\n1. x\n3. y\n", cx).with_language(Arc::new(language), cx)
+        });
+        let cx = cx.add_empty_window();
+        let offered = |offset: usize, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let position = buffer.read(cx).anchor_before(offset);
+                QuickFixes.code_actions(&buffer, position..position, window, cx)
+            })
+        };
+        assert_eq!(offered(12, cx).await.unwrap(), []);
+        let action = offered(18, cx).await.unwrap().remove(0);
+        assert_eq!(action.lsp_action.title(), "Correct the numbers of the list");
+        let transaction = cx
+            .update(|window, cx| {
+                QuickFixes.apply_code_action(buffer.clone(), action, true, window, cx)
+            })
+            .await
+            .unwrap();
+        assert_eq!(transaction.0.len(), 1);
+        assert_eq!(
+            buffer.read_with(cx, |buffer, _| buffer.text()),
+            "[a](b c.md)\n\n1. x\n2. y\n"
+        );
+        buffer.update(cx, |buffer, cx| buffer.undo(cx));
+        assert!(buffer.read_with(cx, |buffer, _| buffer.text().contains("3. y")));
     }
 
     #[gpui::test]

@@ -193,20 +193,6 @@ pub(crate) fn table_of_contents_edit(text: &str, cursor: usize) -> Replacement {
     }
 }
 
-/// Whether the file has a table of contents that no longer matches its headings
-/// (for PhpStorm's "Outdated table of contents section" check, not built yet).
-#[cfg(test)]
-pub(crate) fn table_of_contents_is_outdated(text: &str) -> bool {
-    let Some(open) = text.find("<!-- TOC -->") else {
-        return false;
-    };
-    let Some(close) = text[open + 12..].find("<!-- TOC -->") else {
-        return false;
-    };
-    let current = &text[open..open + 12 + close + 12];
-    current.trim() != table_of_contents(text)
-}
-
 /// PhpStorm's smart Backspace: with the cursor right after a list marker
 /// (`- `, `* `, `1. `, `- [ ] `), the marker goes and the indent stays.
 pub(crate) fn list_marker_backspace(text: &str, cursor: usize) -> Option<Replacement> {
@@ -266,9 +252,9 @@ mod tests {
             "<!-- TOC -->\n* [Intro](#intro)\n  * [Set up](#set-up)\n  * [Set up](#set-up-1)\n<!-- TOC -->"
         );
         let with_toc = format!("{}\n\n{text}", "<!-- TOC -->\n* [Old](#old)\n<!-- TOC -->");
-        assert!(table_of_contents_is_outdated(&with_toc));
         let updated = apply(&with_toc, &table_of_contents_edit(&with_toc, 0));
-        assert!(!table_of_contents_is_outdated(&updated));
+        let again = apply(&updated, &table_of_contents_edit(&updated, 0));
+        assert_eq!(updated, again);
         assert!(updated.contains("* [Intro](#intro)"));
 
         let toc = "<!-- TOC -->\n* [A](#a)\n<!-- TOC -->\n";

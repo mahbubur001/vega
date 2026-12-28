@@ -1571,6 +1571,21 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: true
     pub formatting_toolbar: Option<bool>,
+    /// VEGA: whether to warn about broken links, wrong list numbers, tables
+    /// that lose text and an outdated table of contents.
+    ///
+    /// Default: true
+    pub show_problems: Option<bool>,
+    /// VEGA: whether renaming or moving a file or folder updates the links to
+    /// it in Markdown files.
+    ///
+    /// Default: true
+    pub update_links_on_move: Option<bool>,
+    /// VEGA: whether a table with lined up columns stays that way while you
+    /// type in it.
+    ///
+    /// Default: true
+    pub align_tables_while_typing: Option<bool>,
     /// Whether to limit the width of the rendered markdown content. When
     /// enabled, content is constrained to `max_width` and centered
     /// horizontally within the preview pane, for optimal readability.

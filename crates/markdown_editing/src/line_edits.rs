@@ -4,7 +4,9 @@
 use std::ops::Range;
 
 use crate::structure_edits::{line_range, set_heading_level};
+use crate::table_edits::difference;
 use crate::text_edits::Replacement;
+use crate::text_inspections::list_number_edits;
 
 /// Sets the heading level of the selection's first line and keeps the
 /// selection on the same text.
@@ -256,6 +258,114 @@ pub(crate) fn change_list(text: &str, selection: Range<usize>, kind: ListKind) -
     }
 }
 
+fn number(line: &str) -> Option<u64> {
+    let content = line.trim_start();
+    let digits = content.bytes().take_while(u8::is_ascii_digit).count();
+    content[..digits].parse().ok()
+}
+
+/// Tab and Shift-Tab on a list item: moves it one level in or out together
+/// with what is nested in it, and numbers the lists around it again. `None`
+/// when the key should do its usual job.
+pub(crate) fn nest_item(text: &str, cursor: usize, inwards: bool) -> Option<Replacement> {
+    let line = line_range(text, cursor);
+    let content = &text[line.clone()];
+    let item = list_item(content)?;
+    let indent = indent_len(content);
+    let column = cursor - line.start;
+    if content[..indent].contains('\t') || (inwards && column > indent + item.marker_len) {
+        return None;
+    }
+
+    let mut last_nested = None;
+    let mut parent = None;
+    let mut probe = line.start;
+    while probe > 0 && parent.is_none() {
+        let previous = line_range(text, probe - 1);
+        probe = previous.start;
+        let previous = &text[previous];
+        if previous.trim().is_empty() {
+            continue;
+        }
+        let previous_indent = indent_len(previous);
+        let found = list_item(previous);
+        if inwards && previous_indent > indent {
+            if found.is_some()
+                && last_nested.is_none_or(|nested| previous_indent < indent_len(nested))
+            {
+                last_nested = Some(previous);
+            }
+        } else if inwards && previous_indent < indent {
+            return None;
+        } else if inwards || previous_indent < indent {
+            parent = Some((previous_indent, found?, previous));
+        }
+    }
+    let (parent_indent, parent, parent_line) = parent?;
+    let (new_indent, new_number) = if inwards {
+        let number = last_nested.and_then(number).map_or(1, |number| number + 1);
+        (parent_indent + parent.bullet_len, number)
+    } else {
+        (
+            parent_indent,
+            number(parent_line).map_or(1, |number| number + 1),
+        )
+    };
+
+    let mut end = line.end;
+    while end < text.len() {
+        let next = line_range(text, end + 1);
+        let next_line = &text[next.clone()];
+        if !next_line.trim().is_empty() && indent_len(next_line) <= indent {
+            break;
+        }
+        end = next.end;
+    }
+    let mut block = String::new();
+    for (index, line) in text[line.start..end].split('\n').enumerate() {
+        if index > 0 {
+            block.push('\n');
+        }
+        if line.trim().is_empty() {
+            block.push_str(line);
+            continue;
+        }
+        let shifted = (indent_len(line) + new_indent).saturating_sub(indent);
+        block.push_str(&" ".repeat(shifted));
+        let line = &line[indent_len(line)..];
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        if index == 0 && item.kind == ListKind::Ordered {
+            block.push_str(&new_number.to_string());
+            block.push_str(&line[digits..]);
+        } else {
+            block.push_str(line);
+        }
+    }
+
+    let mut new_text = format!("{}{block}{}", &text[..line.start], &text[end..]);
+    let new_line = line_range(&new_text, line.start);
+    let from_end = line.end - cursor;
+    let new_cursor = new_line.end.saturating_sub(from_end).max(line.start);
+    // Lists that were numbered some other way on purpose stay that way.
+    if list_number_edits(text).is_empty() {
+        for (range, number) in list_number_edits(&new_text).into_iter().rev() {
+            if range.start > new_line.end {
+                new_text.replace_range(range, &number);
+            }
+        }
+    }
+    let (range, text) = difference(text, &new_text, 0)?;
+    // The selection is relative to the replaced text, which can start after
+    // the cursor's column; replacing from the start of the line avoids that.
+    let start = line.start.min(range.start);
+    let new_end = range.start + text.len();
+    Some(Replacement {
+        text: new_text[start..new_end].to_string(),
+        selection: new_cursor - start..new_cursor - start,
+        range: start..range.end,
+    })
+}
+
 /// An inline link: `[label](address)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlineLink {
@@ -349,6 +459,39 @@ pub(crate) fn remove_link(text: &str, selection: Range<usize>) -> Option<Replace
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn nested(marked: &str, inwards: bool) -> Option<String> {
+        let cursor = marked.find('^').unwrap();
+        let mut text = marked.replace('^', "");
+        let replacement = nest_item(&text, cursor, inwards)?;
+        text.replace_range(replacement.range.clone(), &replacement.text);
+        text.insert(replacement.range.start + replacement.selection.start, '^');
+        Some(text)
+    }
+
+    #[test]
+    fn nests_items_with_their_children() {
+        let flat = "1. a\n2. ^b\n   - x\n\n     y\n3. c\n\nend";
+        let inner = "1. a\n   1. ^b\n      - x\n\n        y\n2. c\n\nend";
+        assert_eq!(nested(flat, true).as_deref(), Some(inner));
+        assert_eq!(nested(inner, false).as_deref(), Some(flat));
+        assert_eq!(
+            nested("- a\n  - x\n- ^", true).as_deref(),
+            Some("- a\n  - x\n  - ^")
+        );
+        assert_eq!(
+            nested("1. a\n   1. x\n2. ^b", true).as_deref(),
+            Some("1. a\n   1. x\n   2. ^b")
+        );
+        assert_eq!(
+            nested("- a\n  - [ ] b^c", false).as_deref(),
+            Some("- a\n- [ ] b^c")
+        );
+        for other in ["- ^a", "text\n- ^a", "- a\n- b^c", "^text"] {
+            assert_eq!(nested(other, true), None, "{other}");
+        }
+        assert_eq!(nested("- a\n- ^b", false), None);
+    }
 
     fn apply(text: &str, replacement: &Replacement) -> String {
         let mut text = text.to_string();

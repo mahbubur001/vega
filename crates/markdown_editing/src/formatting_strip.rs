@@ -9,16 +9,17 @@ use gpui::{
     Window,
 };
 use language::BufferEvent;
-use settings::{RegisterSetting, Settings, SettingsStore};
+use settings::{Settings as _, SettingsStore};
 use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
 use workspace::{ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 use crate::{
     AlignTableColumnCenter, AlignTableColumnLeft, AlignTableColumnRight, InsertLink,
     InsertTableColumnLeft, InsertTableColumnRight, InsertTableRowAbove, InsertTableRowBelow,
-    MoveTableColumnLeft, MoveTableColumnRight, MoveTableRowDown, MoveTableRowUp, ReformatTable,
-    RemoveLink, RemoveTableColumn, RemoveTableRow, ToggleBold, ToggleCheckmarkList, ToggleCode,
-    ToggleItalic, ToggleOrderedList, ToggleStrikethrough, ToggleUnorderedList,
+    MarkdownEditingSettings, MoveTableColumnLeft, MoveTableColumnRight, MoveTableRowDown,
+    MoveTableRowUp, ReformatTable, RemoveLink, RemoveTableColumn, RemoveTableRow, ToggleBold,
+    ToggleCheckmarkList, ToggleCode, ToggleItalic, ToggleOrderedList, ToggleStrikethrough,
+    ToggleUnorderedList,
     folding::heading_level,
     line_edits::{self, ListKind},
     set_header_level, table_column_alignment,
@@ -28,23 +29,6 @@ use crate::{
 
 /// Above this size the selection's formatting isn't worked out.
 const MAX_INSPECTED_LEN: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Debug, RegisterSetting)]
-struct FormattingStripSettings {
-    shown: bool,
-}
-
-impl Settings for FormattingStripSettings {
-    fn from_settings(content: &settings::SettingsContent) -> Self {
-        Self {
-            shown: content
-                .markdown_preview
-                .as_ref()
-                .and_then(|markdown_preview| markdown_preview.formatting_toolbar)
-                .unwrap_or(true),
-        }
-    }
-}
 
 /// What the text at the newest selection already is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,7 +101,7 @@ impl MarkdownFormattingToolbar {
     }
 
     fn location(&self, cx: &App) -> ToolbarItemLocation {
-        let shown = FormattingStripSettings::get_global(cx).shown
+        let shown = MarkdownEditingSettings::get_global(cx).formatting_toolbar
             && self
                 .editor
                 .as_ref()

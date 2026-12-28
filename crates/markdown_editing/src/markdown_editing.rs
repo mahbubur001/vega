@@ -16,13 +16,35 @@ mod text_inspections;
 
 use std::ops::Range;
 
-use editor::{Editor, MultiBufferOffset, SelectionEffects};
+use editor::{Editor, EditorEvent, MultiBufferOffset, SelectionEffects, display_map::HighlightKey};
 use gpui::{Action, App, Context, Focusable as _, WeakEntity, Window, actions};
+use language::Point;
 use line_edits::ListKind;
+use settings::{RegisterSetting, Settings};
 use table_edits::{Alignment, TableEdit};
 use text_edits::{CellDirection, InlineStyle, Replacement};
 
 pub use formatting_strip::MarkdownFormattingToolbar;
+
+#[derive(Clone, Copy, Debug, RegisterSetting)]
+pub(crate) struct MarkdownEditingSettings {
+    pub formatting_toolbar: bool,
+    pub show_problems: bool,
+    pub update_links: bool,
+    pub align_tables: bool,
+}
+
+impl Settings for MarkdownEditingSettings {
+    fn from_settings(content: &settings::SettingsContent) -> Self {
+        let content = content.markdown_preview.clone().unwrap_or_default();
+        Self {
+            formatting_toolbar: content.formatting_toolbar.unwrap_or(true),
+            show_problems: content.show_problems.unwrap_or(true),
+            update_links: content.update_links_on_move.unwrap_or(true),
+            align_tables: content.align_tables_while_typing.unwrap_or(true),
+        }
+    }
+}
 
 actions!(
     markdown_editing,
@@ -47,9 +69,9 @@ actions!(
         ToggleCheckmarkList,
         /// Pastes; a URL pasted over selected text becomes a link on that text.
         Paste,
-        /// Moves to the next cell of the table under the cursor.
+        /// Moves to the next cell of the table under the cursor, or nests the list item.
         NextTableCell,
-        /// Moves to the previous cell of the table under the cursor.
+        /// Moves to the previous cell of the table under the cursor, or moves the list item one level out.
         PreviousTableCell,
         /// Adds an empty row below the table row under the cursor.
         InsertTableRow,
@@ -113,9 +135,21 @@ fn default_table_size() -> usize {
 
 pub fn init(cx: &mut App) {
     moved_files::init(cx);
-    cx.observe_new(|editor: &mut Editor, _, cx| {
+    cx.observe_new(|editor: &mut Editor, window, cx| {
         if !editor.mode().is_full() {
             return;
+        }
+        if let Some(window) = window {
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |editor, _, event: &EditorEvent, window, cx| {
+                    if matches!(event, EditorEvent::InputHandled { .. }) {
+                        keep_table_aligned(editor, window, cx);
+                    }
+                },
+            )
+            .detach();
         }
         let handle = cx.entity().downgrade();
         register::<ToggleBold>(editor, &handle, |editor, window, cx| {
@@ -144,9 +178,11 @@ pub fn init(cx: &mut App) {
         register::<Paste>(editor, &handle, paste);
         register::<NextTableCell>(editor, &handle, |editor, window, cx| {
             move_table_cell(editor, CellDirection::Next, window, cx)
+                || nest_list_item(editor, true, window, cx)
         });
         register::<PreviousTableCell>(editor, &handle, |editor, window, cx| {
             move_table_cell(editor, CellDirection::Previous, window, cx)
+                || nest_list_item(editor, false, window, cx)
         });
         register::<InsertTableRow>(editor, &handle, insert_table_row);
         register::<InsertTableRowAbove>(editor, &handle, |editor, window, cx| {
@@ -222,6 +258,7 @@ pub fn init(cx: &mut App) {
             link_targets::install(editor);
             inspections::watch(editor, cx);
             insert_image::accept_drops(editor, cx);
+            editor.add_code_action_provider(std::rc::Rc::new(inspections::QuickFixes));
         }
     })
     .detach();
@@ -491,6 +528,90 @@ fn move_table_cell(
     true
 }
 
+fn nest_list_item(
+    editor: &mut Editor,
+    inwards: bool,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return false;
+    };
+    let [selection] = markdown.selections.as_slice() else {
+        return false;
+    };
+    if !selection.is_empty() || editor.context_menu_visible() || editor.has_active_edit_prediction()
+    {
+        return false;
+    }
+    let Some(replacement) = line_edits::nest_item(&markdown.text, selection.start, inwards) else {
+        return false;
+    };
+    apply(editor, vec![replacement], window, cx);
+    true
+}
+
+/// Lines the table under the cursor up again after typing in it.
+fn keep_table_aligned(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
+    if !MarkdownEditingSettings::get_global(cx).align_tables
+        // An input method is still composing the word.
+        || editor
+            .text_highlights(HighlightKey::InputComposition, cx)
+            .is_some()
+        || !is_in_table_row(editor, cx)
+    {
+        return;
+    }
+    let Some(markdown) = markdown_text(editor, cx) else {
+        return;
+    };
+    let [selection] = markdown.selections.as_slice() else {
+        return;
+    };
+    if !selection.is_empty() {
+        return;
+    }
+    let Some((edits, cursor)) = table_edits::keep_aligned(&markdown.text, selection.start) else {
+        return;
+    };
+    let typing = editor.buffer().read(cx).last_transaction_id(cx);
+    editor.transact(window, cx, |editor, window, cx| {
+        editor.edit(
+            edits.into_iter().map(|(range, text)| {
+                (
+                    MultiBufferOffset(range.start)..MultiBufferOffset(range.end),
+                    text,
+                )
+            }),
+            cx,
+        );
+        let snapshot = editor.display_snapshot(cx);
+        let moved = editor.selections.newest::<MultiBufferOffset>(&snapshot);
+        if moved.start.0 != cursor || moved.end.0 != cursor {
+            editor.change_selections(SelectionEffects::no_scroll(), window, cx, |selections| {
+                selections.select_ranges([MultiBufferOffset(cursor)..MultiBufferOffset(cursor)]);
+            });
+        }
+    });
+    // One undo takes back the key and what it moved.
+    if let Some(typing) = typing {
+        editor.buffer().update(cx, |buffer, cx| {
+            buffer.group_until_transaction(typing, cx);
+        });
+    }
+}
+
+/// Looks only at the cursor's line: this runs on every key.
+fn is_in_table_row(editor: &mut Editor, cx: &mut Context<Editor>) -> bool {
+    let snapshot = editor.display_snapshot(cx);
+    let cursor = editor.selections.newest::<Point>(&snapshot).head();
+    snapshot
+        .buffer_snapshot()
+        .chars_at(Point::new(cursor.row, 0))
+        .find(|c| !matches!(c, ' ' | '\t'))
+        == Some('|')
+}
+
 fn insert_table_row(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) -> bool {
     let Some(markdown) = markdown_text(editor, cx) else {
         return false;
@@ -530,7 +651,10 @@ fn table_column_alignment(editor: &mut Editor, cx: &mut Context<Editor>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, ClipboardItem, Entity, TestAppContext, WindowHandle};
+    use gpui::{
+        AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext,
+        WindowHandle,
+    };
     use language::{Buffer, Language, LanguageConfig};
     use std::sync::Arc;
 
@@ -684,6 +808,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_keeps_a_table_aligned(cx: &mut TestAppContext) {
+        let table = "| ab | c |\n|----|---|\n| x  | 1 |";
+        let test = markdown_editor(table, "Markdown", cx);
+        test.select(25..25, cx);
+        let step = |run: fn(&mut Editor, &mut Window, &mut Context<Editor>),
+                    cx: &mut TestAppContext| {
+            test.window.update(cx, run).unwrap();
+            cx.run_until_parked();
+            test.text(cx)
+        };
+        assert_eq!(
+            step(
+                |editor, window, cx| editor.replace_text_in_range(None, "yzé", window, cx),
+                cx
+            ),
+            "| ab   | c |\n|------|---|\n| xyzé | 1 |"
+        );
+        assert_eq!(
+            step(
+                |editor, window, cx| {
+                    assert!(!smart_backspace(editor, window, cx));
+                    editor.backspace(&Default::default(), window, cx)
+                },
+                cx
+            ),
+            "| ab   | c |\n|------|---|\n| xyz  | 1 |"
+        );
+        let undo = |editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>| {
+            editor.undo(&editor::actions::Undo, window, cx)
+        };
+        assert_eq!(step(undo, cx), "| ab   | c |\n|------|---|\n| xyzé | 1 |");
+        assert_eq!(step(undo, cx), table);
+    }
+
+    #[gpui::test]
     fn commands_leave_other_text_alone(cx: &mut TestAppContext) {
         let prose = markdown_editor("no table here", "Markdown", cx);
         prose.select(3..3, cx);
@@ -760,7 +919,16 @@ fn smart_backspace(editor: &mut Editor, window: &mut Window, cx: &mut Context<Ed
             apply(editor, replacements, window, cx);
             true
         }
-        _ => false,
+        _ => {
+            // Runs once the key has done its usual job.
+            let handle = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                handle
+                    .update(cx, |editor, cx| keep_table_aligned(editor, window, cx))
+                    .ok();
+            });
+            false
+        }
     }
 }
 
@@ -786,23 +954,83 @@ fn show_insert_menu(editor: &mut Editor, window: &mut Window, cx: &mut Context<E
         return false;
     }
     let focus = editor.focus_handle(cx);
+    let handle = cx.weak_entity();
     let menu = ui::ContextMenu::build(window, cx, move |menu, _, _| {
+        let editor = handle.clone();
         menu.context(focus)
             .action("Link", Box::new(InsertLink))
-            .submenu("Table", |menu, _, _| {
-                [(2, 2), (3, 2), (3, 3), (4, 3), (5, 4)].into_iter().fold(
-                    menu,
-                    |menu, (columns, rows)| {
-                        menu.action(
-                            format!("{columns} × {rows}"),
-                            Box::new(InsertTable { columns, rows }),
-                        )
-                    },
-                )
+            .submenu("Table", move |menu, _, _| {
+                table_size_picker(menu, editor.clone())
             })
             .action("Image…", Box::new(InsertImage))
             .action("Table Of Contents", Box::new(GenerateTableOfContents))
     });
     editor::show_menu_at_cursor(editor, menu, window, cx);
     true
+}
+
+/// PhpStorm's grid for the size of a new table. Enter inserts the size that is
+/// shown, 3 × 3 to start with.
+fn table_size_picker(menu: ui::ContextMenu, editor: WeakEntity<Editor>) -> ui::ContextMenu {
+    use ui::prelude::*;
+
+    const COLUMNS: usize = 8;
+    const ROWS: usize = 6;
+    let size = std::rc::Rc::new(std::cell::Cell::new((
+        default_table_size(),
+        default_table_size(),
+    )));
+    let shown = size.clone();
+    menu.custom_entry(
+        move |_, cx| {
+            let (columns, rows) = shown.get();
+            let colors = cx.theme().colors();
+            let grid = v_flex().children((1..=ROWS).map(|row| {
+                h_flex().children((1..=COLUMNS).map(|column| {
+                    let size = shown.clone();
+                    let is_inside = column <= columns && row <= rows;
+                    // The padding is part of the cell, so there are no gaps
+                    // between cells where the mouse is over none.
+                    div()
+                        .id(row * COLUMNS + column)
+                        .p(px(1.))
+                        .child(
+                            div()
+                                .size_4()
+                                .rounded_xs()
+                                .border_1()
+                                .border_color(if is_inside {
+                                    colors.border_selected
+                                } else {
+                                    colors.border
+                                })
+                                .when(is_inside, |cell| cell.bg(colors.element_selected)),
+                        )
+                        .on_mouse_move(move |_, window, _| {
+                            if size.replace((column, row)) != (column, row) {
+                                window.refresh();
+                            }
+                        })
+                }))
+            }));
+            v_flex()
+                .gap_1()
+                .py_1()
+                .child(grid)
+                .child(
+                    Label::new(format!("{columns} × {rows}"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element()
+        },
+        move |window, cx| {
+            let (columns, rows) = size.get();
+            editor
+                .update(cx, |editor, cx| {
+                    insert_table(editor, columns, rows, window, cx)
+                })
+                .ok();
+        },
+    )
 }

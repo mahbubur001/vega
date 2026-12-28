@@ -11,10 +11,12 @@ use project::{
     Project, ProjectPath, ProjectTransaction, WorktreeId,
     search::{SearchQuery, SearchResult},
 };
+use settings::Settings as _;
 use util::{paths::PathMatcher, rel_path::RelPath};
 use workspace::{Workspace, notifications::NotifyTaskExt as _};
 
 use crate::{
+    MarkdownEditingSettings,
     inspections::{is_local, is_markdown_path, outline},
     link_targets::{decode, encode, resolve},
     rename_header::{Edit, apply},
@@ -35,6 +37,9 @@ pub(crate) fn init(cx: &mut App) {
             else {
                 return;
             };
+            if !MarkdownEditingSettings::get_global(cx).update_links {
+                return;
+            }
             let Some(moved) = Move::new(project, old_abs_path, new_project_path, cx) else {
                 return;
             };

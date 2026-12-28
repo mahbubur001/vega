@@ -6,13 +6,27 @@ use std::ops::Range;
 use language::DiagnosticSeverity;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use crate::{inspections::PARSE_OPTIONS, text_edits::cell_spans};
+use crate::{
+    folding::is_toc_marker,
+    inspections::PARSE_OPTIONS,
+    link_targets::encode,
+    structure_edits::{line_range, table_of_contents_edit},
+    text_edits::cell_spans,
+};
+
+/// What a click on the light bulb does about a problem.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Fix {
+    pub title: String,
+    pub edits: Vec<(Range<usize>, String)>,
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Problem {
     pub range: Range<usize>,
     pub severity: DiagnosticSeverity,
     pub message: String,
+    pub fix: Option<Fix>,
 }
 
 impl Problem {
@@ -21,7 +35,16 @@ impl Problem {
             range,
             severity: DiagnosticSeverity::WARNING,
             message: message.into(),
+            fix: None,
         }
+    }
+
+    fn with_fix(mut self, title: &str, edits: Vec<(Range<usize>, String)>) -> Self {
+        self.fix = Some(Fix {
+            title: title.into(),
+            edits,
+        });
+        self
     }
 }
 
@@ -36,6 +59,7 @@ pub(crate) fn text_problems(text: &str) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut lists: Vec<List> = Vec::new();
     let mut columns = 0;
+    let mut table = 0..0;
     // Where `[text](address)` is not an attempt at a link.
     let mut skipped: Vec<Range<usize>> = Vec::new();
     for (event, range) in Parser::new_ext(text, PARSE_OPTIONS).into_offset_iter() {
@@ -56,6 +80,7 @@ pub(crate) fn text_problems(text: &str) -> Vec<Problem> {
                     problems.extend(numbering_problems(&list));
                 }
             }
+            Event::Start(Tag::Table(_)) => table = range,
             Event::Start(Tag::TableHead) => {
                 let row = trimmed(text, range);
                 columns = row_cells(&text[row.clone()]).len();
@@ -64,6 +89,10 @@ pub(crate) fn text_problems(text: &str) -> Vec<Problem> {
                         range: row,
                         severity: DiagnosticSeverity::INFORMATION,
                         message: "Table has no borders at its sides".into(),
+                        fix: Some(Fix {
+                            title: "Add borders to the table".into(),
+                            edits: border_edits(text, table.clone()),
+                        }),
                     });
                 }
             }
@@ -80,7 +109,52 @@ pub(crate) fn text_problems(text: &str) -> Vec<Problem> {
         }
     }
     problems.extend(spaced_addresses(text, &skipped));
+    problems.extend(outdated_contents(text));
     problems
+}
+
+/// The `|`s missing at the start and the end of a table's rows.
+fn border_edits(text: &str, table: Range<usize>) -> Vec<(Range<usize>, String)> {
+    let mut edits = Vec::new();
+    let mut next = line_range(text, table.start).start;
+    while next < table.end {
+        let line = line_range(text, next);
+        next = line.end + 1;
+        let start = line.start.max(table.start);
+        // The rows of a table in a quote start with `>`.
+        let quote = text[start..line.end]
+            .find(|c: char| c != '>' && !c.is_whitespace())
+            .unwrap_or(line.end - start);
+        let row = trimmed(text, start + quote..line.end);
+        if row.is_empty() {
+            continue;
+        }
+        if !text[row.clone()].starts_with('|') {
+            edits.push((row.start..row.start, "| ".to_string()));
+        }
+        if !ends_with_border(&text[row.clone()]) {
+            edits.push((row.end..row.end, " |".to_string()));
+        }
+    }
+    edits
+}
+
+fn outdated_contents(text: &str) -> Option<Problem> {
+    let mut markers = text
+        .match_indices("<!-- TOC -->")
+        .map(|(offset, _)| line_range(text, offset))
+        .filter(|line| is_toc_marker(&text[line.clone()]));
+    let (marker, _) = (markers.next()?, markers.next()?);
+    let update = table_of_contents_edit(text, 0);
+    if text[update.range.clone()].replace("\r\n", "\n") == update.text {
+        return None;
+    }
+    Some(
+        Problem::warning(marker, "Outdated table of contents").with_fix(
+            "Update table of contents",
+            vec![(update.range, update.text)],
+        ),
+    )
 }
 
 fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
@@ -99,9 +173,34 @@ fn item_number(text: &str, start: usize) -> Option<(u64, Range<usize>)> {
     Some((text[range.clone()].parse().ok()?, range))
 }
 
+/// What makes the lists of a file count up.
+pub(crate) fn list_number_edits(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut edits = Vec::new();
+    let mut lists: Vec<List> = Vec::new();
+    for (event, range) in Parser::new_ext(text, PARSE_OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(Tag::List(start)) => lists.push(List {
+                start,
+                numbers: Vec::new(),
+            }),
+            Event::Start(Tag::Item) => {
+                if let Some(list) = lists.last_mut()
+                    && list.start.is_some()
+                {
+                    list.numbers.extend(item_number(text, range.start));
+                }
+            }
+            Event::End(TagEnd::List(_)) => edits.extend(lists.pop().iter().flat_map(wrong_numbers)),
+            _ => {}
+        }
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    edits
+}
+
 /// Items must count up from the first one. Repeating the first number on
 /// every item is a common way to leave the counting to the renderer.
-fn numbering_problems(list: &List) -> Vec<Problem> {
+fn wrong_numbers(list: &List) -> Vec<(Range<usize>, String)> {
     let Some((first, _)) = list.numbers.first() else {
         return Vec::new();
     };
@@ -112,11 +211,20 @@ fn numbering_problems(list: &List) -> Vec<Problem> {
         .iter()
         .zip(*first..)
         .filter(|((number, _), expected)| number != expected)
-        .map(|((_, range), expected)| {
+        .map(|((_, range), expected)| (range.clone(), expected.to_string()))
+        .collect()
+}
+
+fn numbering_problems(list: &List) -> Vec<Problem> {
+    let wrong = wrong_numbers(list);
+    wrong
+        .iter()
+        .map(|(range, expected)| {
             Problem::warning(
                 range.clone(),
                 format!("Wrong list number, should be {expected}"),
             )
+            .with_fix("Correct the numbers of the list", wrong.clone())
         })
         .collect()
 }
@@ -148,10 +256,11 @@ fn row_problem(text: &str, row: Range<usize>, columns: usize) -> Option<Problem>
     let line = &text[row.clone()];
     if let Some(pipe) = pipe_in_code(line) {
         let start = row.start + pipe;
-        return Some(Problem::warning(
+        let problem = Problem::warning(
             start..start + 1,
             "This '|' ends the table cell, write '\\|' inside code",
-        ));
+        );
+        return Some(problem.with_fix("Escape as '\\|'", vec![(start..start, "\\".to_string())]));
     }
     let extra = row_cells(line).get(columns)?.start;
     let range = trimmed(text, row.start + extra..row.end);
@@ -219,10 +328,16 @@ fn spaced_addresses(text: &str, skipped: &[Range<usize>]) -> Vec<Problem> {
             && looks_like_address(address)
         {
             let range = trimmed(text, start..start + address.len() + leading_space(written));
-            problems.push(Problem::warning(
-                range,
+            let problem = Problem::warning(
+                range.clone(),
                 "A link address can't have spaces, write %20 or put it in <…>",
-            ));
+            );
+            // Only the spaces: the rest may be escaped already.
+            let written = text[range.clone()]
+                .split(char::is_whitespace)
+                .collect::<Vec<_>>()
+                .join(&encode(" "));
+            problems.push(problem.with_fix("Replace spaces with %20", vec![(range, written)]));
         }
     }
     problems
@@ -259,6 +374,39 @@ mod tests {
 
     fn ranges(text: &str) -> Vec<&str> {
         problems(text).into_iter().map(|(range, _)| range).collect()
+    }
+
+    /// The text after the fix of its first problem.
+    fn fixed(text: &str) -> String {
+        let problem = text_problems(text).into_iter().next().unwrap();
+        let mut fixed = text.to_string();
+        for (range, new_text) in problem.fix.unwrap().edits.into_iter().rev() {
+            fixed.replace_range(range, &new_text);
+        }
+        assert_eq!(ranges(&fixed), [""; 0], "{fixed}");
+        fixed
+    }
+
+    #[test]
+    fn fixes() {
+        assert_eq!(fixed("[a]( my 1 é.md \"t\")"), "[a]( my%201%20é.md \"t\")");
+        assert_eq!(fixed("2. a\n2. b\n9. c\n"), "2. a\n3. b\n4. c\n");
+        assert_eq!(
+            fixed("| a |\n|---|\n| `x|y` |\n"),
+            "| a |\n|---|\n| `x\\|y` |\n"
+        );
+        assert_eq!(
+            fixed("x\n\na | b\n---|---\n| 1 | 2\n3 | 4 |\n\ny | z"),
+            "x\n\n| a | b |\n| ---|--- |\n| 1 | 2 |\n| 3 | 4 |\n\ny | z"
+        );
+        assert_eq!(
+            fixed("> a | b\n> ---|---\n> 1 | 2"),
+            "> | a | b |\n> | ---|--- |\n> | 1 | 2 |"
+        );
+        assert_eq!(
+            fixed("<!-- TOC -->\n* [A](#a)\n<!-- TOC -->\n\n# B\n"),
+            "<!-- TOC -->\n* [B](#b)\n<!-- TOC -->\n\n# B\n"
+        );
     }
 
     #[test]

@@ -63,6 +63,7 @@ struct Table {
     column: usize,
     /// The cursor's place in its cell's text.
     offset: usize,
+    min_widths: Vec<usize>,
 }
 
 impl Table {
@@ -117,6 +118,7 @@ impl Table {
             row: current.saturating_sub(1),
             column,
             offset,
+            min_widths: Vec::new(),
         })
     }
 
@@ -190,6 +192,7 @@ impl Table {
                 self.rows
                     .iter()
                     .map(|row| row[column].width())
+                    .chain(self.min_widths.get(column).copied())
                     .max()
                     .unwrap_or(0)
                     .max(1)
@@ -242,6 +245,92 @@ pub(crate) fn edit_table(text: &str, cursor: usize, edit: TableEdit) -> Option<R
     table.edit(edit).then(|| table.render())
 }
 
+/// Where the `|`s of a row are on the screen, when it has one at both ends.
+fn borders(line: &str) -> Option<Vec<usize>> {
+    let row = line.trim_end();
+    let first = row.find('|')?;
+    let mut borders = vec![row[..first].width()];
+    borders.extend(cell_spans(row).iter().map(|span| row[..span.end].width()));
+    (row.ends_with('|') && borders.last() == Some(&(row.width() - 1))).then_some(borders)
+}
+
+/// After typing at `cursor`: the edits that line the columns up again, and
+/// where the cursor goes. `None` when the other rows aren't lined up either,
+/// so a table written without padding is left as it is.
+pub(crate) fn keep_aligned(
+    text: &str,
+    cursor: usize,
+) -> Option<(Vec<(Range<usize>, String)>, usize)> {
+    let (lines, current) = table_lines(text, cursor)?;
+    if lines.len() < 3 || current == 1 {
+        return None;
+    }
+    let mut others = lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != current)
+        .map(|(_, line)| borders(line.text(text)));
+    let grid = others.next()??;
+    let line = lines[current].text(text);
+    if !others.all(|borders| borders.as_ref() == Some(&grid)) || borders(line)?.len() != grid.len()
+    {
+        return None;
+    }
+
+    let mut table = Table::parse(text, cursor)?;
+    let in_line = cursor - lines[current].start;
+    let spans = cell_spans(line);
+    let span = spans
+        .get(table.column)
+        .filter(|span| span.start <= in_line)?;
+    let content = cell_content(line, span);
+    if content.is_empty() {
+        return None;
+    }
+    if in_line > content.end {
+        // A space at the end of the cell is the start of the next word.
+        table.rows[table.row][table.column] = line[content.start..in_line].to_string();
+        table.offset = in_line - content.start;
+    }
+    // Columns don't get narrower while text is replaced.
+    table.min_widths = grid
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).saturating_sub(3))
+        .collect();
+    let rendered = table.render();
+    let new_cursor = rendered.range.start + rendered.selection.start;
+    let edits: Vec<_> = lines
+        .iter()
+        .zip(rendered.text.split('\n'))
+        .filter_map(|(line, new)| difference(line.text(text), new, line.start))
+        .collect();
+    (!edits.is_empty()).then_some((edits, new_cursor))
+}
+
+/// The smallest edit that turns `old`, which starts at `start`, into `new`.
+pub(crate) fn difference(old: &str, new: &str, start: usize) -> Option<(Range<usize>, String)> {
+    if old == new {
+        return None;
+    }
+    let prefix: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(old, new)| old == new)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    let suffix: usize = old[prefix..]
+        .chars()
+        .rev()
+        .zip(new[prefix..].chars().rev())
+        .take_while(|(old, new)| old == new)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    Some((
+        start + prefix..start + old.len() - suffix,
+        new[prefix..new.len() - suffix].to_string(),
+    ))
+}
+
 /// The alignment of the column under the cursor.
 pub(crate) fn alignment_at(text: &str, cursor: usize) -> Option<Alignment> {
     let table = Table::parse(text, cursor)?;
@@ -251,6 +340,53 @@ pub(crate) fn alignment_at(text: &str, cursor: usize) -> Option<Alignment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text and cursor after typing left the cursor at `^`.
+    fn typed(marked: &str) -> Option<String> {
+        let cursor = marked.find('^').unwrap();
+        let mut text = marked.replace('^', "");
+        let (edits, cursor) = keep_aligned(&text, cursor)?;
+        for (range, new_text) in edits.into_iter().rev() {
+            text.replace_range(range, &new_text);
+        }
+        text.insert(cursor, '^');
+        Some(text)
+    }
+
+    #[test]
+    fn stays_aligned_while_typing() {
+        assert_eq!(typed("| ab | c |\n|----|--:|\n| x^  | 1 |"), None);
+        assert_eq!(
+            typed("| ab | c |\n|----|--:|\n| x ^  | 1 |").as_deref(),
+            Some("| ab | c |\n|----|--:|\n| x ^ | 1 |")
+        );
+        assert_eq!(
+            typed("| ab | c |\n|----|--:|\n| xyz^ | 1 |").as_deref(),
+            Some("| ab  | c |\n|-----|--:|\n| xyz^ | 1 |")
+        );
+        assert_eq!(
+            typed("| ab | c |\n|----|--:|\n| x  | 12^ |").as_deref(),
+            Some("| ab |  c |\n|----|---:|\n| x  | 12^ |")
+        );
+        // Deleted: the column keeps its width.
+        assert_eq!(
+            typed("| a^ | c |\n|----|---|\n| xy | 1 |").as_deref(),
+            Some("| a^  | c |\n|----|---|\n| xy | 1 |")
+        );
+        assert_eq!(
+            typed("| ক খ | c |\n|-----|---|\n| কখগঘ^ | 1 |").as_deref(),
+            Some("| ক খ  | c |\n|------|---|\n| কখগঘ^ | 1 |")
+        );
+        for untouched in [
+            "| ab | c |\n|---|---|\n| xyz^ | 1 |",
+            "| ab | c |\n|----|---|\n| xyz^",
+            "| ab | c |\n|----|---|\n| x |^ y | 1 |",
+            "| ab | c |\n|----|---|\n|  ^  | 1 |",
+            "| abc^ | c |\n|----|---|",
+        ] {
+            assert_eq!(typed(untouched), None, "{untouched}");
+        }
+    }
 
     const TABLE: &str = "| Name | Qty |\n|---|--:|\n| Apple | 3 |\n| Kiwi | 12 |";
 

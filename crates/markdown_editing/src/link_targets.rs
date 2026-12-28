@@ -16,11 +16,13 @@ use project::{
     InvalidationStrategy, Location, LocationLink, Project, ProjectPath, ProjectTransaction,
     lsp_store::{BufferSemanticTokens, CacheInlayHints},
 };
+use pulldown_cmark::Parser;
 use text::{BufferId, Point};
 use ui::IconName;
 use util::rel_path::RelPath;
 
 use crate::{
+    inspections::PARSE_OPTIONS,
     rename_header,
     structure_edits::{Heading, headings},
 };
@@ -57,6 +59,61 @@ fn address_at(line: &str, column: usize) -> Option<Range<usize>> {
         .find(is_end)
         .map_or(line.len(), |index| column + index);
     Some(start..end)
+}
+
+/// The label the cursor is in, relative to `line`: the second pair of brackets
+/// of `[text][label]`.
+fn label_at(line: &str, column: usize) -> Option<Range<usize>> {
+    let before = line.get(..column)?;
+    if before.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let start = before.rfind("][")? + 2;
+    if before[start..].contains(['[', ']']) || !before[..start - 2].contains('[') {
+        return None;
+    }
+    let end = line[column..]
+        .find(['[', ']'])
+        .filter(|end| line[column + end..].starts_with(']'))
+        .map_or(column, |end| column + end);
+    Some(start..end)
+}
+
+fn label_in_buffer(snapshot: &BufferSnapshot, position: Anchor) -> Option<Range<Anchor>> {
+    let cursor = position.to_offset(snapshot);
+    let row = position.to_point(snapshot).row;
+    let line_start = snapshot.point_to_offset(Point::new(row, 0));
+    let line_end = snapshot.point_to_offset(Point::new(row, snapshot.line_len(row)));
+    let line: String = snapshot.text_for_range(line_start..line_end).collect();
+    let label = label_at(&line, cursor - line_start)?;
+    Some(
+        snapshot.anchor_before(line_start + label.start)
+            ..snapshot.anchor_after(line_start + label.end),
+    )
+}
+
+/// The labels defined in the file with `[label]: address`.
+fn complete_label(text: &str, replace_range: &Range<Anchor>) -> Vec<Completion> {
+    let mut definitions: Vec<_> = Parser::new_ext(text, PARSE_OPTIONS)
+        .reference_definitions()
+        .iter()
+        .map(|(label, definition)| {
+            (
+                definition.span.start,
+                label.to_string(),
+                definition.dest.to_string(),
+            )
+        })
+        .collect();
+    definitions.sort();
+    definitions
+        .into_iter()
+        .map(|(_, label, address)| {
+            let shown =
+                CodeLabel::filtered(format!("{label}  {address}"), label.len(), None, Vec::new());
+            suggestion(label, shown, IconName::Link, replace_range)
+        })
+        .collect()
 }
 
 /// The path `address` names from `directory`, both from the project folder's
@@ -173,7 +230,7 @@ fn suggestion(
     }
 }
 
-/// `None` when `position` isn't in a link's address.
+/// `None` when `position` isn't in a link's address or label.
 fn complete(
     project: &Entity<Project>,
     buffer: &Entity<Buffer>,
@@ -181,6 +238,11 @@ fn complete(
     cx: &mut App,
 ) -> Option<Task<anyhow::Result<Vec<Completion>>>> {
     let snapshot = buffer.read(cx).snapshot();
+    if let Some(label) = label_in_buffer(&snapshot, position) {
+        return Some(
+            cx.background_spawn(async move { Ok(complete_label(&snapshot.text(), &label)) }),
+        );
+    }
     let address = address_in_buffer(&snapshot, position)?;
     if is_external(&address.text) {
         return Some(Task::ready(Ok(Vec::new())));
@@ -399,12 +461,14 @@ impl CompletionProvider for LinkCompletions {
         trigger_in_words: bool,
         cx: &mut Context<Editor>,
     ) -> bool {
-        if is_markdown(buffer, cx)
-            && text.chars().count() == 1
-            && address_in_buffer(&buffer.read(cx).snapshot(), position)
-                .is_some_and(|address| !is_external(&address.text))
-        {
-            return true;
+        if is_markdown(buffer, cx) && text.chars().count() == 1 {
+            let snapshot = buffer.read(cx).snapshot();
+            if label_in_buffer(&snapshot, position).is_some()
+                || address_in_buffer(&snapshot, position)
+                    .is_some_and(|address| !is_external(&address.text))
+            {
+                return true;
+            }
         }
         self.inner
             .is_completion_trigger(buffer, position, text, trigger_in_words, cx)
@@ -695,6 +759,20 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    #[gpui::test]
+    async fn completes_reference_labels(cx: &mut TestAppContext) {
+        let project = project(cx).await;
+        let readme = path!("/project/readme.md");
+        for link in ["[a][^]", "[a][^", "![a][z^e]"] {
+            let text = format!("{link}\n\n[Zed]: b.md\n[a b]: <c d.md> \"t\"\n");
+            assert_eq!(completed(&project, readme, &text, cx).await, ["Zed", "a b"]);
+        }
+        for other in ["a][^b", "`[a][^b]`", "[a][b]^", "[a^][b]", "[^a]"] {
+            let column = other.find('^').unwrap();
+            assert_eq!(label_at(&other.replace('^', ""), column), None, "{other}");
+        }
     }
 
     #[gpui::test]
