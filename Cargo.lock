@@ -11244,6 +11244,7 @@ dependencies = [
  "gpui",
  "language",
  "lsp",
+ "menu",
  "project",
  "pulldown-cmark 0.13.6",
  "regex",
@@ -11255,9 +11256,11 @@ dependencies = [
  "theme",
  "theme_settings",
  "ui",
+ "ui_input",
  "unicode-width 0.2.3",
  "urlencoding",
  "util",
+ "vega_dialog",
  "workspace",
 ]
 

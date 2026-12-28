@@ -122,7 +122,7 @@ fn directory(path: &str) -> &str {
 }
 
 /// How `directory` refers to `path`, both from the project folder's root.
-fn relative(directory: &str, path: &str) -> String {
+pub(crate) fn relative(directory: &str, path: &str) -> String {
     let from: Vec<&str> = directory
         .split('/')
         .filter(|part| !part.is_empty())

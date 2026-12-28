@@ -20,8 +20,10 @@ editor.workspace = true
 futures.workspace = true
 fuzzy.workspace = true
 gpui.workspace = true
+ui_input.workspace = true
 language.workspace = true
 lsp.workspace = true
+menu.workspace = true
 project.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true
@@ -33,6 +35,7 @@ ui.workspace = true
 unicode-width.workspace = true
 urlencoding.workspace = true
 util.workspace = true
+vega_dialog.workspace = true
 workspace.workspace = true
 
 [dev-dependencies]
@@ -46,3 +49,4 @@ language = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 theme.workspace = true
 theme_settings.workspace = true
+workspace = { workspace = true, features = ["test-support"] }

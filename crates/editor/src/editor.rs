@@ -610,6 +610,11 @@ pub fn make_inlay_hints_style(cx: &App) -> HighlightStyle {
 
 type CompletionId = usize;
 
+/// VEGA: tells whether it took what was dropped at the place in the text. The
+/// editor is being updated while it runs, so edits have to be deferred.
+pub type DropHandler =
+    Rc<dyn Fn(&Editor, &dyn std::any::Any, Anchor, &mut Window, &mut App) -> bool>;
+
 #[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Debug, Default)]
 struct EditorActionId(usize);
 
@@ -1086,6 +1091,7 @@ pub struct Editor {
     hovered_link_state: Option<HoveredLinkState>,
     edit_prediction_provider: Option<RegisteredEditPredictionDelegate>,
     code_action_providers: Vec<Rc<dyn CodeActionProvider>>,
+    drop_handler: Option<DropHandler>,
     active_edit_prediction: Option<EditPredictionState>,
     /// Used to prevent flickering as the user types while the menu is open
     stale_edit_prediction_in_menu: Option<EditPredictionState>,
@@ -2449,6 +2455,7 @@ impl Editor {
             next_completion_id: 0,
             next_inlay_id: 0,
             code_action_providers,
+            drop_handler: None,
             code_actions_for_selection: CodeActionsForSelection::None,
             runnables_for_selection_toggle: Task::ready(()),
             quick_selection_highlight_task: None,
@@ -3296,6 +3303,34 @@ impl Editor {
         ) -> Option<Entity<ui::ContextMenu>>,
     ) {
         self.custom_context_menu = Some(Box::new(f))
+    }
+
+    /// VEGA: adds quick fixes to the ones of the project's language servers.
+    pub fn add_code_action_provider(&mut self, provider: Rc<dyn CodeActionProvider>) {
+        self.code_action_providers.push(provider);
+    }
+
+    /// VEGA: takes files dropped on the text, instead of the pane opening them.
+    pub fn set_drop_handler(&mut self, handler: DropHandler) {
+        self.drop_handler = Some(handler);
+    }
+
+    /// VEGA: the place in the text at a position in the window, if the text is
+    /// shown there.
+    pub(crate) fn anchor_at_window_position(
+        &self,
+        position: gpui::Point<Pixels>,
+    ) -> Option<Anchor> {
+        let position_map = self.last_position_map.as_ref()?;
+        if !position_map.text_hitbox.bounds.contains(&position) {
+            return None;
+        }
+        let snapshot = &position_map.snapshot;
+        let point = position_map
+            .point_for_position(position)
+            .nearest_valid
+            .to_point(&snapshot.display_snapshot);
+        Some(snapshot.buffer_snapshot().anchor_after(point))
     }
 
     pub fn semantics_provider(&self) -> Option<Rc<dyn SemanticsProvider>> {

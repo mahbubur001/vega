@@ -1084,6 +1084,26 @@ impl Item for Editor {
         Some(Box::new(handle.clone()))
     }
 
+    fn handle_drop(
+        &self,
+        active_pane: &Pane,
+        dropped: &dyn Any,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        // Near an edge the drop splits the pane.
+        if active_pane.drag_split_direction().is_some() {
+            return false;
+        }
+        let (Some(handler), Some(position)) = (
+            self.drop_handler.clone(),
+            self.anchor_at_window_position(window.mouse_position()),
+        ) else {
+            return false;
+        };
+        handler(self, dropped, position, window, cx)
+    }
+
     fn pixel_position_of_cursor(&self, _: &App) -> Option<gpui::Point<Pixels>> {
         self.pixel_position_of_newest_cursor
     }
