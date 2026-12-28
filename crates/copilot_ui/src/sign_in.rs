@@ -295,7 +295,7 @@ impl CopilotCodeVerification {
             .items_center()
             .text_center()
             .child(
-                Headline::new("Use GitHub Copilot Edit Predictions in Zed")
+                Headline::new("Use GitHub Copilot Edit Predictions in VEGA")
                     .size(HeadlineSize::Large),
             )
             .child(

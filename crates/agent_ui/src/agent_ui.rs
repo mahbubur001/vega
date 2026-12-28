@@ -541,7 +541,7 @@ impl Agent {
 
     pub fn label(&self) -> SharedString {
         match self {
-            Self::NativeAgent => "VEGA Agent".into(),
+            Self::NativeAgent => agent::VEGA_AGENT_NAME.into(),
             Self::Custom { id, .. } => id.0.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => "Stub Agent".into(),

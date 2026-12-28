@@ -882,6 +882,9 @@ pub struct ConversationView {
 impl ConversationView {
     fn agent_display_name(&self, connection: &dyn AgentConnection, cx: &App) -> SharedString {
         let id = self.agent.agent_id();
+        if id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
+            return agent::VEGA_AGENT_NAME.into();
+        }
         self.agent_server_store
             .read(cx)
             .agent_display_name(&id)
@@ -3491,7 +3494,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (heading_label, description_label) = (
-            format!("Upgrade {} to work with Zed", self.agent.agent_id()),
+            format!("Upgrade {} to work with VEGA", self.agent.agent_id()),
             if version.is_empty() {
                 format!(
                     "Currently using {}, which does not report a valid --version",
@@ -4031,7 +4034,7 @@ fn native_available_skills(
 }
 
 fn placeholder_text(agent_name: &str, has_commands: bool) -> String {
-    if agent_name == agent::ZED_AGENT_ID.as_ref() {
+    if agent_name == agent::VEGA_AGENT_NAME {
         format!(
             "Message the {}, @ to include context, / for commands",
             agent_name
@@ -4689,7 +4692,7 @@ pub(crate) mod tests {
 
         assert!(
             matches!(error, ThreadError::ZedPaymentRequired),
-            "expected Zed upgrade prompt, got: {error:?}"
+            "expected VEGA upgrade prompt, got: {error:?}"
         );
     }
 

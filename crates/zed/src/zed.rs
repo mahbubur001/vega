@@ -306,7 +306,10 @@ pub fn init(cx: &mut App) {
         with_active_or_new_workspace(cx, |workspace, window, cx| {
             open_bundled_file(
                 workspace,
-                settings::default_settings(),
+                release_channel::vega_wording::product_name_in_comments(
+                    &settings::default_settings(),
+                )
+                .into(),
                 "Default Settings",
                 "JSON",
                 window,
@@ -318,7 +321,10 @@ pub fn init(cx: &mut App) {
         with_active_or_new_workspace(cx, |workspace, window, cx| {
             open_bundled_file(
                 workspace,
-                settings::default_keymap(),
+                release_channel::vega_wording::product_name_in_comments(
+                    &settings::default_keymap(),
+                )
+                .into(),
                 "Default Key Bindings",
                 "JSON",
                 window,
@@ -744,7 +750,7 @@ fn show_software_emulation_warning_if_needed(
         };
         let message = format!(
             db::indoc! {r#"
-            Zed uses {} for rendering and requires a compatible GPU.
+            VEGA uses {} for rendering and requires a compatible GPU.
 
             Currently you are using a software emulated GPU ({}) which
             will result in awful performance.

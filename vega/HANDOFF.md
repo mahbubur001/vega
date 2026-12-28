@@ -7,7 +7,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **Published:** VEGA Preview 1.36.0, https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre (tag on `7cf42b965e`). Downloads, signature and start were checked.
 - **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **1.36.1 is being prepared** (started 2026-12-29): the version is raised, the notes are in `vega/release-notes/1.36.1-pre.md`, and the "VEGA release" workflow makes the draft `v1.36.1-pre`. Then: put the notes in, check the files, and ask the owner before publishing.
-- **Built after 1.36.1:** the icon strip for panels on the right edge (setting `status_bar.panel_strip`). It isn't in the 1.36.1 draft.
+- **Built after 1.36.1:** the icon strip for panels on the right edge (setting `status_bar.panel_strip`), and VEGA's name in the AI panel, messages, the default settings file and setting help. They aren't in the 1.36.1 draft.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
@@ -63,7 +63,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - Notarized app (needs a paid Apple Developer account); apps for Windows, Linux and Intel Macs.
 - Add-on rows in the project panel (libraries, scratches): arrow keys and Enter. JavaScript › Libraries page. Include paths and stubs in the file finder.
 - PhpStorm comparison not finished for some Deployment screens: see `PHPSTORM_AUDIT.md`.
-- "Zed" wording left in hidden cloud and collaboration UI. A settings-window entry for `claude_code.ide_integration`.
+- "Zed" wording: only in hidden cloud and collaboration UI, where it means Zed's own services, in setting values ("Zed (Default)", base keymap "Zed"), and in the docs folder. A settings-window entry for `claude_code.ide_integration`.
 - Known failing test, not from VEGA's work (noted 2026-11): `extensions_ui` `test_suggestion_returns_after_failed_install`.
 - Phases and the rest: `ROADMAP.md`, `NEXT_PLAN.md`.
 

@@ -8,6 +8,7 @@ use gpui::{App, Global};
 use semver::Version;
 
 pub mod vega_docs;
+pub mod vega_wording;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
 

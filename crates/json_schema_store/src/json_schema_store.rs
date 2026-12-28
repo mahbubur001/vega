@@ -402,7 +402,29 @@ async fn resolve_dynamic_schema(
             anyhow::bail!("Unrecognized schema: {schema_name}");
         }
     };
+    let mut schema = schema;
+    use_product_name(&mut schema);
     Ok(schema)
+}
+
+/// VEGA: the help texts come from upstream's doc comments, which say "Zed".
+fn use_product_name(schema: &mut serde_json::Value) {
+    match schema {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                match value {
+                    serde_json::Value::String(text)
+                        if key == "description" || key == "markdownDescription" =>
+                    {
+                        *text = release_channel::vega_wording::product_name(text);
+                    }
+                    _ => use_product_name(value),
+                }
+            }
+        }
+        serde_json::Value::Array(values) => values.iter_mut().for_each(use_product_name),
+        _ => {}
+    }
 }
 
 const JSONC_LANGUAGE_NAME: &str = "JSONC";
