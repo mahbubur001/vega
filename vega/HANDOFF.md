@@ -12,7 +12,7 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
    - The Git window isn't in this release; it comes in the next version (raise the version number first).
 3. **Git window, batch 3: built.** What is left is clicking a few entries, see "Batch 3" under "Git window like PhpStorm's Git › Log".
 4. **Push dialog and Smart Checkout: built** (see the same section).
-5. **Next task: the upstream merge, around 2026-12-31**, after the release is published. Until then: the stale `origin/…` label after a push ("Open" in the Git window section).
+5. **Next task: the upstream merge, around 2026-12-31**, after the release is published.
 
 **Waiting for the owner:** click through the entries marked "Not clicked" in the Git window section, above all the right-clicks; say whether macOS still asks for the keychain password after an update (it shouldn't, since the builds are signed with one certificate).
 
@@ -124,7 +124,7 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
 - **Smart Checkout:** when a checkout (branch popup, branch tree, commit menu) is refused because of local changes, the message names the files and offers Smart Checkout: stash, check out, put back (staged stays staged). If the changes conflict with the new branch, the files get conflict markers and the stash "Smart Checkout" is kept. New files in the way are only reported. PhpStorm's Force Checkout isn't offered. Upstream's own branch picker doesn't have it. Code: `vega_checkout.rs`.
 - **Push dialog:** replaces the plain question before a push (same setting, Preview Before Push), also for Push All up to Here: commits (up to 200), the files of the selected one, and a checkbox for the tags on these commits, off at first. Tags are pushed one by one after the branch. Tags on commits that are already pushed aren't offered. Code: `vega_push_dialog.rs`, `outgoing` in `vega_git_commands.rs`, `vega_push_tags` in `git_panel/vega_commit_actions.rs`.
 - **Push dialog and Smart Checkout, clicked and checked with Git:** push one commit with its tag to a local remote; a refused checkout from the branch popup, Smart Checkout with a conflict. **Not clicked:** several commits in the push dialog, Force Push, a Smart Checkout without a conflict (tested), a tag push that fails.
-- **Open:** after a push, the log's `origin/…` label stayed on the old commit until the next refresh (seen once, 2026-12-28; the branch tree was right). `GitGraph` reloads on `HeadChanged` and `BranchListChanged`, so it is probably a matter of timing. Not investigated.
+- **Fixed (2026-12-28):** after a push or fetch in a project that was just opened, the log kept the old `origin/…` labels: the view reloaded, but from the logs kept in memory. `refresh_branch_list` in `crates/project/src/git_store.rs` now drops those. Test `vega_fetch_reloads_the_log_of_a_project_just_opened`.
 - For a try by an agent: AeroSpace on the owner's Mac resizes the test window all the time, so clicks miss; take a screenshot before each one.
 - Ideas from PhpStorm not planned yet: Show Repository at Revision, Show My Branches.
 - The preview and the test repository are not in this repo; the owner's PhpStorm is the reference.

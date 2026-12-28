@@ -6631,6 +6631,72 @@ mod tests {
         );
     }
 
+    // VEGA: a push or fetch right after opening a project left the old
+    // `origin/…` labels in the log.
+    #[gpui::test]
+    async fn vega_fetch_reloads_the_log_of_a_project_just_opened(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        let dot_git = Path::new("/project/.git");
+        fs.insert_tree(
+            Path::new("/project"),
+            json!({ ".git": {}, "file.txt": "content" }),
+        )
+        .await;
+        fs.insert_branches(dot_git, &["main"]);
+        let commit = |refs: &[&'static str]| {
+            Arc::new(InitialGraphCommitData {
+                sha: test_oid(1),
+                parents: SmallVec::new(),
+                ref_names: refs.iter().map(|name| SharedString::from(*name)).collect(),
+            })
+        };
+        fs.set_graph_commits(dot_git, vec![commit(&["HEAD -> main"])]);
+
+        let project = Project::test(fs.clone(), [Path::new("/project")], cx).await;
+        project
+            .update(cx, |project, cx| project.git_scans_complete(cx))
+            .await;
+        cx.run_until_parked();
+        let repository = project.read_with(cx, |project, cx| {
+            project
+                .active_repository(cx)
+                .expect("should have a repository")
+        });
+        let load = |cx: &mut TestAppContext| {
+            repository.update(cx, |repository, cx| {
+                repository.graph_data(LogSource::default(), LogOrder::default(), 0..usize::MAX, cx);
+            });
+            cx.run_until_parked();
+            repository.update(cx, |repository, cx| {
+                repository
+                    .graph_data(LogSource::default(), LogOrder::default(), 0..usize::MAX, cx)
+                    .commits[0]
+                    .ref_names
+                    .len()
+            })
+        };
+        assert_eq!(load(cx), 1);
+
+        // The remote branch appears without a file event, so only the fetch
+        // itself can notice it.
+        fs.with_git_state(dot_git, false, |state| {
+            state.branches.insert("origin/main".to_string());
+            state.graph_commits = vec![commit(&["HEAD -> main", "origin/main"])];
+        })
+        .unwrap();
+        let askpass = askpass::AskPassDelegate::new(&mut cx.to_async(), |_, _, _| {});
+        repository
+            .update(cx, |repository, cx| {
+                repository.fetch(git::repository::FetchOptions::All, Some(askpass), cx)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(load(cx), 2);
+    }
+
     fn test_oid(byte: u8) -> Oid {
         Oid::from_bytes(&[byte; 20]).expect("test oid should be valid")
     }

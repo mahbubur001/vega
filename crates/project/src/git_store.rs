@@ -8883,6 +8883,12 @@ impl Repository {
             this.snapshot.branch_list = branch_list;
             this.snapshot.branch_list_error = branch_list_error;
             this.snapshot.remote_default_branch = remote_default_branch;
+            // VEGA: `handle_subscribe_self` keeps the logs until a scan after
+            // the first one, but this doesn't count as a scan. Right after
+            // opening a project they would keep the old labels.
+            if head_changed || branch_list_changed {
+                this.initial_graph_data.clear();
+            }
             if head_changed {
                 cx.emit(RepositoryEvent::HeadChanged);
             }
