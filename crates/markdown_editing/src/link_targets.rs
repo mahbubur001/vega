@@ -61,7 +61,7 @@ fn address_at(line: &str, column: usize) -> Option<Range<usize>> {
 
 /// The path `address` names from `directory`, both from the project folder's
 /// root. `None` when it leads out of the project folder.
-fn resolve(directory: &str, address: &str) -> Option<String> {
+pub(crate) fn resolve(directory: &str, address: &str) -> Option<String> {
     let mut components: Vec<&str> = if address.starts_with('/') {
         Vec::new()
     } else {
@@ -88,7 +88,7 @@ fn is_external(address: &str) -> bool {
 
 /// Escapes only what would end the address or change its meaning, so that
 /// names in other scripts stay readable.
-fn encode(name: &str) -> String {
+pub(crate) fn encode(name: &str) -> String {
     let mut encoded = String::with_capacity(name.len());
     for c in name.chars() {
         match c {

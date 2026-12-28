@@ -6,7 +6,7 @@ use std::ops::Range;
 use anyhow::{Context as _, ensure};
 use collections::HashMap;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task};
-use language::{Anchor, Buffer, Transaction};
+use language::{Anchor, Buffer, ToOffset, Transaction};
 use project::{
     Project, ProjectPath, ProjectTransaction,
     search::{SearchQuery, SearchResult},
@@ -20,7 +20,7 @@ use crate::{
     structure_edits::headings,
 };
 
-type Edit = (Range<usize>, String);
+pub(crate) type Edit = (Range<usize>, String);
 
 /// The title at `offset`: what is written after the `#`s.
 fn title_at(text: &str, offset: usize) -> Option<Range<usize>> {
@@ -140,7 +140,11 @@ fn names(buffer: &Entity<Buffer>, path: &str, target: &ProjectPath, cx: &App) ->
         .any(|path| linked_path(buffer, path, cx).as_ref() == Some(target))
 }
 
-fn apply(buffer: &Entity<Buffer>, edits: Vec<Edit>, cx: &mut AsyncApp) -> Option<Transaction> {
+pub(crate) fn apply<S: ToOffset>(
+    buffer: &Entity<Buffer>,
+    edits: Vec<(Range<S>, String)>,
+    cx: &mut AsyncApp,
+) -> Option<Transaction> {
     buffer.update(cx, |buffer, cx| {
         buffer.finalize_last_transaction();
         buffer.start_transaction();
@@ -190,7 +194,6 @@ async fn files_mentioning(
 
 /// The title under the cursor, when it is in a header.
 pub(crate) fn title_range(buffer: &Buffer, position: Anchor) -> Option<Range<Anchor>> {
-    use language::ToOffset as _;
     let title = title_at(&buffer.text(), position.to_offset(buffer))?;
     Some(buffer.anchor_before(title.start)..buffer.anchor_after(title.end))
 }
@@ -203,7 +206,6 @@ pub(crate) fn rename(
     new_title: String,
     cx: &mut App,
 ) -> Option<Task<anyhow::Result<ProjectTransaction>>> {
-    use language::ToOffset as _;
     let snapshot = buffer.read(cx).snapshot();
     let text = snapshot.text();
     let title = title_at(&text, position.to_offset(&snapshot))?;

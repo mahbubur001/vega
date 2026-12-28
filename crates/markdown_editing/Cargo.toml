@@ -24,6 +24,7 @@ language.workspace = true
 lsp.workspace = true
 project.workspace = true
 pulldown-cmark.workspace = true
+regex.workspace = true
 schemars.workspace = true
 serde.workspace = true
 settings.workspace = true

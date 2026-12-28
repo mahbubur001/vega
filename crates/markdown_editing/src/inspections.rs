@@ -215,7 +215,7 @@ fn html_anchors(html: &str) -> Vec<String> {
 
 /// Whether an address can be looked up in the project: not a web address or
 /// another scheme, and not filled in by a template.
-fn is_local(address: &str) -> bool {
+pub(crate) fn is_local(address: &str) -> bool {
     let has_scheme = address.split_once(':').is_some_and(|(scheme, _)| {
         scheme.len() > 1
             && scheme.starts_with(|c: char| c.is_ascii_alphabetic())

@@ -6,6 +6,7 @@ mod formatting_strip;
 mod inspections;
 mod line_edits;
 mod link_targets;
+mod moved_files;
 mod rename_header;
 mod structure_edits;
 mod table_edits;
@@ -110,6 +111,7 @@ fn default_table_size() -> usize {
 }
 
 pub fn init(cx: &mut App) {
+    moved_files::init(cx);
     cx.observe_new(|editor: &mut Editor, _, cx| {
         if !editor.mode().is_full() {
             return;
