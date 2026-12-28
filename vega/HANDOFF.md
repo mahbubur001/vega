@@ -19,6 +19,7 @@ _Last updated: 2026-12-28, third session (PhpStorm's Commit window, see "Commit 
 4. Run the app as "VEGA Dev.app" so the Dock shows the VEGA icon: `script/vega-dev-app --build ~/some/test/project` (it picks runtime shaders itself when Xcode is missing). Don't open this repo itself in VEGA.
 5. Disk: the debug build cache grows by tens of GB per session. When space runs low, run `script/vega-clean-deps` (removes `target/debug/incremental` and every old copy in `target/debug/deps`, keeping the newest of each name; it freed 15 GB and 11 GB on 2026-11-21). Safe: cargo rebuilds what it needs.
 6. Optional: `export GITHUB_TOKEN=<a read-only token>` before launching VEGA. Language-server downloads use GitHub's API, which allows 60 requests an hour without a token; without one VEGA falls back to reading github.com's release pages, which works but is slower.
+   Before pushing, also run `cargo check -p zed` (without `--all-targets`): tests and clippy build with `test-support` on, so they accept test-only functions such as `Project::open_buffer_with_lsp` that the real app doesn't have.
 7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, so run `cargo fmt --all` before every push.
 
 ## Where things stand

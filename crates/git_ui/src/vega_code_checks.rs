@@ -86,22 +86,21 @@ async fn reformat_files(
     let mut language_servers = Vec::new();
     for file in files.iter().filter(|file| !partly_staged.contains(file)) {
         let path = directory.join(file);
-        if project.read_with(cx, |project, cx| {
-            project.find_project_path(&path, cx).is_none()
-        }) {
+        let Some(path) = project.read_with(cx, |project, cx| project.find_project_path(&path, cx))
+        else {
             continue;
-        }
-        let open = project.update(cx, |project, cx| {
-            project.open_local_buffer_with_lsp(&path, cx)
-        });
+        };
+        let open = project.update(cx, |project, cx| project.open_buffer(path, cx));
         // Images and other files that aren't text.
-        let Ok((buffer, handle)) = open.await else {
+        let Ok(buffer) = open.await else {
             continue;
         };
         if buffer.read_with(cx, |buffer, _| buffer.is_dirty()) {
             continue;
         }
-        language_servers.push(handle);
+        language_servers.push(project.update(cx, |project, cx| {
+            project.register_buffer_with_language_servers(&buffer, cx)
+        }));
         buffers.push((file.clone(), buffer));
     }
     if buffers.is_empty() {
