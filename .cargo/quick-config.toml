@@ -1,0 +1,21 @@
+# VEGA: `script/vega-release-app --quick`, for trying a change on this Mac.
+# Skips the slow steps of a release: linking all crates into one optimization
+# unit (LTO), single codegen units and debug info. Releases never use this.
+[profile.vega-quick]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+incremental = true
+debug = false
+
+# What runs on every keystroke and frame keeps the full optimization; so do all
+# crates from outside the workspace, which are compiled only once.
+[profile.vega-quick.package]
+"*" = { opt-level = 3 }
+editor = { opt-level = 3 }
+language = { opt-level = 3 }
+multi_buffer = { opt-level = 3 }
+project = { opt-level = 3 }
+rope = { opt-level = 3 }
+text = { opt-level = 3 }

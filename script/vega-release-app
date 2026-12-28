@@ -2,7 +2,7 @@
 # VEGA: build an optimized app for daily use on this Mac, without Apple
 # signing keys or cargo-bundle (script/bundle-mac needs both, and Xcode).
 #
-#   script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]
+#   script/vega-release-app [--channel preview|stable] [--quick] [--dmg] [--install] [--open]
 #
 # Builds target/release/vega for the channel, wraps it as "VEGA Preview.app"
 # (or "VEGA.app") in target/release/, and signs it with VEGA's own certificate.
@@ -14,6 +14,9 @@
 # its backup is). macOS remembers "Always Allow" for the keychain per
 # certificate, so every build must use the same one. Without it in the keychain
 # the app is signed ad hoc; VEGA_REQUIRE_SIGNING=1 makes that an error.
+#
+# --quick builds much sooner for a try on this Mac (.cargo/quick-config.toml),
+# in target/vega-quick; it can't be used with --dmg.
 #
 # --build-only stops after compiling and --skip-build starts after it, so that
 # the release workflow can load the certificate in between.
@@ -30,17 +33,25 @@ dmg=0
 open_app=0
 build=1
 bundle=1
+profile=release
+config=.cargo/bundle-config.toml
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel) channel="${2:-}"; shift 2 ;;
     --dmg) dmg=1; shift ;;
     --install) install=1; shift ;;
     --open) open_app=1; shift ;;
+    --quick) profile=vega-quick; config=.cargo/quick-config.toml; shift ;;
     --build-only) bundle=0; shift ;;
     --skip-build) build=0; shift ;;
-    *) echo "usage: script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]" >&2; exit 2 ;;
+    *) echo "usage: script/vega-release-app [--channel preview|stable] [--quick] [--dmg] [--install] [--open]" >&2; exit 2 ;;
   esac
 done
+
+if [[ "$dmg" == 1 && "$profile" != release ]]; then
+  echo "--quick builds are not for releases; leave out --dmg." >&2
+  exit 2
+fi
 
 case "$channel" in
   preview) name="VEGA Preview"; identifier="dev.vega.Vega-Preview"; icon_png=crates/zed/resources/app-icon-preview@2x.png ;;
@@ -58,15 +69,15 @@ if [[ "$build" == 1 ]]; then
   # compile the 150 crates above release_channel again on every build.
   export ZED_RELEASE_CHANNEL="$channel"
 
-  echo "Building VEGA ($channel, release). The first build takes a long time."
-  CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli ${features[@]+"${features[@]}"}
+  echo "Building VEGA ($channel, $profile). The first build takes a long time."
+  env -u CARGO_INCREMENTAL cargo --config "$config" build --profile "$profile" -p zed -p cli ${features[@]+"${features[@]}"}
 fi
 [[ "$bundle" == 1 ]] || exit 0
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
 commit="$(git rev-parse --short HEAD)"
 
-app="target/release/$name.app"
+app="target/$profile/$name.app"
 contents="$app/Contents"
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources"
@@ -114,8 +125,8 @@ $permissions
 PLIST
 plutil -lint "$contents/Info.plist" > /dev/null
 
-cp target/release/vega "$contents/MacOS/vega"
-cp target/release/cli "$contents/MacOS/cli"
+cp "target/$profile/vega" "$contents/MacOS/vega"
+cp "target/$profile/cli" "$contents/MacOS/cli"
 strip -x "$contents/MacOS/vega" "$contents/MacOS/cli"
 
 # Associated domains need an Apple developer identity, so that entitlement is
