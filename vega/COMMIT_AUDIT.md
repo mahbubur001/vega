@@ -46,6 +46,7 @@ changelists off.
 
 | PhpStorm | VEGA | |
 |---|---|---|
+| Number of changed files on the window's icon | Badge on the Git panel icon; setting `git_panel.show_count_badge`, on by default in VEGA | ☑ |
 | Amend checkbox | "Amend last commit" above the message | ☑ batch 1 |
 | Amend a chosen commit ("last commit ▾") | Arrow beside the checkbox: commits not pushed yet, up to the first merge. A conflict leaves the older commit as it was, with the changes in an "amend!" commit on top | ☑ batch 3 |
 | Commit Message History | Clock button; your last 25 different messages on the branch | ☑ batch 1 |
