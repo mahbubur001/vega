@@ -2,13 +2,14 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-27, end of day (Reload Window, Markdown parity work, PhpStorm title bar Project widget, Markdown formatting strip). Before that 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-28, end of day (Markdown: link completion, warnings, rename header, links follow moved files). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
 - Keep going task by task without asking "should I go ahead?": finish, test, commit, push, then take the next recommended task. Ask only for decisions that are genuinely the owner's (product direction, money, publishing).
 - Items that need a look in the running app stay "on hold" until the owner checks them or sends screenshots.
 - Never add Claude co-author or attribution lines to commits.
+- Previews and mock-ups go in local HTML files, never published as Artifacts.
 
 ## Setting up a new computer
 
@@ -174,9 +175,29 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 ## Next tasks, in order
 
-**Start here next session (2026-12-27):**
-1. Title bar leftovers on screen: right-click menu, comparison with PhpStorm. `~/dev/vega-deploy-test` no longer exists; use any project.
-2. The next P2 gaps in `MARKDOWN_AUDIT.md`: the smaller ones: Insert Image dialog, dropping files in as links (#11), quick fixes for the inspections. Toggle comment (#13) is skipped on purpose, see the audit.
+**Start here next session (list made 2026-12-28).** Everything is committed and pushed to `vega`; nothing is half done. On another computer, first do "Setting up a new computer" at the top.
+
+Remaining work, in this order (Markdown details: `MARKDOWN_AUDIT.md`, code: `crates/markdown_editing`):
+
+1. [ ] Insert Image dialog, ⌘U (#11): path, width, height, alt text, title, "convert to HTML". Today ⌘U only picks a file and links it.
+2. [ ] Drag files and images into a Markdown editor to insert links (#11).
+3. [ ] One-click fixes for the warnings (#10): `%20` for spaces, the right list number, `\|` in code, side borders. Code: `text_inspections.rs`, `inspections.rs`.
+4. [ ] Settings page for Markdown with PhpStorm's labels (#20). Could hold switches for the warnings and for updating links on rename; neither can be turned off now.
+5. [ ] Run icons for shell commands in the preview (#14); also check what the editor's Run arrow next to a shell fence runs.
+6. [ ] Smaller leftovers: line up a table while typing (#8), complete reference labels `[text][label]` (#9), Tab nests a whole list item (#6), "outdated table of contents" warning (#4), table size grid in ⌘N (#3).
+7. [ ] Later (P3): math, export to HTML/PDF/Word, reformat, preview font size and custom CSS, PlantUML (#15 to #19).
+
+Built but never tried in the app by the agent (tests only):
+- [ ] ⌘-click on a header link (Go to Definition was tried and works).
+- [ ] Moving a Markdown file to another folder by dragging, renaming a folder, undoing a move: the links should follow.
+- [ ] Increase/Decrease Header Level, inserting a table from ⌘N, inserting an image with ⌘U, updating an existing table of contents, and the table commands other than "move column right" and "insert row below".
+
+Owner checks:
+- [ ] Title bar: right-click the project name: Change Project Color, Set Custom Project Icon, Show Project Gradient. Compare the title bar with PhpStorm side by side.
+- [ ] The 2026-12-10 list just below (Remote Host paste, Mappings folder picker, menu icons, Sync re-compare).
+- [ ] Decide on ⌘B in `.md` files (Bold for now); more under "Waiting on the owner's decision".
+
+Known problems: `cargo test -p vega_project_popup` doesn't compile (`recent_projects` doesn't handle `RemoteConnectionOptions::Mock`). Toggle comment (#13) is skipped on purpose, see the audit.
 
 **Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
 1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.
