@@ -1,14 +1,15 @@
-//! Warnings for links that lead nowhere: a file that doesn't exist, or a
-//! `#header` that the linked file doesn't have.
+//! Warnings in Markdown files. The ones for links that lead nowhere (a file
+//! that doesn't exist, a `#header` the linked file doesn't have) are found here,
+//! the ones that need only the text in `text_inspections`.
 
-use std::{cell::RefCell, ops::Range, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, cmp::Reverse, ops::Range, path::Path, rc::Rc, time::Duration};
 
 use collections::{HashMap, HashSet};
 use editor::Editor;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use language::{
-    Buffer, BufferEvent, BufferSnapshot, Diagnostic, DiagnosticEntry, DiagnosticSet,
-    DiagnosticSeverity, PointUtf16, ToPointUtf16 as _,
+    Buffer, BufferEvent, BufferSnapshot, Diagnostic, DiagnosticEntry, DiagnosticSet, PointUtf16,
+    ToPointUtf16 as _,
 };
 use lsp::LanguageServerId;
 use project::{PathChange, Project, ProjectPath};
@@ -17,11 +18,19 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use crate::{
     link_targets::{decode, is_markdown, linked_path},
     structure_edits::{heading_anchor, headings},
+    text_inspections::{Problem, text_problems},
 };
 
 /// Diagnostics are stored per language server. No server gets this id, so
 /// these stay separate from what a Markdown language server reports.
 const INSPECTIONS: LanguageServerId = LanguageServerId(usize::MAX - 1);
+
+pub(crate) const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_FOOTNOTES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_HEADING_ATTRIBUTES)
+    .union(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+    .union(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS);
 
 const DELAY: Duration = Duration::from_millis(500);
 
@@ -41,13 +50,7 @@ struct Outline {
 
 /// The links of a file, and the anchors that links to it can name.
 fn outline(text: &str) -> Outline {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_HEADING_ATTRIBUTES
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
-    let parser = Parser::new_ext(text, options);
+    let parser = Parser::new_ext(text, PARSE_OPTIONS);
     let mut outline = Outline::default();
     // What completion offers must never be reported as missing.
     outline
@@ -321,7 +324,7 @@ async fn broken_links(
     buffer: &Entity<Buffer>,
     text: String,
     cx: &mut AsyncApp,
-) -> Vec<(Range<usize>, String)> {
+) -> Vec<Problem> {
     let (text, outline) = cx
         .background_spawn(async move {
             let outline = outline(&text);
@@ -343,7 +346,10 @@ async fn broken_links(
 
         if path.is_empty() {
             if !is_built_in_anchor(&anchor) && !outline.anchors.contains(&anchor) {
-                broken.push((anchor_range, format!("Cannot find header '#{anchor}'")));
+                broken.push(Problem::warning(
+                    anchor_range,
+                    format!("Cannot find header '#{anchor}'"),
+                ));
             }
             continue;
         }
@@ -352,14 +358,14 @@ async fn broken_links(
             targets.insert(path.to_string(), target);
         }
         match targets.get(path) {
-            Some(Target::Missing) => broken.push((
+            Some(Target::Missing) => broken.push(Problem::warning(
                 link.range.start..hash,
                 format!("Cannot find file '{}'", decode(path)),
             )),
             Some(Target::Found(Some(anchors)))
                 if !is_built_in_anchor(&anchor) && !anchors.contains(&anchor) =>
             {
-                broken.push((
+                broken.push(Problem::warning(
                     anchor_range,
                     format!("Cannot find header '#{anchor}' in '{}'", decode(path)),
                 ))
@@ -373,18 +379,24 @@ async fn broken_links(
 fn show(
     buffer: &mut Buffer,
     snapshot: &BufferSnapshot,
-    broken: Vec<(Range<usize>, String)>,
+    mut problems: Vec<Problem>,
     cx: &mut Context<Buffer>,
 ) {
-    let entries: Vec<DiagnosticEntry<PointUtf16>> = broken
+    problems.sort_by_key(|problem| (problem.range.start, Reverse(problem.range.end)));
+    let entries: Vec<DiagnosticEntry<PointUtf16>> = problems
         .into_iter()
         .enumerate()
-        .map(|(group_id, (range, message))| {
+        .map(|(group_id, problem)| {
+            let Problem {
+                range,
+                severity,
+                message,
+            } = problem;
             DiagnosticEntry::new(
                 range.start.to_point_utf16(snapshot)..range.end.to_point_utf16(snapshot),
                 Diagnostic {
                     source: Some("Markdown".into()),
-                    severity: DiagnosticSeverity::WARNING,
+                    severity,
                     message: language::DiagnosticMessage::plain(message),
                     group_id,
                     is_primary: true,
@@ -415,12 +427,20 @@ async fn inspect(project: WeakEntity<Project>, buffer: WeakEntity<Buffer>, cx: &
         !project.is_via_collab() && !project.is_disconnected(cx)
     });
     let is_markdown = cx.update(|cx| is_markdown(&buffer, cx));
-    let broken = if is_markdown && can_look_up {
-        broken_links(&project, &buffer, snapshot.text(), cx).await
-    } else {
-        Vec::new()
-    };
-    buffer.update(cx, |buffer, cx| show(buffer, &snapshot, broken, cx));
+    let mut problems = Vec::new();
+    if is_markdown {
+        let text = snapshot.text();
+        problems = cx
+            .background_spawn({
+                let text = text.clone();
+                async move { text_problems(&text) }
+            })
+            .await;
+        if can_look_up {
+            problems.extend(broken_links(&project, &buffer, text, cx).await);
+        }
+    }
+    buffer.update(cx, |buffer, cx| show(buffer, &snapshot, problems, cx));
 }
 
 /// Keeps the warnings of a Markdown editor up to date with its text and with
@@ -583,7 +603,7 @@ mod tests {
         broken_links(project, &buffer, text.to_string(), &mut async_cx)
             .await
             .into_iter()
-            .map(|(range, message)| (text[range].to_string(), message))
+            .map(|problem| (text[problem.range].to_string(), problem.message))
             .collect()
     }
 
@@ -625,7 +645,7 @@ mod tests {
         buffer.update(cx, |buffer, cx| {
             buffer.set_text("é [a](nope.md)", cx);
             let snapshot = buffer.snapshot();
-            show(buffer, &snapshot, vec![(7..14, "x".into())], cx);
+            show(buffer, &snapshot, vec![Problem::warning(7..14, "x")], cx);
             let range = buffer.buffer_diagnostics(Some(INSPECTIONS))[0]
                 .range
                 .clone();

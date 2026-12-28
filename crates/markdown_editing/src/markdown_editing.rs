@@ -9,6 +9,7 @@ mod link_targets;
 mod structure_edits;
 mod table_edits;
 mod text_edits;
+mod text_inspections;
 
 use std::ops::Range;
 
