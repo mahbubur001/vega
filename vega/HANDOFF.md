@@ -7,8 +7,8 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
 ## Next session: start here (written 2026-12-28)
 
 1. **New computer:** do "Setting up a new computer" below. The first build takes 20 to 40 minutes.
-2. **Release 1.36.0: ready, waiting for the owner to publish it** on GitHub's Releases page (draft `v1.36.0-pre`, commit `7cf42b965e`, pre-release). Run 52276908564 succeeded; the draft has its notes. Checked: the files match GitHub's SHA-256 digests, the app in the DMG passes `codesign --verify --deep --strict` (signed by "VEGA Code Signing", arm64, 1.36.0), both `.gz` hold Linux programs. The programs themselves weren't started.
-   - After publishing: check the public download and Check for Updates.
+2. **Release 1.36.0 is public** (2026-12-28, tag `v1.36.0-pre` on `7cf42b965e`, a pre-release; the owner asked the agent to publish it): https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre. Checked after publishing: the three public downloads match GitHub's digests, the app in the DMG is signed and starts with a new profile, and the release list has the file Check for Updates looks for.
+   - **Still to do:** click Check for Updates in the published app; it should say it is up to date. It asks GitHub's API without signing in, which allows 60 requests an hour per internet address. On the owner's connection these were used up that evening, and then it can only show "GitHub answered 403". Idea: fall back to the release pages, as the language-server downloads do.
    - The Git window isn't in this release; it comes in the next version (raise the version number first).
 3. **Git window, batch 3: built.** What is left is clicking a few entries, see "Batch 3" under "Git window like PhpStorm's Git › Log".
 4. **Push dialog and Smart Checkout: built** (see the same section).
@@ -54,7 +54,7 @@ _Last updated: 2026-12-28, late evening. Branch `vega`, everything committed and
 - Popup fixed: the current window's projects were missing from "Open Projects" (a window can't be read through its handle while it is being updated; it now goes through `window.root()`).
 - Seen on screen: gradient, Project popup with both sections, branch button and its popup, Version Control button and its menu. **Not seen yet:** the right-click menu (Change Project Color, custom icon, Show Project Gradient) and a side-by-side with PhpStorm.
 
-**Updates from GitHub Releases, P10 (2026-12-28; the owner's decision):** nothing is published yet.
+**Updates from GitHub Releases, P10 (2026-12-28; the owner's decision):** the first release, 1.36.0, is public.
 - Stable and Preview look for releases of `mahbubur001/vega` tagged `v1.2.3` and `v1.2.3-pre` (`crates/auto_update/src/vega_releases.rs`). Check for Updates works; checking by itself is off (`auto_update`, default false). A `server_url` other than zed.dev still uses upstream's protocol.
 - SSH, WSL and Docker projects download `vega-remote-server-<os>-<arch>.gz` from the release of the app's own version, so they work only after that version is published.
 - To release: raise the version if that tag exists (the updater compares only `x.y.z`), run the "VEGA release" workflow (`.github/workflows/vega_release.yml`), then write the notes and publish the draft. First run 2026-12-28 (54 minutes, no fixes needed): draft `v1.36.0-pre` from `31f14e68c0`, unpublished; its DMG (signature valid) and both Linux server programs were downloaded and checked, not run. It lacks the New Scratch File popup (`a5f2fd53cf`): delete the draft and run the workflow again before publishing.
