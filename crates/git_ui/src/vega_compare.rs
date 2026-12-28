@@ -595,6 +595,7 @@ impl Render for CompareView {
 mod tests {
     use super::*;
 
+    #[allow(clippy::disallowed_methods)]
     fn run_git(dir: &Path, args: &[&str]) {
         let output = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])

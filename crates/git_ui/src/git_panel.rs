@@ -1,4 +1,5 @@
 mod branch_mode;
+mod vega_commit_window;
 
 use git_ui_core::askpass_modal::AskPassModal;
 pub(crate) use git_ui_core::notifications::{open_output, show_error_toast};
@@ -175,6 +176,8 @@ actions!(
         ShowUncommittedChanges,
         /// Picks a base branch and shows the files changed since it.
         CompareAgainstBase,
+        /// Commits, then pushes the branch.
+        CommitAndPush,
     ]
 );
 
@@ -1327,6 +1330,8 @@ pub struct GitPanel {
     pending_commit: Option<Task<()>>,
     /// VEGA: the before-commit checks passed for the commit being started.
     vega_commit_checked: bool,
+    /// VEGA: Commit and Push; push once the commit being started is made.
+    vega_push_after_commit: bool,
     pending_remote_operation: Option<RemoteOperationKind>,
     amend_pending: bool,
     original_commit_message: Option<String>,
@@ -1777,6 +1782,7 @@ impl GitPanel {
                 diff_stat_total: DiffStat::default(),
                 pending_commit: None,
                 vega_commit_checked: false,
+                vega_push_after_commit: false,
                 pending_remote_operation: None,
                 amend_pending,
                 original_commit_message,
@@ -4413,6 +4419,8 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Taken first, so that a commit that stops here never pushes a later one.
+        let push_after_commit = std::mem::take(&mut self.vega_push_after_commit);
         let Some(active_repository) = self.active_repository.clone() else {
             return;
         };
@@ -4450,6 +4458,7 @@ impl GitPanel {
                     if checks.await {
                         this.update_in(cx, |this, window, cx| {
                             this.vega_commit_checked = true;
+                            this.vega_push_after_commit = push_after_commit;
                             this.commit_changes(options, window, cx);
                         })
                         .ok();
@@ -4525,6 +4534,9 @@ impl GitPanel {
                                 .update(cx, |editor, cx| editor.clear(window, cx));
                             this.original_commit_message = None;
                             this.serialize(cx);
+                        }
+                        if push_after_commit {
+                            this.vega_push_new_commit(window, cx);
                         }
                     }
                     Err(e) => this.show_error_toast("commit", e, cx),
@@ -7647,6 +7659,7 @@ impl GitPanel {
                         ),
                 )
             })
+            .children(self.vega_render_amend_row(cx))
             .child(
                 panel_editor_container(window, cx)
                     .id("commit-editor-container")
@@ -7708,7 +7721,8 @@ impl GitPanel {
                                 h_flex()
                                     .gap_0p5()
                                     .children(enable_coauthors)
-                                    .child(self.render_commit_button(cx)),
+                                    .child(self.render_commit_button(cx))
+                                    .children(self.vega_render_commit_and_push(cx)),
                             ),
                     ),
             );
@@ -10266,6 +10280,7 @@ impl Render for GitPanel {
             .track_focus(&self.focus_handle)
             .when(has_write_access && !project.is_read_only(cx), |this| {
                 this.on_action(cx.listener(GitPanel::on_commit))
+                    .on_action(cx.listener(GitPanel::vega_commit_and_push))
                     .on_action(cx.listener(GitPanel::toggle_skip_hooks))
                     .on_action(cx.listener(GitPanel::on_amend))
                     .on_action(cx.listener(GitPanel::toggle_signoff_enabled))
@@ -10338,6 +10353,7 @@ impl Render for GitPanel {
                     .map(|this| match self.active_tab {
                         GitPanelTab::Changes => this
                             .children(self.render_changes_header(window, cx))
+                            .children(self.vega_render_toolbar(cx))
                             .when(!self.commit_editor_layout.is_expanded(), |this| {
                                 this.map(|this| {
                                     if let Some(repo) = self.active_repository.clone()
@@ -11347,6 +11363,70 @@ mod tests {
             assert!(!panel.skip_hooks_enabled());
             assert!(!panel.commit_options().no_verify);
         });
+    }
+
+    #[gpui::test]
+    async fn test_vega_commit_and_push(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (fs, _, _, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "file": "modified\n" }),
+            &[("file", StatusCode::Modified)],
+        )
+        .await;
+        let commit_count = || {
+            fs.with_git_state(path!("/project/.git").as_ref(), false, |state| {
+                state.commit_history.len()
+            })
+            .expect("fake repository should exist")
+        };
+
+        // A commit that is refused must not push the next one.
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.vega_push_after_commit = true;
+            let repository = panel.active_repository.take();
+            panel.commit_changes(panel.commit_options(), window, cx);
+            panel.active_repository = repository;
+            assert!(!panel.vega_push_after_commit);
+        });
+        assert_eq!(commit_count(), 0);
+
+        // The fake repository can't push, so a running fetch stands in the way.
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel
+                .commit_message_buffer(cx)
+                .update(cx, |buffer, cx| buffer.set_text("Test commit", cx));
+            panel.pending_remote_operation = Some(RemoteOperationKind::Fetch);
+            panel.vega_commit_and_push(&CommitAndPush, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(commit_count(), 1);
+        panel.read_with(&cx, |panel, _| assert!(!panel.vega_push_after_commit));
+    }
+
+    #[gpui::test]
+    async fn test_vega_expand_and_collapse_all(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (_, _, _, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "a": "modified\n", "b": "modified\n" }),
+            &[("a", StatusCode::Modified), ("b", StatusCode::Modified)],
+        )
+        .await;
+        let files = |panel: &GitPanel| {
+            panel
+                .visible_flat_entry_indices()
+                .into_iter()
+                .filter(|ix| panel.entries[*ix].status_entry().is_some())
+                .count()
+        };
+        for (expanded, expected) in [(false, 0), (true, 2)] {
+            panel.update_in(&mut cx, |panel, window, cx| {
+                panel.vega_set_all_expanded(expanded, window, cx)
+            });
+            cx.run_until_parked();
+            panel.read_with(&cx, |panel, _| assert_eq!(files(panel), expected));
+        }
     }
 
     #[gpui::test]

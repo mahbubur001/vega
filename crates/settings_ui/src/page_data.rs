@@ -6773,7 +6773,7 @@ fn panels_page() -> SettingsPage {
         ]
     }
 
-    fn git_panel_section() -> [SettingsPageItem; 20] {
+    fn git_panel_section() -> [SettingsPageItem; 23] {
         [
             SettingsPageItem::SectionHeader("Git Panel"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -7109,6 +7109,68 @@ fn panels_page() -> SettingsPage {
                             .git_panel
                             .get_or_insert_default()
                             .commit_title_max_length = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Warn About CRLF",
+                description: "Ask before a commit that adds Windows line endings (CRLF) to a file.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("git_panel.warn_crlf"),
+                    pick: |settings_content| {
+                        settings_content.git_panel.as_ref()?.warn_crlf.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content.git_panel.get_or_insert_default().warn_crlf = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Warn About Large Files",
+                description: "Ask before committing files over 50 MB that are not in Git LFS.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("git_panel.warn_large_files"),
+                    pick: |settings_content| {
+                        settings_content
+                            .git_panel
+                            .as_ref()?
+                            .warn_large_files
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .git_panel
+                            .get_or_insert_default()
+                            .warn_large_files = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Warn in Detached HEAD",
+                description: "Ask before committing in detached HEAD or during a rebase.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("git_panel.warn_detached_head"),
+                    pick: |settings_content| {
+                        settings_content
+                            .git_panel
+                            .as_ref()?
+                            .warn_detached_head
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .git_panel
+                            .get_or_insert_default()
+                            .warn_detached_head = value;
                     },
                 }),
                 metadata: None,

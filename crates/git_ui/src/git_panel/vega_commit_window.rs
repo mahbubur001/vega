@@ -1,0 +1,320 @@
+//! VEGA: the parts of PhpStorm's Commit tool window the git panel lacks: the
+//! toolbar, the "Amend last commit" row with the message history, and Commit
+//! and Push.
+
+use std::path::Path;
+
+use super::*;
+use util::command::new_command;
+
+/// Messages offered by Commit Message History.
+const MAX_HISTORY: usize = 25;
+/// Characters of a message's first line shown in the menu.
+const MAX_HISTORY_LABEL: usize = 60;
+
+impl GitPanel {
+    pub(super) fn vega_render_toolbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.active_repository.as_ref()?;
+        if matches!(self.git_access, Some(Ok(GitAccess::No) | Err(_))) {
+            return None;
+        }
+        let has_file = !self.is_branch_mode()
+            && self
+                .get_selected_entry()
+                .is_some_and(GitListEntry::is_selectable);
+        let can_change = self.has_write_access(cx) && !self.project.read(cx).is_read_only(cx);
+        let button = |id, icon, enabled: bool| {
+            IconButton::new(id, icon)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Muted)
+                .disabled(!enabled)
+        };
+        Some(
+            h_flex()
+                .px_1()
+                .pb_1()
+                .flex_none()
+                .gap_0p5()
+                .child(
+                    button("vega-rollback", IconName::Undo, has_file && can_change)
+                        .tooltip(Tooltip::text("Rollback…"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.revert_selected(&RestoreFile::default(), window, cx)
+                        })),
+                )
+                .child(
+                    button("vega-show-diff", IconName::FileDiff, has_file)
+                        .tooltip(Tooltip::text("Show Diff"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_solo_diff(&menu::SecondaryConfirm, window, cx)
+                        })),
+                )
+                .child(
+                    button(
+                        "vega-stash",
+                        IconName::Archive,
+                        can_change && !self.is_branch_mode() && !self.change_entries.is_empty(),
+                    )
+                    .tooltip(Tooltip::text(if self.has_staged_changes() {
+                        "Stash Staged Changes…"
+                    } else {
+                        "Stash All Changes…"
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let kind = if this.has_staged_changes() {
+                            StashKind::Staged
+                        } else {
+                            StashKind::All
+                        };
+                        this.prompt_for_stash_message(kind, window, cx);
+                    })),
+                )
+                .child(
+                    button("vega-expand-all", IconName::ExpandVertical, true)
+                        .tooltip(Tooltip::text("Expand All"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.vega_set_all_expanded(true, window, cx)
+                        })),
+                )
+                .child(
+                    button("vega-collapse-all", IconName::ListCollapse, true)
+                        .tooltip(Tooltip::text("Collapse All"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.vega_set_all_expanded(false, window, cx)
+                        })),
+                ),
+        )
+    }
+
+    /// Unfolds every group and folder, or folds them.
+    pub(super) fn vega_set_all_expanded(
+        &mut self,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if expanded {
+            self.collapsed_sections.clear();
+        } else {
+            let sections: Vec<Section> = self
+                .entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    GitListEntry::Header(header) => Some(header.header),
+                    _ => None,
+                })
+                .collect();
+            self.collapsed_sections.extend(sections);
+        }
+        if let Some(state) = self.view_mode.tree_state_mut() {
+            let folders: Vec<TreeKey> = state.directory_descendants.keys().cloned().collect();
+            for folder in folders {
+                state.expanded_dirs.insert(folder, expanded);
+            }
+            self.tree_expanded_dirs = state.expanded_dirs.clone();
+        }
+        self.update_visible_entries(window, cx);
+    }
+
+    /// "Amend last commit" and Commit Message History, above the message.
+    pub(super) fn vega_render_amend_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.head_commit(cx)?;
+        let has_history = self.project.read(cx).is_local();
+        Some(
+            h_flex()
+                .px_2()
+                .py_1()
+                .gap_2()
+                .justify_between()
+                .border_t_1()
+                .border_color(cx.theme().colors().border)
+                .child(
+                    Checkbox::new(
+                        "vega-amend",
+                        if self.amend_pending {
+                            ToggleState::Selected
+                        } else {
+                            ToggleState::Unselected
+                        },
+                    )
+                    .label("Amend last commit")
+                    .label_size(LabelSize::Small)
+                    .disabled(self.pending_commit.is_some() || !self.has_write_access(cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_amend_pending(cx))),
+                )
+                .when(has_history, |this| {
+                    this.child(
+                        IconButton::new("vega-message-history", IconName::Clock)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Muted)
+                            .tooltip(Tooltip::text("Commit Message History"))
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                this.vega_show_message_history(event.position(), window, cx)
+                            })),
+                    )
+                }),
+        )
+    }
+
+    fn vega_show_message_history(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.active_repository.clone() else {
+            return;
+        };
+        let work_directory = repository.read(cx).work_directory_abs_path.to_path_buf();
+        cx.spawn_in(window, async move |this, cx| {
+            let messages = recent_messages(&work_directory).await;
+            this.update_in(cx, |this, window, cx| {
+                let panel = cx.weak_entity();
+                let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+                    menu = menu.header("Commit Message History");
+                    if messages.is_empty() {
+                        return menu.label("No commits of yours yet");
+                    }
+                    for message in messages {
+                        let panel = panel.clone();
+                        menu = menu.entry(history_label(&message), None, move |window, cx| {
+                            panel
+                                .update(cx, |panel, cx| {
+                                    panel
+                                        .commit_message_buffer(cx)
+                                        .update(cx, |buffer, cx| buffer.set_text(&*message, cx));
+                                    panel.commit_editor.focus_handle(cx).focus(window, cx);
+                                })
+                                .ok();
+                        });
+                    }
+                    menu
+                });
+                this.set_context_menu(menu, position, None, window, cx);
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    pub(super) fn vega_commit_and_push(
+        &mut self,
+        _: &CommitAndPush,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.configure_commit_button(cx).0 {
+            self.commit_editor.focus_handle(cx).focus(window, cx);
+            return;
+        }
+        self.vega_push_after_commit = true;
+        self.commit_changes(self.commit_options(), window, cx);
+    }
+
+    /// Pushes the commit that was just made for Commit and Push.
+    pub(super) fn vega_push_new_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_remote_operation.is_some() {
+            self.show_error_toast(
+                "push",
+                anyhow::anyhow!(
+                    "The commit was made, but not pushed: another Git operation is still running. Push again when it is done."
+                ),
+                cx,
+            );
+            return;
+        }
+        self.push(false, false, window, cx);
+    }
+
+    pub(super) fn vega_render_commit_and_push(&self, cx: &mut Context<Self>) -> Option<Button> {
+        if !self.can_push_and_pull(cx) {
+            return None;
+        }
+        let (can_commit, reason) = self.configure_commit_button(cx);
+        Some(
+            Button::new(
+                "vega-commit-and-push",
+                if self.amend_pending {
+                    "Amend and Push"
+                } else {
+                    "Commit and Push"
+                },
+            )
+            .label_size(LabelSize::Small)
+            .layer(ElevationIndex::ModalSurface)
+            .disabled(!can_commit || self.modal_open)
+            .tooltip(move |_, cx| {
+                if can_commit {
+                    Tooltip::for_action("Commit, then push", &CommitAndPush, cx)
+                } else {
+                    Tooltip::simple(reason, cx)
+                }
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.vega_commit_and_push(&CommitAndPush, window, cx)
+            })),
+        )
+    }
+}
+
+fn history_label(message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default();
+    util::truncate_and_trailoff(line, MAX_HISTORY_LABEL)
+}
+
+/// The user's own latest commit messages on the current branch, newest first.
+async fn recent_messages(work_directory: &Path) -> Vec<String> {
+    let mut command = new_command("git");
+    command.current_dir(work_directory).args([
+        "log",
+        "--no-merges",
+        "--format=%B%x00",
+        "--max-count=100",
+    ]);
+    let email = new_command("git")
+        .current_dir(work_directory)
+        .args(["config", "user.email"])
+        .output()
+        .await;
+    if let Ok(email) = email
+        && email.status.success()
+    {
+        let email = String::from_utf8_lossy(&email.stdout).trim().to_string();
+        if !email.is_empty() {
+            command
+                .arg("--fixed-strings")
+                .arg(format!("--author=<{email}>"));
+        }
+    }
+    match command.output().await {
+        Ok(output) if output.status.success() => {
+            parse_messages(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn parse_messages(log: &str) -> Vec<String> {
+    let mut messages: Vec<String> = Vec::new();
+    for message in log.split('\0').map(str::trim) {
+        if !message.is_empty() && !messages.iter().any(|known| known == message) {
+            messages.push(message.to_string());
+        }
+    }
+    messages.truncate(MAX_HISTORY);
+    messages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_history_drops_repeats() {
+        assert_eq!(
+            parse_messages("Fix login\n\nDetails\n\0\nWIP\n\0\nWIP\n\0\n"),
+            ["Fix login\n\nDetails", "WIP"]
+        );
+        assert!(parse_messages("").is_empty());
+        assert_eq!(history_label("Fix login\n\nDetails"), "Fix login");
+    }
+}

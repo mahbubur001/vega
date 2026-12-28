@@ -200,7 +200,13 @@
       "shift-pagedown": "terminal::ScrollPageDown",
     },
   },
-  { "context": "GitPanel", "bindings": { "cmd-0": "workspace::CloseActiveDock" } },
+  {
+    "context": "GitPanel",
+    "bindings": {
+      "cmd-0": "workspace::CloseActiveDock",
+      "cmd-alt-k": "git_panel::CommitAndPush",
+    },
+  },
   { "context": "ProjectPanel", "bindings": { "cmd-1": "workspace::CloseActiveDock" } },
   { "context": "DebugPanel", "bindings": { "cmd-5": "workspace::CloseActiveDock" } },
   { "context": "Diagnostics > Editor", "bindings": { "cmd-6": "pane::CloseActiveItem" } },

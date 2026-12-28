@@ -42,13 +42,13 @@ pub(crate) fn run_commit_checks(
     if checks.is_empty() {
         return None;
     }
-    let tasks: Vec<Task<bool>> = checks
-        .iter()
-        .map(|check| check(&request, window, cx))
-        .collect();
-    Some(cx.background_executor().spawn(async move {
-        for task in tasks {
-            if !task.await {
+    // One after another: two questions at once would cover each other.
+    Some(window.spawn(cx, async move |cx| {
+        for check in checks {
+            let Ok(passed) = cx.update(|window, cx| check(&request, window, cx)) else {
+                return false;
+            };
+            if !passed.await {
                 return false;
             }
         }

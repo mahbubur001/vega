@@ -1016,6 +1016,21 @@ pub struct GitPanelSettingsContent {
     ///
     /// Default: expanded
     pub commit_editor: Option<GitPanelCommitEditor>,
+
+    /// VEGA: Ask before a commit that adds Windows line endings (CRLF) to a file.
+    ///
+    /// Default: true
+    pub warn_crlf: Option<bool>,
+
+    /// VEGA: Ask before committing files over 50 MB that are not in Git LFS.
+    ///
+    /// Default: true
+    pub warn_large_files: Option<bool>,
+
+    /// VEGA: Ask before committing in detached HEAD or during a rebase.
+    ///
+    /// Default: true
+    pub warn_detached_head: Option<bool>,
 }
 
 #[with_fallible_options]

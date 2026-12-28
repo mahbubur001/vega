@@ -1216,6 +1216,12 @@
     //
     // Default: 0
     "commit_title_max_length": 0,
+    // Ask before a commit that adds Windows line endings (CRLF) to a file.
+    "warn_crlf": true,
+    // Ask before committing files over 50 MB that are not in Git LFS.
+    "warn_large_files": true,
+    // Ask before committing in detached HEAD or during a rebase.
+    "warn_detached_head": true,
     // Default action when clicking a changed file in the Git panel.
     //
     // Choices: project_diff, file_diff, view_file
