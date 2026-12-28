@@ -97,7 +97,7 @@ fn encode(name: &str) -> String {
     encoded
 }
 
-fn decode(address: &str) -> String {
+pub(crate) fn decode(address: &str) -> String {
     urlencoding::decode(address).map_or_else(|_| address.to_string(), |text| text.into_owned())
 }
 
@@ -123,7 +123,7 @@ fn address_in_buffer(snapshot: &BufferSnapshot, position: Anchor) -> Option<Addr
 }
 
 /// The file `path` names from the file in `buffer`.
-fn linked_path(buffer: &Entity<Buffer>, path: &str, cx: &App) -> Option<ProjectPath> {
+pub(crate) fn linked_path(buffer: &Entity<Buffer>, path: &str, cx: &App) -> Option<ProjectPath> {
     let file = project::File::from_dyn(buffer.read(cx).file())?;
     let directory = file.path.parent().map_or("", |parent| parent.as_unix_str());
     let resolved = resolve(directory, &decode(path))?;
@@ -301,7 +301,7 @@ fn header_definition(
     }))
 }
 
-fn is_markdown(buffer: &Entity<Buffer>, cx: &App) -> bool {
+pub(crate) fn is_markdown(buffer: &Entity<Buffer>, cx: &App) -> bool {
     buffer
         .read(cx)
         .language()

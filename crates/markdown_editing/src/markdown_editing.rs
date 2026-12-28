@@ -3,6 +3,7 @@
 
 mod folding;
 mod formatting_strip;
+mod inspections;
 mod line_edits;
 mod link_targets;
 mod structure_edits;
@@ -214,6 +215,7 @@ pub fn init(cx: &mut App) {
         watch_folds(editor, cx);
         if editor.buffer().read(cx).is_singleton() {
             link_targets::install(editor);
+            inspections::watch(editor, cx);
         }
     })
     .detach();

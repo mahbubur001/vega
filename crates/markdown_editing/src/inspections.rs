@@ -1,0 +1,641 @@
+//! Warnings for links that lead nowhere: a file that doesn't exist, or a
+//! `#header` that the linked file doesn't have.
+
+use std::{cell::RefCell, ops::Range, path::Path, rc::Rc, time::Duration};
+
+use collections::{HashMap, HashSet};
+use editor::Editor;
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
+use language::{
+    Buffer, BufferEvent, BufferSnapshot, Diagnostic, DiagnosticEntry, DiagnosticSet,
+    DiagnosticSeverity, PointUtf16, ToPointUtf16 as _,
+};
+use lsp::LanguageServerId;
+use project::{PathChange, Project, ProjectPath};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+
+use crate::{
+    link_targets::{decode, is_markdown, linked_path},
+    structure_edits::{heading_anchor, headings},
+};
+
+/// Diagnostics are stored per language server. No server gets this id, so
+/// these stay separate from what a Markdown language server reports.
+const INSPECTIONS: LanguageServerId = LanguageServerId(usize::MAX - 1);
+
+const DELAY: Duration = Duration::from_millis(500);
+
+#[derive(Debug, PartialEq)]
+struct Link {
+    /// The address with its escapes resolved.
+    address: String,
+    /// The address as written.
+    range: Range<usize>,
+}
+
+#[derive(Default)]
+struct Outline {
+    links: Vec<Link>,
+    anchors: HashSet<String>,
+}
+
+/// The links of a file, and the anchors that links to it can name.
+fn outline(text: &str) -> Outline {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_HEADING_ATTRIBUTES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    let parser = Parser::new_ext(text, options);
+    let mut outline = Outline::default();
+    // What completion offers must never be reported as missing.
+    outline
+        .anchors
+        .extend(headings(text).into_iter().map(|heading| heading.anchor));
+
+    for (_, definition) in parser.reference_definitions().iter() {
+        let span = definition.span.clone();
+        if let Some(label_end) = text[span.clone()].find("]:") {
+            outline.links.push(Link {
+                address: definition.dest.to_string(),
+                range: written_address(text, span.start + label_end + 2),
+            });
+        }
+    }
+
+    // The links the parser is inside of, with where their text ends so far.
+    let mut open_links: Vec<Option<(String, usize)>> = Vec::new();
+    let mut heading: Option<String> = None;
+    let mut seen: HashMap<String, usize> = HashMap::default();
+    for (event, range) in parser.into_offset_iter() {
+        match event {
+            Event::Start(
+                Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }
+                | Tag::Image {
+                    link_type,
+                    dest_url,
+                    ..
+                },
+            ) => {
+                open_links.push(
+                    (link_type == LinkType::Inline).then(|| (dest_url.to_string(), range.start)),
+                );
+                continue;
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if let Some(Some((address, text_end))) = open_links.pop()
+                    && let Some(offset) = text[text_end..range.end].find("](")
+                {
+                    outline.links.push(Link {
+                        address,
+                        range: written_address(text, text_end + offset + 2),
+                    });
+                }
+            }
+            Event::Start(Tag::Heading { id, .. }) => {
+                outline.anchors.extend(id.map(|id| id.to_lowercase()));
+                heading = Some(String::new());
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                let anchor = heading_anchor(&heading.take().unwrap_or_default());
+                let count = seen.entry(anchor.clone()).or_insert(0);
+                outline.anchors.insert(if *count == 0 {
+                    anchor
+                } else {
+                    format!("{anchor}-{count}")
+                });
+                *count += 1;
+            }
+            Event::Text(content) | Event::Code(content) => {
+                if let Some(heading) = &mut heading {
+                    heading.push_str(&content);
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) => {
+                outline.anchors.extend(html_anchors(&html));
+            }
+            _ => {}
+        }
+        if let Some(Some((_, text_end))) = open_links.last_mut() {
+            *text_end = range.end.max(*text_end);
+        }
+    }
+    outline.links.sort_by_key(|link| link.range.start);
+    outline
+}
+
+/// The address written after `from`, without the `<…>` around it.
+fn written_address(text: &str, from: usize) -> Range<usize> {
+    let rest = &text[from..];
+    let mut start = from + (rest.len() - rest.trim_start().len());
+    let bracketed = text[start..].starts_with('<');
+    if bracketed {
+        start += 1;
+    }
+    let mut depth = 0;
+    let mut escaped = false;
+    for (index, c) in text[start..].char_indices() {
+        let ends = match c {
+            _ if escaped => false,
+            '>' => bracketed,
+            '\n' => true,
+            c if c.is_whitespace() => !bracketed,
+            '(' => {
+                depth += 1;
+                false
+            }
+            ')' if !bracketed => {
+                depth -= 1;
+                depth < 0
+            }
+            _ => false,
+        };
+        if ends {
+            return start..start + index;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    start..text.len()
+}
+
+/// The values of `id` and `name` attributes.
+fn html_anchors(html: &str) -> Vec<String> {
+    let mut anchors = Vec::new();
+    for attribute in ["id=", "name="] {
+        for (index, _) in html.match_indices(attribute) {
+            if !html[..index].ends_with(char::is_whitespace) {
+                continue;
+            }
+            let value = &html[index + attribute.len()..];
+            let value = match value.chars().next() {
+                Some(quote @ ('"' | '\'')) => value[1..].split(quote).next(),
+                _ => value
+                    .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                    .next(),
+            };
+            anchors.extend(value.map(str::to_lowercase));
+        }
+    }
+    anchors
+}
+
+/// Whether an address can be looked up in the project: not a web address or
+/// another scheme, and not filled in by a template.
+fn is_local(address: &str) -> bool {
+    let has_scheme = address.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    !address.is_empty()
+        && !has_scheme
+        && !address.starts_with("//")
+        && !["{{", "{%", "${", "<%"]
+            .iter()
+            .any(|template| address.contains(template))
+}
+
+/// Anchors that work without a header of that name.
+fn is_built_in_anchor(anchor: &str) -> bool {
+    let is_line = anchor
+        .strip_prefix('l')
+        .is_some_and(|line| line.starts_with(|c: char| c.is_ascii_digit()));
+    anchor.is_empty() || anchor == "top" || is_line || anchor.starts_with(":~:")
+}
+
+fn is_markdown_path(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension == "md" || extension == "markdown")
+}
+
+enum Target {
+    Missing,
+    /// It exists; the anchors are known for Markdown files that could be read.
+    Found(Option<HashSet<String>>),
+}
+
+/// Looks up the file `path` names from the one in `buffer`.
+async fn find_target(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    path: &str,
+    cx: &mut AsyncApp,
+) -> Target {
+    if let Some(entry_path) = cx.update(|cx| project_entry(project, buffer, path, cx)) {
+        let anchors = if is_markdown_path(entry_path.path.as_unix_str()) {
+            anchors_of(project, entry_path, cx).await
+        } else {
+            None
+        };
+        return Target::Found(anchors);
+    }
+    // Ignored and excluded folders aren't in the project's list of files, and
+    // a link can lead out of the project folder.
+    let on_disk = cx.update(|cx| {
+        let absolute = absolute_path(buffer, path, cx)?;
+        Some([
+            project.read(cx).resolve_abs_path(&absolute, cx),
+            project
+                .read(cx)
+                .resolve_abs_path(&format!("{absolute}.md"), cx),
+        ])
+    });
+    let Some(on_disk) = on_disk else {
+        return Target::Found(None);
+    };
+    for resolved in on_disk {
+        if resolved.await.is_some() {
+            return Target::Found(None);
+        }
+    }
+    Target::Missing
+}
+
+fn project_entry(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    path: &str,
+    cx: &App,
+) -> Option<ProjectPath> {
+    let path = linked_path(buffer, path, cx)?;
+    let worktree = project.read(cx).worktree_for_id(path.worktree_id, cx)?;
+    let worktree = worktree.read(cx);
+    (!worktree.is_single_file() && worktree.entry_for_path(&path.path).is_some()).then_some(path)
+}
+
+/// `None` when there is nothing to resolve `path` against.
+fn absolute_path(buffer: &Entity<Buffer>, path: &str, cx: &App) -> Option<String> {
+    let file = project::File::from_dyn(buffer.read(cx).file())?;
+    let worktree = file.worktree.read(cx);
+    let path = decode(path);
+    let directory = if path.starts_with('/') {
+        if worktree.is_single_file() {
+            return None;
+        }
+        worktree.abs_path().to_path_buf()
+    } else {
+        worktree.absolutize(&file.path).parent()?.to_path_buf()
+    };
+    Some(format!(
+        "{}/{}",
+        directory.to_str()?,
+        path.trim_start_matches('/')
+    ))
+}
+
+async fn anchors_of(
+    project: &Entity<Project>,
+    path: ProjectPath,
+    cx: &mut AsyncApp,
+) -> Option<HashSet<String>> {
+    let open = cx.update(|cx| {
+        let buffer = project.read(cx).get_open_buffer(&path, cx)?;
+        Some(buffer.read(cx).text())
+    });
+    let text = match open {
+        Some(text) => text,
+        None => {
+            let worktree =
+                cx.update(|cx| project.read(cx).worktree_for_id(path.worktree_id, cx))?;
+            let loaded = worktree.update(cx, |worktree, cx| worktree.load_file(&path.path, cx));
+            loaded.await.ok()?.text.to_string()
+        }
+    };
+    Some(
+        cx.background_spawn(async move { outline(&text).anchors })
+            .await,
+    )
+}
+
+/// The ranges to warn about, with what is wrong.
+async fn broken_links(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    text: String,
+    cx: &mut AsyncApp,
+) -> Vec<(Range<usize>, String)> {
+    let (text, outline) = cx
+        .background_spawn(async move {
+            let outline = outline(&text);
+            (text, outline)
+        })
+        .await;
+    let mut targets: HashMap<String, Target> = HashMap::default();
+    let mut broken = Vec::new();
+    for link in &outline.links {
+        if !is_local(&link.address) {
+            continue;
+        }
+        let (path, anchor) = link.address.split_once('#').unwrap_or((&link.address, ""));
+        let path = path.split_once('?').map_or(path, |(path, _)| path);
+        let anchor = decode(anchor).to_lowercase();
+        let written = &text[link.range.clone()];
+        let hash = link.range.start + written.find('#').unwrap_or(written.len());
+        let anchor_range = hash..link.range.end;
+
+        if path.is_empty() {
+            if !is_built_in_anchor(&anchor) && !outline.anchors.contains(&anchor) {
+                broken.push((anchor_range, format!("Cannot find header '#{anchor}'")));
+            }
+            continue;
+        }
+        if !targets.contains_key(path) {
+            let target = find_target(project, buffer, path, cx).await;
+            targets.insert(path.to_string(), target);
+        }
+        match targets.get(path) {
+            Some(Target::Missing) => broken.push((
+                link.range.start..hash,
+                format!("Cannot find file '{}'", decode(path)),
+            )),
+            Some(Target::Found(Some(anchors)))
+                if !is_built_in_anchor(&anchor) && !anchors.contains(&anchor) =>
+            {
+                broken.push((
+                    anchor_range,
+                    format!("Cannot find header '#{anchor}' in '{}'", decode(path)),
+                ))
+            }
+            _ => {}
+        }
+    }
+    broken
+}
+
+fn show(
+    buffer: &mut Buffer,
+    snapshot: &BufferSnapshot,
+    broken: Vec<(Range<usize>, String)>,
+    cx: &mut Context<Buffer>,
+) {
+    let entries: Vec<DiagnosticEntry<PointUtf16>> = broken
+        .into_iter()
+        .enumerate()
+        .map(|(group_id, (range, message))| {
+            DiagnosticEntry::new(
+                range.start.to_point_utf16(snapshot)..range.end.to_point_utf16(snapshot),
+                Diagnostic {
+                    source: Some("Markdown".into()),
+                    severity: DiagnosticSeverity::WARNING,
+                    message: language::DiagnosticMessage::plain(message),
+                    group_id,
+                    is_primary: true,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let shown = buffer.buffer_diagnostics(Some(INSPECTIONS));
+    let unchanged = shown.len() == entries.len()
+        && shown.iter().zip(&entries).all(|(shown, entry)| {
+            shown.range.start.to_point_utf16(snapshot) == entry.range.start
+                && shown.range.end.to_point_utf16(snapshot) == entry.range.end
+                && shown.diagnostic.message == entry.diagnostic.message
+        });
+    if !unchanged {
+        buffer.update_diagnostics(INSPECTIONS, DiagnosticSet::new(entries, snapshot), cx);
+    }
+}
+
+async fn inspect(project: WeakEntity<Project>, buffer: WeakEntity<Buffer>, cx: &mut AsyncApp) {
+    let (Some(project), Some(buffer)) = (project.upgrade(), buffer.upgrade()) else {
+        return;
+    };
+    let snapshot = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+    // Without the project's disk at hand every file would look missing.
+    let can_look_up = project.read_with(cx, |project, cx| {
+        !project.is_via_collab() && !project.is_disconnected(cx)
+    });
+    let is_markdown = cx.update(|cx| is_markdown(&buffer, cx));
+    let broken = if is_markdown && can_look_up {
+        broken_links(&project, &buffer, snapshot.text(), cx).await
+    } else {
+        Vec::new()
+    };
+    buffer.update(cx, |buffer, cx| show(buffer, &snapshot, broken, cx));
+}
+
+/// Keeps the warnings of a Markdown editor up to date with its text and with
+/// the files of the project.
+pub(crate) fn watch(editor: &mut Editor, cx: &mut Context<Editor>) {
+    let (Some(buffer), Some(project)) = (
+        editor.buffer().read(cx).as_singleton(),
+        editor.project().cloned(),
+    ) else {
+        return;
+    };
+    let pending: Rc<RefCell<Option<Task<()>>>> = Default::default();
+    let refresh = {
+        let project = project.downgrade();
+        let buffer = buffer.downgrade();
+        move |cx: &mut Context<Editor>| {
+            let (project, buffer) = (project.clone(), buffer.clone());
+            *pending.borrow_mut() = Some(cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(DELAY).await;
+                inspect(project, buffer, cx).await;
+            }));
+        }
+    };
+    if is_markdown(&buffer, cx) {
+        refresh(cx);
+    }
+    cx.subscribe(&buffer, {
+        let refresh = refresh.clone();
+        move |_, buffer, event, cx| {
+            let is_relevant = match event {
+                BufferEvent::LanguageChanged(_) => true,
+                BufferEvent::Edited { .. }
+                | BufferEvent::Reloaded
+                | BufferEvent::FileHandleChanged => is_markdown(&buffer, cx),
+                _ => false,
+            };
+            if is_relevant {
+                refresh(cx);
+            }
+        }
+    })
+    .detach();
+    cx.subscribe(&project, move |editor, _, event, cx| {
+        let project::Event::WorktreeUpdatedEntries(_, changes) = event else {
+            return;
+        };
+        let is_relevant = changes.iter().any(|(path, _, change)| {
+            *change != PathChange::Updated || is_markdown_path(path.as_unix_str())
+        });
+        if is_relevant
+            && editor
+                .buffer()
+                .read(cx)
+                .as_singleton()
+                .is_some_and(|buffer| is_markdown(&buffer, cx))
+        {
+            refresh(cx);
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use util::path;
+
+    fn addresses(text: &str) -> Vec<(String, &str)> {
+        outline(text)
+            .links
+            .into_iter()
+            .map(|link| (link.address, &text[link.range]))
+            .collect()
+    }
+
+    #[test]
+    fn finds_links_but_not_in_code() {
+        let text = "[a](b.md) ![i]( <my i.png> \"t\") [`c](d)`](e(1).md 'x](y')\n\n\
+            `[no](no.md)`\n\n```\n[no](no.md)\n```\n\n[r] [![in](in.png)](out.md)\n\n[r]: ref.md\n";
+        assert_eq!(
+            addresses(text),
+            [
+                ("b.md".to_string(), "b.md"),
+                ("my i.png".to_string(), "my i.png"),
+                ("e(1).md".to_string(), "e(1).md"),
+                ("in.png".to_string(), "in.png"),
+                ("out.md".to_string(), "out.md"),
+                ("ref.md".to_string(), "ref.md"),
+            ]
+        );
+        assert_eq!(addresses("[a](b\\_c.md)"), [("b_c.md".into(), "b\\_c.md")]);
+        assert_eq!(addresses("---\na: \"[x](y)\"\n---\n"), []);
+    }
+
+    #[test]
+    fn finds_every_kind_of_anchor() {
+        let anchors = outline(
+            "Under\nlined\n===\n\n## A `code` [link](x) {#own}\n\n## Two\n\n## Two\n\n\
+             <a name=\"Old\"></a>\n\n<h2 class='x' id='html'>T</h2>\n",
+        )
+        .anchors;
+        for anchor in ["a-code-link", "own", "two", "two-1", "old", "html"] {
+            assert!(anchors.contains(anchor), "{anchor} in {anchors:?}");
+        }
+    }
+
+    #[test]
+    fn skips_what_is_not_a_project_path() {
+        for address in [
+            "https://a.b",
+            "mailto:a@b.c",
+            "tel:1",
+            "//cdn.x/y",
+            "{{ url }}/a",
+            "",
+        ] {
+            assert!(!is_local(address), "{address}");
+        }
+        for address in ["a.md", "../a b.md", "#x", "/a", "a.md#x:y"] {
+            assert!(is_local(address), "{address}");
+        }
+    }
+
+    async fn project(cx: &mut TestAppContext) -> Entity<Project> {
+        cx.update(|cx| {
+            let store = settings::SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/root"),
+            json!({
+                "outside.md": "",
+                "project": {
+                    ".gitignore": "ignored",
+                    "ignored": { "deep": { "file.txt": "" } },
+                    "readme.md": "",
+                    "code.rs": "",
+                    "docs": { "guide.md": "# Guide\n\n## Set up\n", "my file.md": "" }
+                }
+            }),
+        )
+        .await;
+        Project::test(fs, [path!("/root/project").as_ref()], cx).await
+    }
+
+    async fn messages(
+        project: &Entity<Project>,
+        path: &str,
+        text: &str,
+        cx: &mut TestAppContext,
+    ) -> Vec<(String, String)> {
+        let buffer = project
+            .update(cx, |project, cx| project.open_local_buffer(path, cx))
+            .await
+            .unwrap();
+        let mut async_cx = cx.to_async();
+        broken_links(project, &buffer, text.to_string(), &mut async_cx)
+            .await
+            .into_iter()
+            .map(|(range, message)| (text[range].to_string(), message))
+            .collect()
+    }
+
+    #[gpui::test]
+    async fn reports_only_links_that_lead_nowhere(cx: &mut TestAppContext) {
+        let project = project(cx).await;
+        let readme = path!("/root/project/readme.md");
+        let working = "# Top\n\n[a](docs/guide.md) [b](docs/guide.md#set-up) [c](#top) [d](docs/) \
+            [e](/docs/my%20file.md) [f](<docs/my file.md>) [g](../outside.md) \
+            [h](ignored/deep/file.txt) [i](code.rs#L3) [j](docs/guide) [k](https://x.y/z#q) \
+            [l](docs/guide.md?plain=1#guide) `[m](nope.md)`";
+        assert_eq!(messages(&project, readme, working, cx).await, []);
+
+        let broken = "[a](nope.md#x) [b](docs/guide.md#nope) [c](#Nope) [d](../nope.md)";
+        let expected = [
+            ("nope.md", "Cannot find file 'nope.md'"),
+            ("#nope", "Cannot find header '#nope' in 'docs/guide.md'"),
+            ("#Nope", "Cannot find header '#nope'"),
+            ("../nope.md", "Cannot find file '../nope.md'"),
+        ]
+        .map(|(range, message)| (range.to_string(), message.to_string()));
+        assert_eq!(messages(&project, readme, broken, cx).await, expected);
+    }
+
+    #[gpui::test]
+    async fn shows_warnings_and_clears_them(cx: &mut TestAppContext) {
+        let project = project(cx).await;
+        let buffer = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer(path!("/root/project/readme.md"), cx)
+            })
+            .await
+            .unwrap();
+        let shown = |cx: &mut TestAppContext| {
+            buffer.read_with(cx, |buffer, _| {
+                buffer.buffer_diagnostics(Some(INSPECTIONS)).len()
+            })
+        };
+        buffer.update(cx, |buffer, cx| {
+            buffer.set_text("é [a](nope.md)", cx);
+            let snapshot = buffer.snapshot();
+            show(buffer, &snapshot, vec![(7..14, "x".into())], cx);
+            let range = buffer.buffer_diagnostics(Some(INSPECTIONS))[0]
+                .range
+                .clone();
+            assert_eq!(buffer.text_for_range(range).collect::<String>(), "nope.md");
+        });
+        assert_eq!(shown(cx), 1);
+        buffer.update(cx, |buffer, cx| {
+            let snapshot = buffer.snapshot();
+            show(buffer, &snapshot, Vec::new(), cx);
+        });
+        assert_eq!(shown(cx), 0);
+    }
+}

@@ -11245,6 +11245,7 @@ dependencies = [
  "language",
  "lsp",
  "project",
+ "pulldown-cmark 0.13.6",
  "schemars 1.0.4",
  "serde",
  "serde_json",
