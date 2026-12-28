@@ -5,10 +5,18 @@
 #   script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]
 #
 # Builds target/release/vega for the channel, wraps it as "VEGA Preview.app"
-# (or "VEGA.app") in target/release/, and signs it ad hoc so it runs on this
-# machine. --install copies it to /Applications; --open launches it. --dmg also
+# (or "VEGA.app") in target/release/, and signs it with VEGA's own certificate.
+# --install copies it to /Applications; --open launches it. --dmg also
 # makes the disk image that VEGA's updater downloads (see
 # .github/workflows/vega_release.yml).
+#
+# The certificate is self-made ("VEGA Code Signing"; vega/HANDOFF.md says where
+# its backup is). macOS remembers "Always Allow" for the keychain per
+# certificate, so every build must use the same one. Without it in the keychain
+# the app is signed ad hoc; VEGA_REQUIRE_SIGNING=1 makes that an error.
+#
+# --build-only stops after compiling and --skip-build starts after it, so that
+# the release workflow can load the certificate in between.
 #
 # The app is not notarized: on another Mac, Gatekeeper refuses it until the
 # user allows it. It has no file associations.
@@ -20,12 +28,16 @@ channel=preview
 install=0
 dmg=0
 open_app=0
+build=1
+bundle=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel) channel="${2:-}"; shift 2 ;;
     --dmg) dmg=1; shift ;;
     --install) install=1; shift ;;
     --open) open_app=1; shift ;;
+    --build-only) bundle=0; shift ;;
+    --skip-build) build=0; shift ;;
     *) echo "usage: script/vega-release-app [--channel preview|stable] [--dmg] [--install] [--open]" >&2; exit 2 ;;
   esac
 done
@@ -36,21 +48,24 @@ case "$channel" in
   *) echo "unknown channel: $channel (preview or stable)" >&2; exit 2 ;;
 esac
 
-features=()
-if ! xcrun -f metal > /dev/null 2>&1; then
-  features=(--features gpui_platform/runtime_shaders)
+if [[ "$build" == 1 ]]; then
+  features=()
+  if ! xcrun -f metal > /dev/null 2>&1; then
+    features=(--features gpui_platform/runtime_shaders)
+  fi
+
+  # The channel is compiled in from this file; put it back whatever happens.
+  channel_file=crates/zed/RELEASE_CHANNEL
+  previous_channel="$(cat "$channel_file")"
+  restore_channel() { printf '%s\n' "$previous_channel" > "$channel_file"; }
+  trap restore_channel EXIT
+  printf '%s\n' "$channel" > "$channel_file"
+
+  echo "Building VEGA ($channel, release). The first build takes a long time."
+  CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli ${features[@]+"${features[@]}"}
+  restore_channel
 fi
-
-# The channel is compiled in from this file; put it back whatever happens.
-channel_file=crates/zed/RELEASE_CHANNEL
-previous_channel="$(cat "$channel_file")"
-restore_channel() { printf '%s\n' "$previous_channel" > "$channel_file"; }
-trap restore_channel EXIT
-printf '%s\n' "$channel" > "$channel_file"
-
-echo "Building VEGA ($channel, release). The first build takes a long time."
-CARGO_INCREMENTAL=0 cargo --config .cargo/bundle-config.toml build --release -p zed -p cli ${features[@]+"${features[@]}"}
-restore_channel
+[[ "$bundle" == 1 ]] || exit 0
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
 commit="$(git rev-parse --short HEAD)"
@@ -107,11 +122,21 @@ cp target/release/vega "$contents/MacOS/vega"
 cp target/release/cli "$contents/MacOS/cli"
 strip -x "$contents/MacOS/vega" "$contents/MacOS/cli"
 
-# Ad hoc signature: enough for this Mac. Associated domains need a real
-# developer identity, so that entitlement is left out (as bundle-mac does).
+# Associated domains need an Apple developer identity, so that entitlement is
+# left out (as bundle-mac does).
 entitlements="$(mktemp)"
 sed '/com.apple.developer.associated-domains/,+1d' crates/zed/resources/zed.entitlements > "$entitlements"
-codesign --force --deep --entitlements "$entitlements" --sign - "$app"
+# SHA-1 of the "VEGA Code Signing" certificate (not a secret).
+certificate=E6092C23367AC3ED9C4B1012C314B3B15B8C3EA3
+if [[ "$(security find-identity -p codesigning)" != *"$certificate"* ]]; then
+  if [[ "${VEGA_REQUIRE_SIGNING:-0}" == 1 ]]; then
+    echo "The VEGA Code Signing certificate is not in the keychain." >&2
+    exit 1
+  fi
+  echo "warning: no VEGA Code Signing certificate; signing ad hoc. macOS will ask for the keychain again after every build." >&2
+  certificate=-
+fi
+codesign --force --deep --entitlements "$entitlements" --sign "$certificate" "$app"
 rm -f "$entitlements"
 codesign --verify --deep "$app"
 
