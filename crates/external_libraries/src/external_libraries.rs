@@ -1,8 +1,7 @@
 //! "External Libraries" at the bottom of the project panel, like PhpStorm:
 //! "PHP" with the include paths outside the project, and "Project @types/*"
-//! with `node_modules/@types`. Shown only for projects that have either,
-//! unless the user shows or hides it for the project. Library files open
-//! read-only.
+//! with `node_modules/@types`. Shown only for PHP projects, unless the user
+//! shows or hides it for the project. Library files open read-only.
 
 mod model;
 mod protection;
@@ -113,8 +112,14 @@ pub(crate) struct Libraries {
 }
 
 impl Libraries {
-    /// Whether External Libraries has anything to show for this project
-    /// (when the user hasn't chosen to show or hide it).
+    /// Whether External Libraries is shown when the user hasn't chosen to
+    /// show or hide it. `node_modules/@types` alone isn't enough: those files
+    /// are in the project tree already.
+    pub fn shown_by_default(&self) -> bool {
+        self.is_php_project
+    }
+
+    /// Whether External Libraries has anything to list for this project.
     pub fn has_content(&self) -> bool {
         self.is_php_project || !self.types.is_empty()
     }
@@ -241,7 +246,7 @@ mod tests {
             ..Default::default()
         };
         let libraries = load_libraries(fs.clone(), vec![PathBuf::from("/site")], config).await;
-        assert!(libraries.is_php_project && libraries.has_content());
+        assert!(libraries.shown_by_default() && libraries.has_content());
         // vendor/ is inside the project: already in the project tree.
         assert_eq!(
             libraries.include_paths,
@@ -262,7 +267,21 @@ mod tests {
             PhpConfig::default(),
         )
         .await;
-        assert!(!plain.has_content());
+        assert!(!plain.has_content() && !plain.shown_by_default());
+
+        // A TypeScript project: hidden, but not empty once the user shows it.
+        fs.insert_tree(
+            "/next",
+            json!({ "node_modules": { "@types": { "react": { "index.d.ts": "" } } } }),
+        )
+        .await;
+        let next = load_libraries(
+            fs.clone(),
+            vec![PathBuf::from("/next")],
+            PhpConfig::default(),
+        )
+        .await;
+        assert!(next.has_content() && !next.shown_by_default());
 
         assert_eq!(
             list_dir(fs.as_ref(), Path::new("/site/node_modules/lodash")).await,

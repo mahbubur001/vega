@@ -84,7 +84,7 @@ pub(crate) struct LibraryRows {
     )>,
     downloading: bool,
     /// The user's choice for this project; `None` shows External Libraries
-    /// when the project has something to show.
+    /// in PHP projects only.
     visible_override: Option<bool>,
     /// Include paths and the stubs as hidden worktrees, searched by Find in
     /// Files with ignored files included ("Project and Libraries").
@@ -192,8 +192,11 @@ impl LibraryRows {
 
     /// Whether the node is shown now.
     fn is_visible(&self) -> bool {
-        self.visible_override
-            .unwrap_or_else(|| self.libraries.as_ref().is_some_and(Libraries::has_content))
+        self.visible_override.unwrap_or_else(|| {
+            self.libraries
+                .as_ref()
+                .is_some_and(Libraries::shown_by_default)
+        })
     }
 
     /// Shows External Libraries if it's hidden, hides it if it's shown, and
