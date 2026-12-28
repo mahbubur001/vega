@@ -7508,6 +7508,11 @@ impl Repository {
         )
     }
 
+    /// VEGA: drops a loaded log, or stops loading it.
+    pub fn vega_forget_graph_data(&mut self, log_source: LogSource, log_order: LogOrder) {
+        self.initial_graph_data.remove(&(log_source, log_order));
+    }
+
     pub fn get_graph_data(
         &self,
         log_source: LogSource,
@@ -11623,6 +11628,23 @@ fn log_source_to_proto(log_source: &LogSource) -> proto::GitLogSource {
             LogSource::Path(path) => {
                 proto::git_log_source::Source::Path(path.as_unix_str().to_owned())
             }
+            LogSource::Filtered(filter) => {
+                proto::git_log_source::Source::Filter(proto::GitLogSourceFilter {
+                    revisions: filter.revisions.iter().map(ToString::to_string).collect(),
+                    text: filter.text.to_string(),
+                    regex: filter.regex,
+                    case_sensitive: filter.case_sensitive,
+                    authors: filter.authors.iter().map(ToString::to_string).collect(),
+                    since: filter.since,
+                    until: filter.until,
+                    hide_merges: filter.hide_merges,
+                    paths: filter
+                        .paths
+                        .iter()
+                        .map(|path| path.as_unix_str().to_owned())
+                        .collect(),
+                })
+            }
         }),
     }
 }
@@ -11638,6 +11660,23 @@ fn log_source_from_proto(log_source: proto::GitLogSource) -> Result<LogSource> {
         proto::git_log_source::Source::Path(path) => {
             Ok(LogSource::Path(RepoPath::from_proto(&path)?))
         }
+        proto::git_log_source::Source::Filter(filter) => Ok(LogSource::Filtered(Arc::new(
+            git::vega_log_filter::LogFilter {
+                revisions: filter.revisions.into_iter().map(Into::into).collect(),
+                text: filter.text.into(),
+                regex: filter.regex,
+                case_sensitive: filter.case_sensitive,
+                authors: filter.authors.into_iter().map(Into::into).collect(),
+                since: filter.since,
+                until: filter.until,
+                hide_merges: filter.hide_merges,
+                paths: filter
+                    .paths
+                    .iter()
+                    .map(|path| RepoPath::from_proto(path))
+                    .collect::<Result<_>>()?,
+            },
+        ))),
     }
 }
 

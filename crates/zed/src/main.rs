@@ -722,6 +722,7 @@ fn main() {
         external_libraries::init(cx);
         scratches::init(cx);
         vega_todo::init(cx);
+        git_ui::vega_git_log::init(cx);
 
         load_embedded_fonts(cx);
         #[cfg(target_os = "linux")]

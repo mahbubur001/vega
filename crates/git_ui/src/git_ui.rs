@@ -67,6 +67,7 @@ pub mod vega_commit_check;
 mod vega_commit_warnings;
 pub mod vega_compare;
 mod vega_git_commands;
+pub mod vega_git_log;
 
 pub use blame_ui::GitBlameStatus;
 pub use conflict_view::MergeConflictIndicator;

@@ -8296,6 +8296,9 @@ impl GitPanel {
         if self.active_tab == tab {
             return;
         }
+        if tab == GitPanelTab::History && self.vega_open_git_log(window, cx) {
+            return;
+        }
         self.active_tab = tab;
         self.activation_focus_handle(cx).focus(window, cx);
         match tab {

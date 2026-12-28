@@ -157,7 +157,7 @@
       "cmd-6": "diagnostics::Deploy",
       "cmd-7": "outline_panel::ToggleFocus",
       "cmd-8": null, // Services (bottom dock)
-      "cmd-9": null, // Git History (bottom dock)
+      "cmd-9": "git_log::ToggleFocus",
       "cmd-0": "git_panel::ToggleFocus",
     },
   },
@@ -273,7 +273,7 @@
       "cmd-2": "project_bookmarks::Toggle", // Bookmarks tool window
       "cmd-3": "pane::DeploySearch", // Find tool window
       "cmd-4": "terminal_panel::Toggle", // Run tool window
-      "cmd-9": "git_graph::Open", // Git log
+      "cmd-9": "git_log::ToggleFocus", // Git log
       "cmd-t": "git::Pull", // Update Project
       "cmd-f3": "project_bookmarks::Toggle", // Show Bookmarks
       "cmd-`": "workspace::ActivateNextWindow",
@@ -300,7 +300,7 @@
       "cmd-2": "project_bookmarks::Toggle",
       "cmd-3": "pane::DeploySearch",
       "cmd-4": "terminal_panel::Toggle",
-      "cmd-9": "git_graph::Open",
+      "cmd-9": "git_log::ToggleFocus",
       "ctrl-right": "pane::ActivateNextItem", // Select Next Tab
       "ctrl-left": "pane::ActivatePreviousItem",
       "ctrl-shift-right": "pane::ActivateNextItem",

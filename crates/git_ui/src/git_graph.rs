@@ -1,3 +1,5 @@
+pub(crate) mod vega_log;
+
 pub use crate::commit_context_menu::{CopyCommitSha, CopyCommitTag, OpenCommitView};
 use crate::{
     commit_context_menu::{
@@ -1267,6 +1269,9 @@ pub fn open_or_reuse_graph(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    if crate::vega_git_log::open(workspace, repo_id, &log_source, sha.as_deref(), window, cx) {
+        return;
+    }
     let existing = workspace.items_of_type::<GitGraph>(cx).find(|graph| {
         let graph = graph.read(cx);
         graph.repo_id == repo_id && graph.log_source == log_source
@@ -1531,6 +1536,8 @@ pub struct GitGraph {
     changed_files_expanded_dirs: HashMap<RepoPath, bool>,
     pending_select_sha: Option<Oid>,
     nav_history: Option<ItemNavHistory>,
+    /// VEGA: set in the Git window's tabs, which look like PhpStorm's Log.
+    vega_log: Option<vega_log::VegaLog>,
 }
 
 impl GitGraph {
@@ -1828,6 +1835,7 @@ impl GitGraph {
             changed_files_expanded_dirs: HashMap::default(),
             pending_select_sha: None,
             nav_history: None,
+            vega_log: None,
         };
 
         this.fetch_initial_graph_data(cx);
@@ -1885,7 +1893,11 @@ impl GitGraph {
                                     old_count..*commit_count,
                                     cx,
                                 );
-                                self.graph_data.add_commits(commits);
+                                self.graph_data
+                                    .add_commits(&vega_log::without_missing_parents(
+                                        &self.log_source,
+                                        commits,
+                                    ));
 
                                 let pending_sha_index = self.pending_select_sha.and_then(|oid| {
                                     repository.get_graph_data(source.clone(), *order).and_then(
@@ -1935,7 +1947,11 @@ impl GitGraph {
                 let commits = repository
                     .graph_data(self.log_source.clone(), self.log_order, 0..usize::MAX, cx)
                     .commits;
-                self.graph_data.add_commits(commits);
+                self.graph_data
+                    .add_commits(&vega_log::without_missing_parents(
+                        &self.log_source,
+                        commits,
+                    ));
             });
         }
     }
@@ -4399,7 +4415,11 @@ impl GitGraph {
                             0..usize::MAX,
                             cx,
                         );
-                        self.graph_data.add_commits(commits);
+                        self.graph_data
+                            .add_commits(&vega_log::without_missing_parents(
+                                &self.log_source,
+                                commits,
+                            ));
                         (commits.len(), is_loading)
                     })
                 } else {
@@ -4530,6 +4550,9 @@ impl GitGraph {
 
 impl Render for GitGraph {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.vega_log.is_some() {
+            return self.vega_render(window, cx);
+        }
         // This happens when we changed branches, we should refresh our search as well
         if let QueryState::Pending(query) = &mut self.search_state.state {
             let query = std::mem::take(query);
@@ -4927,6 +4950,7 @@ impl Render for GitGraph {
                 window.dispatch_action(Box::new(FocusSearch), cx);
                 cx.stop_propagation();
             }))
+            .into_any_element()
     }
 }
 
@@ -5269,7 +5293,7 @@ mod persistence {
 
     pub fn serialize_log_source_type(log_source: &LogSource) -> i32 {
         match log_source {
-            LogSource::All => LOG_SOURCE_ALL,
+            LogSource::All | LogSource::Filtered(_) => LOG_SOURCE_ALL,
             LogSource::Branch(_) => LOG_SOURCE_BRANCH,
             LogSource::Sha(_) => LOG_SOURCE_SHA,
             LogSource::Path(_) => LOG_SOURCE_PATH,
@@ -5278,7 +5302,7 @@ mod persistence {
 
     pub fn serialize_log_source_value(log_source: &LogSource) -> Option<String> {
         match log_source {
-            LogSource::All => None,
+            LogSource::All | LogSource::Filtered(_) => None,
             LogSource::Branch(branch) => Some(branch.to_string()),
             LogSource::Sha(oid) => Some(oid.to_string()),
             LogSource::Path(path) => Some(path.as_unix_str().to_string()),

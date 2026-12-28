@@ -755,12 +755,26 @@ message GetCommitDataResponse {
 
 message GitLogSourceAll {}
 
+// VEGA: the Git Log window's filters.
+message GitLogSourceFilter {
+  repeated string revisions = 1;
+  string text = 2;
+  bool regex = 3;
+  bool case_sensitive = 4;
+  repeated string authors = 5;
+  optional int64 since = 6;
+  optional int64 until = 7;
+  bool hide_merges = 8;
+  repeated string paths = 9;
+}
+
 message GitLogSource {
   oneof source {
     GitLogSourceAll all = 1;
     string branch = 2;
     string sha = 3;
     string path = 4;
+    GitLogSourceFilter filter = 1000;
   }
 }
 

@@ -96,6 +96,28 @@ impl GitPanel {
             )
     }
 
+    /// History is the Git window's Log. `false` when there is no such window.
+    pub(super) fn vega_open_git_log(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !crate::vega_git_log::is_available(cx) {
+            return false;
+        }
+        let Some(repository) = self.active_repository.as_ref() else {
+            return false;
+        };
+        let repo_id = repository.read(cx).id;
+        // The workspace may be mid-update.
+        let workspace = self.workspace.clone();
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    let source = git::repository::LogSource::All;
+                    crate::vega_git_log::open(workspace, repo_id, &source, None, window, cx)
+                })
+                .ok();
+        });
+        true
+    }
+
     fn vega_title_menu(
         panel: WeakEntity<GitPanel>,
         window: &mut Window,
@@ -114,6 +136,7 @@ impl GitPanel {
             })
             .ok()?;
         let (is_history, is_branch_mode, has_unstaged, has_staged, has_stash, focus_handle) = state;
+        let has_git_log = crate::vega_git_log::is_available(cx);
         Some(ContextMenu::build(window, cx, move |menu, _, _| {
             let show = |tab: GitPanelTab| {
                 let panel = panel.clone();
@@ -133,7 +156,7 @@ impl GitPanel {
                     show(GitPanelTab::Changes),
                 )
                 .toggleable_entry(
-                    "History",
+                    if has_git_log { "Git Log" } else { "History" },
                     is_history,
                     IconPosition::End,
                     Some(ActivateHistoryTab.boxed_clone()),

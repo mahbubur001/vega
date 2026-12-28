@@ -619,7 +619,7 @@ async fn read_shallow_file(shallow_file_path: &Path) -> Result<Option<String>> {
 }
 
 /// Git parses an argument that starts with `-` as an option, even where it expects a revision.
-fn ensure_revision_is_not_an_option(revision: &str) -> Result<()> {
+pub(crate) fn ensure_revision_is_not_an_option(revision: &str) -> Result<()> {
     anyhow::ensure!(
         !revision.starts_with('-'),
         "invalid revision {revision:?}: revisions cannot start with '-'"
@@ -730,11 +730,14 @@ pub enum LogSource {
     Branch(SharedString),
     Sha(Oid),
     Path(RepoPath),
+    /// VEGA: the Git Log window's filters.
+    Filtered(Arc<crate::vega_log_filter::LogFilter>),
 }
 
 impl LogSource {
     fn get_args(&self) -> Result<Vec<Cow<'_, str>>> {
         let mut args = match self {
+            LogSource::Filtered(filter) => return filter.get_args(),
             LogSource::All => vec![
                 Cow::Borrowed("--ignore-missing"), // needed in case of unborn HEAD
                 Cow::Borrowed("--branches"),
