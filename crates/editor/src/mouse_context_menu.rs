@@ -334,6 +334,11 @@ pub fn deploy_context_menu(
                     "View File History",
                     Box::new(git::FileHistory),
                 )
+                .action_disabled_when(
+                    !has_git_repo,
+                    "Stage Selected Lines",
+                    Box::new(git::StageSelectedLines),
+                )
                 .deployment_submenu(deployable_path.as_deref(), true, focus.clone(), cx);
             match focus {
                 Some(focus) => builder.context(focus),

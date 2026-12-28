@@ -20,9 +20,9 @@ changelists off.
 | Show Diff | Toolbar button, click, right-click | ☑ batch 1 |
 | Shelve Silently | Toolbar button stashes (staged changes, else all), asks for a message | ◐ see Shelf |
 | View Options: group by directory, repository | List or Tree; by status or staging | ◐ |
-| View Options: show ignored files | | ☐ batch 3 |
+| View Options: show ignored files | Not in this list; the project panel shows them greyed out | – |
 | Expand All, Collapse All | Toolbar buttons | ☑ batch 1 |
-| Select Opened File | | ☐ batch 2 |
+| Select Opened File | Toolbar button | ☑ batch 2 |
 
 ## File list
 
@@ -30,15 +30,15 @@ changelists off.
 |---|---|---|
 | Tick files, folders and groups | Stages them | ☑ |
 | Tick single hunks in the diff | Stage hunk in the diff | ☑ |
-| Tick single lines in the diff | | ☐ batch 3 |
+| Tick single lines in the diff | Right-click in a file's editor: Stage Selected Lines (tracked files; not from a diff tab) | ◐ batch 3 |
 | Unversioned Files, Merge Conflicts groups | Untracked, Conflicts | ☑ |
 | Click for a diff, double-click for the source | Setting `entry_primary_click_action` | ☑ |
-| Right-click: Commit File… | | ☐ batch 2 |
+| Right-click: Commit File… | Ticks only the selected files, goes to the message | ☑ batch 2 |
 | Right-click: Rollback, Show Diff, Jump to Source, Copy Path, Show History, .gitignore | Same | ☑ |
-| Right-click: Delete… | Only untracked files (Trash) | ◐ batch 2 |
-| Right-click: Create Patch…, Copy as Patch to Clipboard | | ☐ batch 2 |
-| Apply Patch…, Apply Patch from Clipboard… | | ☐ batch 2 |
-| Right-click: Stash Files | | ☐ batch 2 |
+| Right-click: Delete… | Moves the files to the trash, after a question | ☑ batch 2 |
+| Right-click: Create Patch…, Copy as Patch to Clipboard | Same; what is staged stays as it is | ☑ batch 2 |
+| Apply Patch…, Apply Patch from Clipboard… | Right-click on a group or empty space; all of the patch or nothing, no preview or partial apply | ◐ batch 2 |
+| Right-click: Stash Files | Same, without asking for a message | ☑ batch 2 |
 | Compare with Branch or Tag…, Annotate | Branch popup, blame | ◐ |
 
 ## Message and commit
@@ -46,25 +46,27 @@ changelists off.
 | PhpStorm | VEGA | |
 |---|---|---|
 | Amend checkbox | "Amend last commit" above the message | ☑ batch 1 |
-| Amend a chosen commit ("last commit ▾") | | ☐ batch 3 |
+| Amend a chosen commit ("last commit ▾") | Arrow beside the checkbox: commits not pushed yet, up to the first merge. A conflict leaves the older commit as it was, with the changes in an "amend!" commit on top | ☑ batch 3 |
 | Commit Message History | Clock button; your last 25 different messages on the branch | ☑ batch 1 |
 | Commit | Commit, Commit Tracked | ☑ |
-| Commit and Push… ⌥⌘K | Commit and Push; pushes without PhpStorm's preview | ☑ batch 1, preview ☐ batch 3 |
+| Commit and Push… ⌥⌘K | Commit and Push. Every push first lists its commits (setting `preview_before_push`); no diff or target choice there | ◐ batch 1 and 3 |
 | Generate a message with AI | Yes, own key | ☑ |
 | Message checks: title length | Setting `commit_title_max_length` | ☑ |
-| Message checks: blank line after the title, body length, spelling | | ☐ batch 2 |
+| Message checks: blank line after the title, body length | Warnings above the message; length: setting `commit_body_max_length`, off by default | ☑ batch 2 |
+| Message checks: spelling | VEGA has no spell checker | ☐ |
 
 ## Commit options (⚙)
 
 | PhpStorm | VEGA | |
 |---|---|---|
-| Author | | ☐ batch 2 |
+| Author | ⚙ › Author…, for the next commit only | ☑ batch 2 |
 | Sign-off commit | Commit button's menu | ☑ |
 | Run Git hooks | "Skip Hooks" in the same menu | ☑ |
 | Check TODO | Yes | ☑ |
-| Reformat code, Optimize imports, Cleanup, Rearrange | | ☐ batch 2: Reformat; the others need an IDE engine |
-| Analyze code | | ☐ batch 2, from VEGA's diagnostics |
-| Run Configuration / tests before a commit | | ☐ batch 3, as a VEGA task |
+| Reformat code | ⚙ › Reformat Code; skips files with unsaved edits, partly staged files, and commits over 100 files | ☑ batch 2 |
+| Optimize imports, Cleanup, Rearrange | They need an IDE engine | – |
+| Analyze code | ⚙ › Analyze Code; errors the language servers already know, not a fresh analysis | ◐ batch 2 |
+| Run Configuration / tests before a commit | ⚙ › Run Command or Tests…; per repository, kept in its local Git configuration (`vega.beforeCommit`), which is never cloned | ☑ batch 3 |
 | Upload files after commit | Yes, Deployment › Options | ☑ |
 | Warn about CRLF, large files, detached HEAD or rebase | Settings › Git Panel | ☑ batch 1 |
 
@@ -73,13 +75,16 @@ changelists off.
 | PhpStorm | VEGA | |
 |---|---|---|
 | Stash tab: list, view, Pop, Apply, Drop | Stash picker | ☑ |
-| Stash: Unstash to a new branch, Clear | | ☐ batch 3 |
+| Stash: Unstash to a new branch, Clear | To New Branch…, Clear… in the stash picker | ☑ batch 3 |
 | Shelf tab: shelve, unshelve, rename, restore, import patches | Stash does the same job in Git | – |
 | Changelists | Can't be combined with the staging area, in PhpStorm either | – |
 | Working Trees tab | Create and switch worktrees; no list in the panel | ◐ |
 
-## Order
+## Status
 
-1. Batch 1: what the window shows at first sight, and the warnings.
-2. Batch 2: right-click actions, patches, author, checks on the code.
-3. Batch 3: push preview, amend a chosen commit, tasks before a commit, stash extras.
+All three batches were built 2026-12-28. They are covered by tests, most of them against real Git;
+nothing was looked at in the running app. Everything that runs Git directly (patches, single lines,
+older commits, push preview, history, ⚙ command) works in local projects only.
+
+Code in `crates/git_ui/src/`: `git_panel/vega_commit_window.rs`, `git_panel/vega_commit_actions.rs`,
+`vega_git_commands.rs`, `vega_code_checks.rs`, `vega_commit_warnings.rs`, `vega_commit_check.rs`.

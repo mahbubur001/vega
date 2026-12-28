@@ -310,6 +310,86 @@ impl StashListDelegate {
         );
     }
 
+    /// VEGA: Git commands for stashes run in the folder of a local repository.
+    fn vega_directory(&self, cx: &App) -> Option<std::path::PathBuf> {
+        let workspace = self.workspace.upgrade()?;
+        if !workspace.read(cx).project().read(cx).is_local() {
+            return None;
+        }
+        let repo = self.repo.as_ref()?.read(cx);
+        Some(repo.work_directory_abs_path.to_path_buf())
+    }
+
+    /// VEGA: Unstash As… asks for a new branch and pops the stash there.
+    fn vega_stash_to_branch(&self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        let Some((entry_match, directory)) = self
+            .matches
+            .get(self.selected_index)
+            .zip(self.vega_directory(cx))
+        else {
+            return;
+        };
+        let index = entry_match.entry.index;
+        let sha = entry_match.entry.oid.to_string();
+        let workspace = self.workspace.clone();
+        // The dialog replaces this list, which the workspace may be updating.
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.toggle_modal(window, cx, |window, cx| {
+                        vega_dialog::NameModal::with_validator(
+                            "Unstash to a New Branch",
+                            "Branch name",
+                            "",
+                            |name| name.is_empty().then_some("Enter a name."),
+                            move |name, window, cx| {
+                                window
+                                    .spawn(cx, async move |_| {
+                                        crate::vega_git_commands::stash_to_branch(
+                                            &directory, index, &sha, &name,
+                                        )
+                                        .await
+                                    })
+                                    .detach_and_prompt_err(
+                                        "Failed to unstash to a new branch",
+                                        window,
+                                        cx,
+                                        |e, _, _| Some(e.to_string()),
+                                    );
+                            },
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .ok();
+        });
+    }
+
+    /// VEGA: Clear drops every stash, after a question.
+    fn vega_clear_stashes(&self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        let Some(directory) = self.vega_directory(cx) else {
+            return;
+        };
+        let count = self.all_stash_entries.as_ref().map_or(0, Vec::len);
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("Drop all stashes ({count})?"),
+            Some("Their changes are gone for good."),
+            &["Drop All", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |_, _| {
+            if answer.await == Ok(0) {
+                crate::vega_git_commands::clear_stashes(&directory).await?;
+            }
+            Ok(())
+        })
+        .detach_and_prompt_err("Failed to drop the stashes", window, cx, |e, _, _| {
+            Some(e.to_string())
+        });
+    }
+
     fn pop_stash(&self, stash_index: usize, window: &mut Window, cx: &mut Context<Picker<Self>>) {
         let Some(repo) = self.repo.clone() else {
             return;
@@ -602,6 +682,7 @@ impl PickerDelegate for StashListDelegate {
         }
 
         let focus_handle = self.focus_handle.clone();
+        let is_local = self.vega_directory(cx).is_some();
 
         Some(
             h_flex()
@@ -612,6 +693,24 @@ impl PickerDelegate for StashListDelegate {
                 .flex_wrap()
                 .border_t_1()
                 .border_color(cx.theme().colors().border_variant)
+                .when(is_local, |this| {
+                    this.child(
+                        Button::new("vega-clear-stashes", "Clear…").on_click(cx.listener(
+                            |picker, _, window, cx| {
+                                cx.stop_propagation();
+                                picker.delegate.vega_clear_stashes(window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        Button::new("vega-stash-to-branch", "To New Branch…").on_click(
+                            cx.listener(|picker, _, window, cx| {
+                                cx.stop_propagation();
+                                picker.delegate.vega_stash_to_branch(window, cx);
+                            }),
+                        ),
+                    )
+                })
                 .child(
                     Button::new("drop-stash", "Drop")
                         .key_binding(

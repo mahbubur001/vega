@@ -6577,6 +6577,16 @@ mod tests {
                 "zed_actions",
                 "zed_predict_onboarding",
                 "zeta",
+                // VEGA
+                "deployment",
+                "deployment_sync",
+                "markdown_editing",
+                "markdown_layout",
+                "php",
+                "remote_host",
+                "scratches",
+                "settings_sync",
+                "todo",
             ];
             assert_eq!(
                 all_namespaces,

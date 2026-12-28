@@ -1,4 +1,5 @@
 mod branch_mode;
+mod vega_commit_actions;
 mod vega_commit_window;
 
 use git_ui_core::askpass_modal::AskPassModal;
@@ -178,6 +179,20 @@ actions!(
         CompareAgainstBase,
         /// Commits, then pushes the branch.
         CommitAndPush,
+        /// Ticks only the selected files and goes to the commit message.
+        CommitFile,
+        /// Moves the selected files to the trash.
+        DeleteFiles,
+        /// Stashes the selected files.
+        StashFiles,
+        /// Saves the changes of the selected files as a patch file.
+        CreatePatch,
+        /// Copies the changes of the selected files as a patch.
+        CopyAsPatch,
+        /// Applies a patch file to the working tree.
+        ApplyPatch,
+        /// Applies the patch on the clipboard to the working tree.
+        ApplyPatchFromClipboard,
     ]
 );
 
@@ -397,6 +412,12 @@ fn git_panel_context_menu(
             })
             .action_disabled_when(!has_stash_items, "Stash Pop", StashPop.boxed_clone())
             .action("View Stash", zed_actions::git::ViewStash.boxed_clone())
+            .separator()
+            .action("Apply Patch…", ApplyPatch.boxed_clone())
+            .action(
+                "Apply Patch from Clipboard",
+                ApplyPatchFromClipboard.boxed_clone(),
+            )
             .when(include_copy_paths, |context_menu| {
                 context_menu
                     .separator()
@@ -606,6 +627,9 @@ pub fn register(workspace: &mut Workspace) {
         if let Some(panel) = workspace.focus_panel::<GitPanel>(window, cx) {
             panel.update(cx, |panel, cx| panel.choose_branch_base(window, cx));
         }
+    });
+    workspace.register_action(|workspace, _: &git::StageSelectedLines, window, cx| {
+        vega_commit_actions::stage_selected_lines(workspace, window, cx)
     });
     workspace.register_action(|workspace, _: &git::Init, window, cx| {
         if let Some(panel) = workspace.panel::<GitPanel>(cx) {
@@ -1332,6 +1356,12 @@ pub struct GitPanel {
     vega_commit_checked: bool,
     /// VEGA: Commit and Push; push once the commit being started is made.
     vega_push_after_commit: bool,
+    /// VEGA: the question before a push was answered with Push.
+    vega_push_confirmed: bool,
+    /// VEGA: the older commit that Amend changes, instead of the last one.
+    vega_amend_target: Option<crate::vega_git_commands::UnpushedCommit>,
+    /// VEGA: the author of the next commit, when it isn't the user.
+    vega_author: Option<(SharedString, SharedString)>,
     pending_remote_operation: Option<RemoteOperationKind>,
     amend_pending: bool,
     original_commit_message: Option<String>,
@@ -1783,6 +1813,9 @@ impl GitPanel {
                 pending_commit: None,
                 vega_commit_checked: false,
                 vega_push_after_commit: false,
+                vega_push_confirmed: false,
+                vega_amend_target: None,
+                vega_author: None,
                 pending_remote_operation: None,
                 amend_pending,
                 original_commit_message,
@@ -4469,6 +4502,19 @@ impl GitPanel {
             }
         }
 
+        // VEGA: amending an older commit makes an "amend!" commit first.
+        let amended = self.vega_amend_target.clone();
+        let author = self.vega_author.clone();
+        let options = if amended.is_some() {
+            CommitOptions {
+                amend: false,
+                allow_empty: true,
+                ..options
+            }
+        } else {
+            options
+        };
+
         let askpass = self.askpass_delegate("git commit", window, cx);
         let commit_message = self.custom_or_suggested_commit_message(window, cx);
 
@@ -4483,6 +4529,9 @@ impl GitPanel {
         if self.add_coauthors {
             self.fill_co_authors(&mut message, cx);
         }
+        if let Some(commit) = &amended {
+            message = crate::vega_git_commands::amend_message(&commit.sha, &message);
+        }
 
         // VEGA: deployment's "upload files after commit".
         let work_directory = active_repository
@@ -4492,7 +4541,7 @@ impl GitPanel {
         let task = if self.has_staged_changes() {
             // Repository serializes all git operations, so we can just send a commit immediately
             let commit_task = active_repository.update(cx, |repo, cx| {
-                repo.commit(message.into(), None, options, askpass, cx)
+                repo.commit(message.into(), author, options, askpass, cx)
             });
             cx.background_spawn(async move { commit_task.await? })
         } else {
@@ -4503,7 +4552,7 @@ impl GitPanel {
                 .map(|status_entry| status_entry.repo_path.clone())
                 .collect::<Vec<_>>();
 
-            if changed_files.is_empty() && !options.amend {
+            if changed_files.is_empty() && !options.amend && amended.is_none() {
                 error_spawn("No changes to commit", window, cx);
                 return;
             }
@@ -4513,7 +4562,7 @@ impl GitPanel {
             cx.spawn(async move |_, cx| {
                 stage_task.await?;
                 let commit_task = active_repository.update(cx, |repo, cx| {
-                    repo.commit(message.into(), None, options, askpass, cx)
+                    repo.commit(message.into(), author, options, askpass, cx)
                 });
                 commit_task.await?
             })
@@ -4525,9 +4574,10 @@ impl GitPanel {
 
                 match result {
                     Ok(()) => {
-                        zed_actions::deployment::after_commit(work_directory, cx);
+                        zed_actions::deployment::after_commit(work_directory.clone(), cx);
                         this.set_skip_hooks_enabled(false, cx);
-                        if options.amend {
+                        this.vega_author = None;
+                        if options.amend || amended.is_some() {
                             this.set_amend_pending(false, cx);
                         } else {
                             this.commit_editor
@@ -4535,9 +4585,13 @@ impl GitPanel {
                             this.original_commit_message = None;
                             this.serialize(cx);
                         }
-                        if push_after_commit {
-                            this.vega_push_new_commit(window, cx);
-                        }
+                        this.vega_after_commit(
+                            amended,
+                            work_directory,
+                            push_after_commit,
+                            window,
+                            cx,
+                        );
                     }
                     Err(e) => this.show_error_toast("commit", e, cx),
                 }
@@ -5361,6 +5415,24 @@ impl GitPanel {
         let Some(branch) = repo.read(cx).branch.clone() else {
             return;
         };
+        // VEGA: shows the commits first; the push starts again once confirmed.
+        if !std::mem::take(&mut self.vega_push_confirmed)
+            && !select_remote
+            && self.pending_remote_operation.is_none()
+            && let Some(answer) = self.vega_preview_push(force_push, window, cx)
+        {
+            cx.spawn_in(window, async move |this, cx| {
+                if answer.await {
+                    this.update_in(cx, |this, window, cx| {
+                        this.vega_push_confirmed = true;
+                        this.push(force_push, select_remote, window, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+            return;
+        }
         if !self.start_remote_operation(RemoteOperationKind::Push, cx) {
             return;
         }
@@ -5976,6 +6048,7 @@ impl GitPanel {
                 // restores the pre-amend draft into that repository's buffer.
                 self.set_amend_pending(false, cx);
             }
+            self.vega_author = None;
             self.reset_git_access();
             self._repo_subscriptions.clear();
             if self.active_tab == GitPanelTab::History {
@@ -6139,6 +6212,8 @@ impl GitPanel {
         let active_repository = self.project.read(cx).active_repository(cx);
         if active_repository != self.active_repository {
             self.active_repository = active_repository;
+            self.vega_amend_target = None;
+            self.vega_author = None;
             self.reset_git_access();
             self.clear_marks();
             self.reset_branch_state(window, cx);
@@ -7659,6 +7734,7 @@ impl GitPanel {
                         ),
                 )
             })
+            .children(self.vega_render_message_warnings(cx))
             .children(self.vega_render_amend_row(cx))
             .child(
                 panel_editor_container(window, cx)
@@ -9240,6 +9316,24 @@ impl GitPanel {
                 .context(self.list_focus_handle.clone())
                 .action(stage_title, ToggleStaged.boxed_clone())
                 .action(restore_title, RestoreFile::default().boxed_clone())
+                .action(
+                    if plural {
+                        "Commit Files…"
+                    } else {
+                        "Commit File…"
+                    },
+                    CommitFile.boxed_clone(),
+                )
+                .action(
+                    if plural { "Stash Files" } else { "Stash File" },
+                    StashFiles.boxed_clone(),
+                )
+                .when(!all_trashed && !all_deleted, |context_menu| {
+                    context_menu.action("Delete…", DeleteFiles.boxed_clone())
+                })
+                .separator()
+                .action("Create Patch…", CreatePatch.boxed_clone())
+                .action("Copy as Patch", CopyAsPatch.boxed_clone())
                 .separator()
                 .action("Unstaged Changes", ViewUnstagedChanges.boxed_clone())
                 .action("Staged Changes", ViewStagedChanges.boxed_clone())
@@ -9994,6 +10088,9 @@ impl GitPanel {
             });
         }
 
+        if !value {
+            self.vega_amend_target = None;
+        }
         self.amend_pending = value;
         self.serialize(cx);
         cx.notify();
@@ -10281,6 +10378,13 @@ impl Render for GitPanel {
             .when(has_write_access && !project.is_read_only(cx), |this| {
                 this.on_action(cx.listener(GitPanel::on_commit))
                     .on_action(cx.listener(GitPanel::vega_commit_and_push))
+                    .on_action(cx.listener(GitPanel::vega_commit_file))
+                    .on_action(cx.listener(GitPanel::vega_stash_files))
+                    .on_action(cx.listener(GitPanel::vega_delete_files))
+                    .on_action(cx.listener(GitPanel::vega_create_patch))
+                    .on_action(cx.listener(GitPanel::vega_copy_as_patch))
+                    .on_action(cx.listener(GitPanel::vega_apply_patch))
+                    .on_action(cx.listener(GitPanel::vega_apply_patch_from_clipboard))
                     .on_action(cx.listener(GitPanel::toggle_skip_hooks))
                     .on_action(cx.listener(GitPanel::on_amend))
                     .on_action(cx.listener(GitPanel::toggle_signoff_enabled))
@@ -11402,6 +11506,67 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(commit_count(), 1);
         panel.read_with(&cx, |panel, _| assert!(!panel.vega_push_after_commit));
+    }
+
+    #[gpui::test]
+    async fn test_vega_commit_file_ticks_only_the_selection(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (_, _, _, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "a": "modified\n", "b": "modified\n" }),
+            &[("a", StatusCode::Modified), ("b", StatusCode::Modified)],
+        )
+        .await;
+        for (selected, other) in [("a", "b"), ("b", "a")] {
+            panel.update_in(&mut cx, |panel, window, cx| {
+                panel.selected_entry = panel.entry_by_path(&repo_path(selected));
+                panel.vega_commit_file(&CommitFile, window, cx);
+            });
+            cx.run_until_parked();
+            panel.update_in(&mut cx, |panel, window, cx| {
+                panel.update_visible_entries(window, cx);
+                let staged = |path: &str| {
+                    let ix = panel.entry_by_path(&repo_path(path)).unwrap();
+                    panel.entries[ix]
+                        .status_entry()
+                        .unwrap()
+                        .staging
+                        .has_staged()
+                };
+                assert!(staged(selected) && !staged(other), "{selected}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    async fn test_vega_amend_target_and_author_do_not_outlive_their_commit(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let (_, _, _, panel, mut cx) = setup_git_panel_with_changes(
+            cx,
+            json!({ ".git": {}, "file": "modified\n" }),
+            &[("file", StatusCode::Modified)],
+        )
+        .await;
+        let target = crate::vega_git_commands::UnpushedCommit {
+            sha: "abc".into(),
+            message: "Older".into(),
+        };
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.set_amend_pending(true, cx);
+            panel.vega_amend_target = Some(target);
+            panel.set_amend_pending(false, cx);
+            assert_eq!(panel.vega_amend_target, None);
+
+            panel.vega_author = Some(("Ada".into(), "ada@example.com".into()));
+            panel
+                .commit_message_buffer(cx)
+                .update(cx, |buffer, cx| buffer.set_text("Test commit", cx));
+            panel.commit_changes(panel.commit_options(), window, cx);
+        });
+        cx.run_until_parked();
+        panel.read_with(&cx, |panel, _| assert_eq!(panel.vega_author, None));
     }
 
     #[gpui::test]

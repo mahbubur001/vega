@@ -11,6 +11,8 @@ use util::command::new_command;
 const MAX_HISTORY: usize = 25;
 /// Characters of a message's first line shown in the menu.
 const MAX_HISTORY_LABEL: usize = 60;
+/// Characters of the amended commit's title shown beside the checkbox.
+const MAX_TARGET_LABEL: usize = 24;
 
 impl GitPanel {
     pub(super) fn vega_render_toolbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -70,6 +72,17 @@ impl GitPanel {
                     })),
                 )
                 .child(
+                    button(
+                        "vega-select-opened",
+                        IconName::Crosshair,
+                        !self.is_branch_mode(),
+                    )
+                    .tooltip(Tooltip::text("Select Opened File"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.vega_select_opened_file(window, cx)),
+                    ),
+                )
+                .child(
                     button("vega-expand-all", IconName::ExpandVertical, true)
                         .tooltip(Tooltip::text("Expand All"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -119,7 +132,15 @@ impl GitPanel {
     /// "Amend last commit" and Commit Message History, above the message.
     pub(super) fn vega_render_amend_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.head_commit(cx)?;
-        let has_history = self.project.read(cx).is_local();
+        let is_local = self.project.read(cx).is_local();
+        let can_amend = self.pending_commit.is_none() && self.has_write_access(cx);
+        let label = match &self.vega_amend_target {
+            Some(commit) => format!(
+                "Amend “{}”",
+                util::truncate_and_trailoff(commit.subject(), MAX_TARGET_LABEL)
+            ),
+            None => "Amend last commit".to_string(),
+        };
         Some(
             h_flex()
                 .px_2()
@@ -129,30 +150,81 @@ impl GitPanel {
                 .border_t_1()
                 .border_color(cx.theme().colors().border)
                 .child(
-                    Checkbox::new(
-                        "vega-amend",
-                        if self.amend_pending {
-                            ToggleState::Selected
-                        } else {
-                            ToggleState::Unselected
-                        },
-                    )
-                    .label("Amend last commit")
-                    .label_size(LabelSize::Small)
-                    .disabled(self.pending_commit.is_some() || !self.has_write_access(cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_amend_pending(cx))),
+                    h_flex()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .gap_0p5()
+                        .child(
+                            Checkbox::new(
+                                "vega-amend",
+                                if self.amend_pending {
+                                    ToggleState::Selected
+                                } else {
+                                    ToggleState::Unselected
+                                },
+                            )
+                            .label(label)
+                            .label_size(LabelSize::Small)
+                            .disabled(!can_amend)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_amend_pending(cx))),
+                        )
+                        .when(is_local, |this| {
+                            this.child(
+                                IconButton::new("vega-amend-target", IconName::ChevronDown)
+                                    .icon_size(IconSize::XSmall)
+                                    .icon_color(Color::Muted)
+                                    .disabled(!can_amend)
+                                    .tooltip(Tooltip::text("Choose the Commit to Amend"))
+                                    .on_click(cx.listener(
+                                        |this, event: &ClickEvent, window, cx| {
+                                            this.vega_show_amend_targets(
+                                                event.position(),
+                                                window,
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                            )
+                        }),
                 )
-                .when(has_history, |this| {
-                    this.child(
-                        IconButton::new("vega-message-history", IconName::Clock)
-                            .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
-                            .tooltip(Tooltip::text("Commit Message History"))
-                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                                this.vega_show_message_history(event.position(), window, cx)
-                            })),
-                    )
-                }),
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap_0p5()
+                        .when(is_local, |this| {
+                            this.child(
+                                IconButton::new("vega-message-history", IconName::Clock)
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("Commit Message History"))
+                                    .on_click(cx.listener(
+                                        |this, event: &ClickEvent, window, cx| {
+                                            this.vega_show_message_history(
+                                                event.position(),
+                                                window,
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                            )
+                        })
+                        .child(
+                            IconButton::new("vega-commit-options", IconName::Settings)
+                                .icon_size(IconSize::Small)
+                                .icon_color(if self.vega_author.is_some() {
+                                    Color::Accent
+                                } else {
+                                    Color::Muted
+                                })
+                                .tooltip(Tooltip::text(match &self.vega_author {
+                                    Some((name, _)) => format!("Commit Options (Author: {name})"),
+                                    None => "Commit Options".to_string(),
+                                }))
+                                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                    this.vega_show_commit_options(event.position(), window, cx)
+                                })),
+                        ),
+                ),
         )
     }
 

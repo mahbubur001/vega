@@ -60,6 +60,7 @@ strum.workspace = true
 sysinfo.workspace = true
 task.workspace = true
 telemetry.workspace = true
+tempfile.workspace = true
 terminal.workspace = true
 theme.workspace = true
 theme_settings.workspace = true
@@ -71,6 +72,7 @@ ui_input.workspace = true
 unicode-width.workspace = true
 url.workspace = true
 util.workspace = true
+vega_dialog.workspace = true
 watch.workspace = true
 workspace.workspace = true
 git_ui_core.workspace = true
@@ -94,7 +96,6 @@ remote_connection = { workspace = true, features = ["test-support"] }
 search.workspace = true
 settings = { workspace = true, features = ["test-support"] }
 task.workspace = true
-tempfile.workspace = true
 tree-sitter-md.workspace = true
 unindent.workspace = true
 workspace = { workspace = true, features = ["test-support"] }

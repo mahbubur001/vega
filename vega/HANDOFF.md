@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-28, second session (Markdown: the rest of the PhpStorm list, see "Markdown, rest of the list"). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-28, third session (PhpStorm's Commit window, see "Commit window like PhpStorm"; before it the rest of the Markdown list). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -75,6 +75,16 @@ _Last updated: 2026-12-28, second session (Markdown: the rest of the PhpStorm li
 **Scratches section (2026-12-08):** Scratches is a section at the bottom of the project panel (lower 40% until its top edge is dragged; the height is remembered, KVP `vega_project_panel_bottom_section_height`); the file tree stays visible above it. A Notepad button in the status bar (same side as the project panel; `scratches::ToggleFocus`, View › Scratches) shows and hides it for every window, remembered in the KVP store. Flat list of every scratch file, most recently changed first, with its age; search box, `+` for New Scratch File, `×` to hide, empty state; click opens, right-click has Run, Change Language, Rename, Copy, Move to Project, Delete, Reveal in Finder, Copy Path. Files in sub-folders show their path; New File… and New Directory… are gone. Code: `crates/scratches/src/section.rs` (`ScratchesSection`), button and toggle in `scratches.rs`. Project-panel seam: `ProjectPanel::set_bottom_section` and the panel's `Render` impl now live in `crates/project_panel/src/extra_rows.rs`; upstream's `render` became `render_tree` in `project_panel.rs` (expect a small conflict there on merges). History the same day: first a node in the tree, then a separate dock panel (the owner wanted the files to stay visible), then this. Mock-up of the dock-panel version: `vega/mockups/scratches-panel.html`. Tests and clippy pass and the app starts; not looked at by the agent, and `project_panel`'s own tests were not run (disk was at 8 GB). External Libraries still uses the project-panel rows seam; Tools › Show/Hide External Libraries (forces it on in non-PHP projects) was already there.
 
 **Scratch autosave moved the cursor (2026-12-08, fixed):** typing in a scratch file put the cursor on a new line, because the save-as-you-type autosave formatted the file and added the final newline under the cursor. `Pane::autosave_item` (`crates/workspace/src/pane.rs`) now decides `format` from `effective_autosave`, so scratch files are treated like "autosave after delay" and are not formatted while typing; Cmd-S still formats. No automated test; owner to confirm.
+
+**Commit window like PhpStorm (2026-12-28):** the owner asked for all of PhpStorm's Commit window. Compared and built in three batches; table, limits and files in `vega/COMMIT_AUDIT.md`. Covered by tests only, **nothing was seen in the app**. To check, in a throw-away repository:
+- [ ] Toolbar under the changes header: Rollback, Show Diff, Stash, Select Opened File, Expand All, Collapse All; does it fit a narrow panel?
+- [ ] Row above the message: Amend checkbox, its arrow (older commits), clock (message history), ⚙ (Author, Reformat, Analyze, Run Command or Tests).
+- [ ] Commit and Push (⌥⌘K), and the question with the list of commits before every push (turn off: Settings › Git Panel › Preview Before Push).
+- [ ] Amend an older commit that isn't pushed yet.
+- [ ] Right-click a file: Commit File…, Stash File, Delete…, Create Patch…, Copy as Patch. Right-click a group: Apply Patch….
+- [ ] In an editor: select lines, right-click, Stage Selected Lines.
+- [ ] Stash picker: To New Branch…, Clear….
+- [ ] Warnings: CRLF, files over 50 MB, detached HEAD, no blank line below the title.
 
 **New Scratch File popup (2026-12-28):** ⇧⌘N has its own popup, from a preview the owner approved: "Recently Used" (last five scratch languages, newest first, `×` on hover removes one), then "All Languages" (alphabetical, recent ones included), with the scratch's extension at the right. Searching (name, or start of the extension) shows one list, recent languages first. It opens on the most recent language, or on the file's language when text is selected. History is separate from the language picker's: KVP `vega_recent_scratch_languages`, filled the first time from the existing scratch files. Code: `crates/scratches/src/new_scratch_picker.rs`. Change Language and the status bar keep the older picker below. Unit-tested; not seen in the app.
 

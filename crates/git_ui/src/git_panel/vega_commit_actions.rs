@@ -1,0 +1,823 @@
+//! VEGA: PhpStorm's right-click actions in the Commit window (Commit File,
+//! Delete, Stash Files, patches), the commit's author, amending an older
+//! commit, and staging single lines from the editor.
+
+use std::path::PathBuf;
+
+use super::*;
+use crate::vega_git_commands::{self as commands, UnpushedCommit};
+use project::ProjectItem as _;
+use vega_dialog::NameModal;
+
+/// Commits listed in the question before a push.
+const PREVIEWED_COMMITS: usize = 10;
+
+impl GitPanel {
+    /// The repository's folder, when Git can be run in it directly.
+    fn vega_local_directory(&self, cx: &App) -> Option<PathBuf> {
+        if !self.project.read(cx).is_local() {
+            return None;
+        }
+        let repository = self.active_repository.as_ref()?.read(cx);
+        Some(repository.work_directory_abs_path.to_path_buf())
+    }
+
+    /// Runs `task` and shows its error as "`action` failed".
+    fn vega_run(
+        &mut self,
+        action: &'static str,
+        task: impl Future<Output = anyhow::Result<()>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                this.update(cx, |this, cx| this.show_error_toast(action, error, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Commit File…: ticks only the selected files and goes to the message.
+    pub(super) fn vega_commit_file(
+        &mut self,
+        _: &CommitFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.active_repository.clone() else {
+            return;
+        };
+        let selected: Vec<RepoPath> = self
+            .effective_status_entries()
+            .into_iter()
+            .map(|entry| entry.repo_path)
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+        let others: Vec<&GitStatusEntry> = self
+            .change_entries
+            .iter()
+            .filter(|entry| !selected.contains(&entry.repo_path) && entry.staging.has_staged())
+            .collect();
+        // Unticking such a file would lose the choice of its hunks.
+        if let Some(partial) = others
+            .iter()
+            .find(|entry| entry.staging == StageStatus::PartiallyStaged)
+        {
+            let message = format!(
+                "Only a part of {} is staged. Commit or unstage it first.",
+                partial.repo_path.as_unix_str()
+            );
+            self.show_error_toast("commit file", anyhow::anyhow!(message), cx);
+            return;
+        }
+        let others: Vec<RepoPath> = others
+            .into_iter()
+            .map(|entry| entry.repo_path.clone())
+            .collect();
+        let unstage = repository.update(cx, |repo, cx| repo.unstage_entries(others, cx));
+        let stage = repository.update(cx, |repo, cx| repo.stage_entries(selected, cx));
+        self.vega_run(
+            "commit file",
+            async move {
+                unstage.await?;
+                stage.await
+            },
+            cx,
+        );
+        if self.commit_editor_layout.is_collapsed() {
+            self.toggle_commit_editor(&ToggleCommitEditor, window, cx);
+        }
+        self.commit_editor.focus_handle(cx).focus(window, cx);
+    }
+
+    pub(super) fn vega_stash_files(
+        &mut self,
+        _: &StashFiles,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.active_repository.clone() else {
+            return;
+        };
+        let paths: Vec<RepoPath> = self
+            .effective_status_entries()
+            .into_iter()
+            .map(|entry| entry.repo_path)
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let stash = repository.update(cx, |repo, cx| repo.stash_entries(paths, None, cx));
+        self.vega_run("stash files", stash, cx);
+    }
+
+    /// Delete…: moves the selected files to the trash, tracked ones too.
+    pub(super) fn vega_delete_files(
+        &mut self,
+        _: &DeleteFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.active_repository.clone() else {
+            return;
+        };
+        let files: Vec<RepoPath> = self
+            .effective_status_entries()
+            .into_iter()
+            .filter(|entry| !entry.status.is_deleted())
+            .map(|entry| entry.repo_path)
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let mut detail = files
+            .iter()
+            .take(5)
+            .map(|path| path.as_unix_str())
+            .join("\n");
+        if files.len() > 5 {
+            detail.push_str(&format!("\nand {} more…", files.len() - 5));
+        }
+        let question = if files.len() == 1 {
+            "Move this file to the trash?".to_string()
+        } else {
+            format!("Move these {} files to the trash?", files.len())
+        };
+        let answer = prompt(&question, Some(&detail), window, cx);
+        let project = self.project.clone();
+        cx.spawn(async move |this, cx| {
+            match answer.await? {
+                TrashCancel::Trash => {}
+                TrashCancel::Cancel => return anyhow::Ok(()),
+            }
+            let tasks: Vec<_> = project.update(cx, |project, cx| {
+                files
+                    .iter()
+                    .filter_map(|path| {
+                        let path = repository.read(cx).repo_path_to_project_path(path, cx)?;
+                        project.trash_file(path, cx)
+                    })
+                    .collect()
+            });
+            for result in futures::future::join_all(tasks).await {
+                if let Err(error) = result {
+                    this.update(cx, |this, cx| this.show_error_toast("delete", error, cx))?;
+                    break;
+                }
+            }
+            Ok(())
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn vega_selected_paths(&self) -> Vec<String> {
+        self.effective_status_entries()
+            .into_iter()
+            .map(|entry| entry.repo_path.as_unix_str().to_string())
+            .collect()
+    }
+
+    pub(super) fn vega_copy_as_patch(
+        &mut self,
+        _: &CopyAsPatch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = self.vega_selected_paths();
+        let Some(directory) = self.vega_local_directory(cx).filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let patch = commands::make_patch(&directory, &paths).await;
+            this.update(cx, |this, cx| match patch {
+                Ok(patch) => cx.write_to_clipboard(ClipboardItem::new_string(
+                    String::from_utf8_lossy(&patch).into_owned(),
+                )),
+                Err(error) => this.show_error_toast("copy as patch", error, cx),
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    pub(super) fn vega_create_patch(
+        &mut self,
+        _: &CreatePatch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = self.vega_selected_paths();
+        let Some(directory) = self.vega_local_directory(cx).filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        let name = match paths.as_slice() {
+            [path] => path.rsplit('/').next().unwrap_or(path).to_string(),
+            _ => "changes".to_string(),
+        };
+        let target = cx.prompt_for_new_path(&directory, Some(&format!("{name}.patch")));
+        let fs = self.project.read(cx).fs().clone();
+        self.vega_run(
+            "create patch",
+            async move {
+                // Made after the question, so it has what is on disk by then.
+                let Some(target) = target.await?? else {
+                    return Ok(());
+                };
+                let patch = commands::make_patch(&directory, &paths).await?;
+                fs.write(&target, &patch).await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn vega_apply_patch(
+        &mut self,
+        _: &ApplyPatch,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(directory) = self.vega_local_directory(cx) else {
+            return;
+        };
+        let files = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Apply Patch".into()),
+        });
+        self.vega_run(
+            "apply patch",
+            async move {
+                let Some(file) = files.await??.and_then(|files| files.into_iter().next()) else {
+                    return Ok(());
+                };
+                commands::apply_patch(&directory, &file).await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn vega_apply_patch_from_clipboard(
+        &mut self,
+        _: &ApplyPatchFromClipboard,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(directory) = self.vega_local_directory(cx) else {
+            return;
+        };
+        let patch = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.vega_run(
+            "apply patch",
+            async move {
+                anyhow::ensure!(!patch.trim().is_empty(), "The clipboard has no text");
+                commands::apply_patch_text(&directory, &patch).await
+            },
+            cx,
+        );
+    }
+
+    /// Select Opened File: the active editor's file in the list.
+    pub(super) fn vega_select_opened_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self
+            .workspace
+            .upgrade()
+            .and_then(|workspace| workspace.read(cx).active_item(cx)?.project_path(cx));
+        let Some(path) = path else {
+            return;
+        };
+        if !self.collapsed_sections.is_empty() {
+            self.collapsed_sections.clear();
+            self.update_visible_entries(window, cx);
+        }
+        self.clear_marks();
+        self.select_entry_by_path(path, window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn vega_edit_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let initial = self
+            .vega_author
+            .as_ref()
+            .map(|(name, email)| format!("{name} <{email}>"))
+            .unwrap_or_default();
+        let panel = cx.weak_entity();
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.toggle_modal(window, cx, |window, cx| {
+                    NameModal::with_validator(
+                        "Commit Author",
+                        "Name <email>, empty for yourself",
+                        &initial,
+                        |text| {
+                            (!text.is_empty() && parse_author(text).is_none())
+                                .then_some("Write it as Name <name@example.com>.")
+                        },
+                        move |text, _, cx| {
+                            panel
+                                .update(cx, |panel, cx| {
+                                    panel.vega_author = parse_author(&text);
+                                    cx.notify();
+                                })
+                                .ok();
+                        },
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .ok();
+    }
+
+    /// ⚙ in the amend row: PhpStorm's commit options.
+    pub(super) fn vega_show_commit_options(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let directory = self.vega_local_directory(cx);
+        let can_set_author = self.vega_amend_target.is_none();
+        cx.spawn_in(window, async move |this, cx| {
+            let command = match &directory {
+                Some(directory) => commands::before_commit_command(directory).await,
+                None => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                let settings = GitPanelSettings::get_global(cx);
+                let (reformat, analyze) = (
+                    settings.reformat_before_commit,
+                    settings.analyze_before_commit,
+                );
+                let fs = this.project.read(cx).fs().clone();
+                let panel = cx.weak_entity();
+                let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+                    let menu = menu.when(can_set_author, |menu| {
+                        let panel = panel.clone();
+                        menu.entry("Author…", None, move |window, cx| {
+                            panel
+                                .update(cx, |panel, cx| panel.vega_edit_author(window, cx))
+                                .ok();
+                        })
+                        .separator()
+                    });
+                    let reformat_fs = fs.clone();
+                    let menu = menu.header("Before Commit").toggleable_entry(
+                        "Reformat Code",
+                        reformat,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            update_settings_file(reformat_fs.clone(), cx, move |settings, _| {
+                                settings
+                                    .git_panel
+                                    .get_or_insert_default()
+                                    .reformat_before_commit = Some(!reformat);
+                            })
+                        },
+                    );
+                    let menu = menu.toggleable_entry(
+                        "Analyze Code",
+                        analyze,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            update_settings_file(fs.clone(), cx, move |settings, _| {
+                                settings
+                                    .git_panel
+                                    .get_or_insert_default()
+                                    .analyze_before_commit = Some(!analyze);
+                            })
+                        },
+                    );
+                    let Some(directory) = directory else {
+                        return menu;
+                    };
+                    menu.toggleable_entry(
+                        "Run Command or Tests…",
+                        command.is_some(),
+                        IconPosition::End,
+                        None,
+                        move |window, cx| {
+                            panel
+                                .update(cx, |panel, cx| {
+                                    panel.vega_edit_before_commit(
+                                        directory.clone(),
+                                        command.as_deref().unwrap_or_default(),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .ok();
+                        },
+                    )
+                });
+                this.set_context_menu(menu, position, None, window, cx);
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn vega_edit_before_commit(
+        &mut self,
+        directory: PathBuf,
+        initial: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = cx.weak_entity();
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.toggle_modal(window, cx, |window, cx| {
+                    NameModal::with_validator(
+                        "Run Before Each Commit in This Repository",
+                        "Command, such as npm test; empty for none",
+                        initial,
+                        |_| None,
+                        move |command, _, cx| {
+                            panel
+                                .update(cx, |panel, cx| {
+                                    panel.vega_run(
+                                        "save the command",
+                                        async move {
+                                            commands::set_before_commit_command(
+                                                &directory, &command,
+                                            )
+                                            .await
+                                        },
+                                        cx,
+                                    )
+                                })
+                                .ok();
+                        },
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .ok();
+    }
+
+    /// Problems in the message that Git or other tools would trip over.
+    pub(super) fn vega_render_message_warnings(&self, cx: &App) -> Vec<AnyElement> {
+        let message = self.commit_editor.read(cx).text(cx);
+        let max_length = GitPanelSettings::get_global(cx).commit_body_max_length;
+        let mut warnings = Vec::new();
+        if misses_blank_line(&message) {
+            warnings.push("Leave a blank line below the commit message's title.".to_string());
+        }
+        if let Some(line) = long_body_line(&message, max_length) {
+            warnings.push(format!(
+                "Line {line} of the commit message exceeds {max_length} characters."
+            ));
+        }
+        warnings
+            .into_iter()
+            .map(|warning| {
+                h_flex()
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .border_t_1()
+                    .border_color(cx.theme().status().warning_border)
+                    .bg(cx.theme().status().warning_background.opacity(0.5))
+                    .child(
+                        Icon::new(IconName::Warning)
+                            .size(IconSize::XSmall)
+                            .color(Color::Warning),
+                    )
+                    .child(Label::new(warning).size(LabelSize::Small))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// "last commit ▾": the commits that can be amended.
+    pub(super) fn vega_show_amend_targets(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(directory) = self.vega_local_directory(cx) else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let commits = commands::unpushed_commits(&directory).await;
+            this.update_in(cx, |this, window, cx| {
+                let commits = match commits {
+                    Ok(commits) => commits,
+                    Err(error) => return this.show_error_toast("list commits", error, cx),
+                };
+                let head = this.head_commit(cx).map(|commit| commit.sha.to_string());
+                let panel = cx.weak_entity();
+                let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+                    let last = panel.clone();
+                    let mut menu = menu.entry("Last commit", None, move |_, cx| {
+                        last.update(cx, |panel, cx| {
+                            panel.set_amend_pending(false, cx);
+                            panel.toggle_amend_pending(cx);
+                        })
+                        .ok();
+                    });
+                    let older: Vec<UnpushedCommit> = commits
+                        .into_iter()
+                        .filter(|commit| Some(&commit.sha) != head.as_ref())
+                        .collect();
+                    menu = menu.separator().header("Older, Not Pushed Yet");
+                    if older.is_empty() {
+                        return menu.label("None");
+                    }
+                    for commit in older {
+                        let panel = panel.clone();
+                        let label = util::truncate_and_trailoff(commit.subject(), MAX_COMMIT_LABEL);
+                        menu = menu.entry(label, None, move |_, cx| {
+                            panel
+                                .update(cx, |panel, cx| {
+                                    panel.vega_amend_older_commit(commit.clone(), cx)
+                                })
+                                .ok();
+                        });
+                    }
+                    menu
+                });
+                this.set_context_menu(menu, position, None, window, cx);
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn vega_amend_older_commit(&mut self, commit: UnpushedCommit, cx: &mut Context<Self>) {
+        // Keeps the message being written, and brings it back afterwards.
+        self.set_amend_pending(false, cx);
+        self.set_amend_pending(true, cx);
+        self.commit_message_buffer(cx)
+            .update(cx, |buffer, cx| buffer.set_text(&*commit.message, cx));
+        // The author of an older commit stays the same.
+        self.vega_author = None;
+        self.vega_amend_target = Some(commit);
+        cx.notify();
+    }
+
+    /// What comes after a commit: folding it into the older commit it amends,
+    /// and pushing.
+    pub(super) fn vega_after_commit(
+        &mut self,
+        amended: Option<UnpushedCommit>,
+        directory: PathBuf,
+        push: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(commit) = amended else {
+            if push {
+                self.vega_push_new_commit(window, cx);
+            }
+            return;
+        };
+        self.pending_commit = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = commands::squash_into(&directory, &commit.sha).await;
+            this.update_in(cx, |this, window, cx| {
+                this.pending_commit.take();
+                cx.notify();
+                match result {
+                    Ok(()) if push => this.vega_push_new_commit(window, cx),
+                    Ok(()) => {}
+                    Err(error) => this.show_error_toast(
+                        "amend",
+                        error.context(format!(
+                            "The changes conflict with later commits, so “{}” stays as it was. They are in a new “amend!” commit at the top of the branch; Uncommit takes it back",
+                            commit.subject()
+                        )),
+                        cx,
+                    ),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Asks before a push, with the commits it would send. `None` when there
+    /// is nothing to ask.
+    pub(super) fn vega_preview_push(
+        &self,
+        force: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<bool>> {
+        if !GitPanelSettings::get_global(cx).preview_before_push {
+            return None;
+        }
+        let directory = self.vega_local_directory(cx).filter(|path| path.is_dir())?;
+        let branch = self.active_repository.as_ref()?.read(cx).branch.clone()?;
+        let branch = branch.name().to_string();
+        Some(cx.spawn_in(window, async move |_, cx| {
+            let Some(outgoing) = commands::outgoing(&directory).await.log_err() else {
+                return true;
+            };
+            if outgoing.commits.is_empty() {
+                return true;
+            }
+            let (question, detail) = push_question(&branch, &outgoing, force);
+            let answer = cx.update(|window, cx| {
+                window.prompt(
+                    PromptLevel::Info,
+                    &question,
+                    Some(&detail),
+                    &["Push", "Cancel"],
+                    cx,
+                )
+            });
+            match answer {
+                Ok(answer) => answer.await == Ok(0),
+                Err(_) => false,
+            }
+        }))
+    }
+}
+
+/// Characters of a commit's title shown in a menu.
+const MAX_COMMIT_LABEL: usize = 60;
+
+fn push_question(branch: &str, outgoing: &commands::Outgoing, force: bool) -> (String, String) {
+    let count = match outgoing.commits.len() {
+        1 => "1 commit".to_string(),
+        count => format!("{count} commits"),
+    };
+    let target = match &outgoing.upstream {
+        Some(upstream) => format!("to {upstream}"),
+        None => format!("as the new remote branch {branch}"),
+    };
+    let mut lines: Vec<String> = outgoing
+        .commits
+        .iter()
+        .take(PREVIEWED_COMMITS)
+        .cloned()
+        .collect();
+    if outgoing.commits.len() > PREVIEWED_COMMITS {
+        lines.push(format!(
+            "…and {} more",
+            outgoing.commits.len() - PREVIEWED_COMMITS
+        ));
+    }
+    let push = if force { "Force push" } else { "Push" };
+    (format!("{push} {count} {target}?"), lines.join("\n"))
+}
+
+/// Reads `Name <email>`.
+fn parse_author(text: &str) -> Option<(SharedString, SharedString)> {
+    let (name, email) = text.trim().strip_suffix('>')?.split_once('<')?;
+    let (name, email) = (name.trim(), email.trim());
+    let plain = |text: &str| !text.is_empty() && !text.contains(['<', '>', '\n']);
+    (plain(name) && plain(email) && email.contains('@'))
+        .then(|| (name.to_string().into(), email.to_string().into()))
+}
+
+/// The message has text right below its title, which Git then reads as a part
+/// of the title.
+pub(super) fn misses_blank_line(message: &str) -> bool {
+    let mut lines = message.lines().filter(|line| !line.starts_with('#'));
+    let title = lines.next().unwrap_or_default();
+    let second = lines.next().unwrap_or_default();
+    !title.trim().is_empty() && !second.trim().is_empty()
+}
+
+/// The first line below the title that is too long, counted from 1.
+fn long_body_line(message: &str, max_length: usize) -> Option<usize> {
+    let too_long = |line: &str| {
+        // Links can't be wrapped.
+        !line.starts_with('#')
+            && !line.contains("://")
+            && commit_title_exceeds_limit(line, max_length)
+    };
+    let index = message.lines().skip(1).position(too_long)?;
+    Some(index + 2)
+}
+
+/// Stage Selected Lines, from the active editor.
+pub(super) fn stage_selected_lines(
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(editor) = workspace.active_item_as::<Editor>(cx) else {
+        return;
+    };
+    let project = workspace.project().clone();
+    let rows: Vec<std::ops::Range<u32>> = editor.update(cx, |editor, cx| {
+        let snapshot = editor.display_snapshot(cx);
+        editor
+            .selections
+            .all::<language::Point>(&snapshot)
+            .into_iter()
+            .map(|selection| {
+                // A selection that ends at the start of a line leaves it out.
+                let ends_before = selection.end.column == 0 && !selection.is_empty();
+                selection.start.row..selection.end.row + u32::from(!ends_before)
+            })
+            .collect()
+    });
+    let Some(buffer) = editor.read(cx).buffer().read(cx).as_singleton() else {
+        return;
+    };
+    let target = project.read(cx).is_local().then(|| {
+        let path = buffer.read(cx).project_path(cx)?;
+        let (repository, path) = project
+            .read(cx)
+            .git_store()
+            .read(cx)
+            .repository_and_path_for_project_path(&path, cx)?;
+        let directory = repository.read(cx).work_directory_abs_path.to_path_buf();
+        Some((directory, path.as_unix_str().to_string()))
+    });
+    let workspace_handle = cx.entity();
+    let Some((directory, path)) = target.flatten() else {
+        show_error_toast(
+            workspace_handle,
+            "stage lines",
+            anyhow::anyhow!("The file isn't in a local Git repository"),
+            cx,
+        );
+        return;
+    };
+    let save = buffer
+        .read(cx)
+        .is_dirty()
+        .then(|| project.update(cx, |project, cx| project.save_buffer(buffer.clone(), cx)));
+    cx.spawn_in(window, async move |_, cx| {
+        let result = async {
+            if let Some(save) = save {
+                save.await?;
+            }
+            for rows in rows {
+                commands::stage_lines(&directory, &path, rows).await?;
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            cx.update(|_, cx| show_error_toast(workspace_handle, "stage lines", error, cx))
+                .ok();
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authors_need_a_name_and_an_email() {
+        let author = parse_author(" Ada Lovelace <ada@example.com> ").unwrap();
+        assert_eq!(author, ("Ada Lovelace".into(), "ada@example.com".into()));
+        for wrong in [
+            "",
+            "Ada",
+            "ada@example.com",
+            "<ada@example.com>",
+            "Ada <>",
+            "A <b> <c@d>",
+        ] {
+            assert_eq!(parse_author(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_title_needs_a_blank_line_below_it() {
+        assert!(misses_blank_line("Title\nbody"));
+        assert!(!misses_blank_line("Title\n\nbody"));
+        assert!(!misses_blank_line("Title\n# comment\n\nbody"));
+        assert!(!misses_blank_line("Title"));
+        assert!(!misses_blank_line(""));
+    }
+
+    #[test]
+    fn long_lines_below_the_title_are_found() {
+        assert_eq!(long_body_line("A long title\n\nok\ntoo long", 5), Some(4));
+        assert_eq!(
+            long_body_line("A long title\n\nhttps://example.com", 5),
+            None
+        );
+        assert_eq!(long_body_line("A long title\n\ntoo long", 0), None);
+    }
+
+    #[test]
+    fn the_push_question_lists_the_commits() {
+        let outgoing = |upstream: Option<&str>, count: usize| commands::Outgoing {
+            upstream: upstream.map(str::to_string),
+            commits: vec!["abc Fix".to_string(); count],
+        };
+        let (question, detail) = push_question("main", &outgoing(Some("origin/main"), 1), false);
+        assert_eq!(question, "Push 1 commit to origin/main?");
+        assert_eq!(detail, "abc Fix");
+        let (question, detail) = push_question("topic", &outgoing(None, 12), false);
+        assert_eq!(question, "Push 12 commits as the new remote branch topic?");
+        assert!(detail.ends_with("…and 2 more"));
+    }
+}

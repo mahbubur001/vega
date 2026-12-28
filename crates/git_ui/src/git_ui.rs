@@ -62,9 +62,11 @@ pub mod staged_diff;
 pub mod stash_picker;
 pub mod text_diff_view;
 pub mod unstaged_diff;
+mod vega_code_checks;
 pub mod vega_commit_check;
 mod vega_commit_warnings;
 pub mod vega_compare;
+mod vega_git_commands;
 
 pub use blame_ui::GitBlameStatus;
 pub use conflict_view::MergeConflictIndicator;
@@ -74,6 +76,7 @@ pub fn init(cx: &mut App) {
     commit_view::init(cx);
     git_graph::init(cx);
     vega_commit_warnings::init(cx);
+    vega_code_checks::init(cx);
 
     git_ui_core::set_branch_picker_builder(
         |workspace, repository, window, cx| {

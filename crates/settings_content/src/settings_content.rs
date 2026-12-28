@@ -1031,6 +1031,26 @@ pub struct GitPanelSettingsContent {
     ///
     /// Default: true
     pub warn_detached_head: Option<bool>,
+
+    /// VEGA: Reformat the files to commit, as Format Buffer does.
+    ///
+    /// Default: false
+    pub reformat_before_commit: Option<bool>,
+
+    /// VEGA: Ask before committing files in which the language servers see errors.
+    ///
+    /// Default: false
+    pub analyze_before_commit: Option<bool>,
+
+    /// VEGA: Show the commits and ask before a push.
+    ///
+    /// Default: true
+    pub preview_before_push: Option<bool>,
+
+    /// VEGA: Warn when a line below the commit message's title is longer. 0 turns it off.
+    ///
+    /// Default: 0
+    pub commit_body_max_length: Option<usize>,
 }
 
 #[with_fallible_options]

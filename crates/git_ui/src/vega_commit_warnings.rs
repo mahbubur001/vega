@@ -84,7 +84,7 @@ pub(crate) fn init(cx: &mut App) {
     );
 }
 
-async fn confirm(message: &str, detail: &str, cx: &mut AsyncWindowContext) -> bool {
+pub(crate) async fn confirm(message: &str, detail: &str, cx: &mut AsyncWindowContext) -> bool {
     let answer = cx.update(|window, cx| {
         window.prompt(
             PromptLevel::Warning,
@@ -100,7 +100,7 @@ async fn confirm(message: &str, detail: &str, cx: &mut AsyncWindowContext) -> bo
     }
 }
 
-fn list(files: &[String]) -> String {
+pub(crate) fn list(files: &[String]) -> String {
     let mut lines: Vec<String> = files.iter().take(LISTED_FILES).cloned().collect();
     if files.len() > LISTED_FILES {
         lines.push(format!("…and {} more", files.len() - LISTED_FILES));
@@ -149,7 +149,7 @@ async fn detached_warning(directory: &Path) -> Option<(&'static str, &'static st
 }
 
 /// The files the commit adds or changes, relative to the repository.
-async fn committed_files(directory: &Path, staged_only: bool) -> Vec<String> {
+pub(crate) async fn committed_files(directory: &Path, staged_only: bool) -> Vec<String> {
     let source = if staged_only { "--cached" } else { "HEAD" };
     let args = ["diff", "--name-only", "-z", "--diff-filter=d", source];
     git(directory, &args)

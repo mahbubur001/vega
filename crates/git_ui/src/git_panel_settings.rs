@@ -38,6 +38,10 @@ pub struct GitPanelSettings {
     pub warn_crlf: bool,
     pub warn_large_files: bool,
     pub warn_detached_head: bool,
+    pub reformat_before_commit: bool,
+    pub analyze_before_commit: bool,
+    pub preview_before_push: bool,
+    pub commit_body_max_length: usize,
 }
 
 #[derive(Default)]
@@ -92,6 +96,10 @@ impl Settings for GitPanelSettings {
             warn_crlf: git_panel.warn_crlf.unwrap(),
             warn_large_files: git_panel.warn_large_files.unwrap(),
             warn_detached_head: git_panel.warn_detached_head.unwrap(),
+            reformat_before_commit: git_panel.reformat_before_commit.unwrap(),
+            analyze_before_commit: git_panel.analyze_before_commit.unwrap(),
+            preview_before_push: git_panel.preview_before_push.unwrap(),
+            commit_body_max_length: git_panel.commit_body_max_length.unwrap(),
         }
     }
 }

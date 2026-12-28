@@ -7516,6 +7516,7 @@ dependencies = [
  "unindent",
  "url",
  "util",
+ "vega_dialog",
  "watch",
  "workspace",
  "zed_actions",

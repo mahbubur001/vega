@@ -1222,6 +1222,14 @@
     "warn_large_files": true,
     // Ask before committing in detached HEAD or during a rebase.
     "warn_detached_head": true,
+    // Reformat the files to commit, as Format Buffer does.
+    "reformat_before_commit": false,
+    // Ask before committing files in which the language servers see errors.
+    "analyze_before_commit": false,
+    // Show the commits and ask before a push.
+    "preview_before_push": true,
+    // Warn when a line below the commit message's title is longer. 0 turns it off.
+    "commit_body_max_length": 0,
     // Default action when clicking a changed file in the Git panel.
     //
     // Choices: project_diff, file_diff, view_file
