@@ -77,8 +77,8 @@ _Last updated: 2026-12-28, third session (PhpStorm's Commit window, see "Commit 
 
 **Scratch autosave moved the cursor (2026-12-08, fixed):** typing in a scratch file put the cursor on a new line, because the save-as-you-type autosave formatted the file and added the final newline under the cursor. `Pane::autosave_item` (`crates/workspace/src/pane.rs`) now decides `format` from `effective_autosave`, so scratch files are treated like "autosave after delay" and are not formatted while typing; Cmd-S still formats. No automated test; owner to confirm.
 
-**Commit window like PhpStorm (2026-12-28):** the owner asked for all of PhpStorm's Commit window. Compared and built in three batches; table, limits and files in `vega/COMMIT_AUDIT.md`. Covered by tests only, **nothing was seen in the app**. To check, in a throw-away repository:
-- [ ] Toolbar under the changes header: Rollback, Show Diff, Stash, Select Opened File, Expand All, Collapse All; does it fit a narrow panel?
+**Commit window like PhpStorm (2026-12-28):** the owner asked for all of PhpStorm's Commit window. Compared and built in three batches; table, limits and files in `vega/COMMIT_AUDIT.md`. Covered by tests. Seen on screen: the window with its toolbar, amend row and buttons, at 260, 360 and 420 px (the buttons wrap when narrow). **Nothing was clicked.** To check, in a throw-away repository:
+- [ ] Toolbar under the changes header: Rollback, Show Diff, Stash, Select Opened File, Expand All, Collapse All.
 - [ ] Row above the message: Amend checkbox, its arrow (older commits), clock (message history), ⚙ (Author, Reformat, Analyze, Run Command or Tests).
 - [ ] Commit and Push (⌥⌘K), and the question with the list of commits before every push (turn off: Settings › Git Panel › Preview Before Push).
 - [ ] Amend an older commit that isn't pushed yet.

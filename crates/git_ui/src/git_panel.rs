@@ -7786,6 +7786,9 @@ impl GitPanel {
                             .when(editor_is_long, |el| {
                                 el.border_color(cx.theme().colors().border_variant)
                             })
+                            // VEGA: Commit and Push doesn't fit beside the rest in a narrow panel.
+                            .flex_wrap()
+                            .gap_y_1()
                             .justify_between()
                             .child(
                                 h_flex()
@@ -7795,6 +7798,7 @@ impl GitPanel {
                             )
                             .child(
                                 h_flex()
+                                    .ml_auto()
                                     .gap_0p5()
                                     .children(enable_coauthors)
                                     .child(self.render_commit_button(cx))

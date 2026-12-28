@@ -83,7 +83,7 @@ changelists off.
 ## Status
 
 All three batches were built 2026-12-28. They are covered by tests, most of them against real Git;
-nothing was looked at in the running app. Everything that runs Git directly (patches, single lines,
+in the running app the window was looked at, but nothing was clicked. Everything that runs Git directly (patches, single lines,
 older commits, push preview, history, ⚙ command) works in local projects only.
 
 Code in `crates/git_ui/src/`: `git_panel/vega_commit_window.rs`, `git_panel/vega_commit_actions.rs`,
