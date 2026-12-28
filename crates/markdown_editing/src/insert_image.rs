@@ -114,7 +114,7 @@ fn size_problem(size: &str) -> Option<&'static str> {
 }
 
 /// How a file in `directory` refers to `path`, both absolute.
-fn path_from(directory: Option<&Path>, path: &Path) -> String {
+pub(crate) fn path_from(directory: Option<&Path>, path: &Path) -> String {
     let unix = |path: &Path| path.to_string_lossy().replace('\\', "/");
     match directory {
         Some(directory) => relative(
@@ -126,7 +126,7 @@ fn path_from(directory: Option<&Path>, path: &Path) -> String {
 }
 
 /// The folder of the edited file, on the machine the project is on.
-fn directory(editor: &Editor, cx: &App) -> Option<PathBuf> {
+pub(crate) fn directory(editor: &Editor, cx: &App) -> Option<PathBuf> {
     let buffer = editor.buffer().read(cx).as_singleton()?;
     let file = project::File::from_dyn(buffer.read(cx).file())?;
     let path = file.worktree.read(cx).absolutize(&file.path);

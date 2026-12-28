@@ -1586,6 +1586,16 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: true
     pub align_tables_while_typing: Option<bool>,
+    /// VEGA: whether shell blocks of the preview have a button that runs their
+    /// commands in the terminal.
+    ///
+    /// Default: true
+    pub run_shell_blocks: Option<bool>,
+    /// VEGA: a CSS file that replaces the style of files exported to HTML and
+    /// PDF.
+    ///
+    /// Default: null
+    pub export_css: Option<String>,
     /// Whether to limit the width of the rendered markdown content. When
     /// enabled, content is constrained to `max_width` and centered
     /// horizontally within the preview pane, for optimal readability.

@@ -954,6 +954,22 @@ pub enum CodeBlockKind {
     FencedSrc(PathWithRange),
 }
 
+impl CodeBlockKind {
+    /// VEGA: whether the block is marked as commands for a shell.
+    pub(crate) fn is_shell(&self) -> bool {
+        let CodeBlockKind::FencedLang(language) = self else {
+            return false;
+        };
+        let name = language
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+            .next()
+            .unwrap_or_default();
+        ["sh", "bash", "zsh", "shell", "shellscript", "fish"]
+            .iter()
+            .any(|shell| shell.eq_ignore_ascii_case(name))
+    }
+}
+
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct CodeBlockMetadata {
     pub content_range: Range<usize>,

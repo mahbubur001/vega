@@ -9,6 +9,8 @@ pub struct MarkdownPreviewSettings {
     /// The maximum width of the rendered markdown content, or `None` to render
     /// content edge to edge.
     pub max_width: Option<Pixels>,
+    /// VEGA: whether shell blocks have a button that runs them.
+    pub run_shell_blocks: bool,
 }
 
 impl Settings for MarkdownPreviewSettings {
@@ -22,6 +24,7 @@ impl Settings for MarkdownPreviewSettings {
         Self {
             open_markdown_files_in_preview: content.open_markdown_files_in_preview.unwrap_or(false),
             max_width,
+            run_shell_blocks: content.run_shell_blocks.unwrap_or(true),
         }
     }
 }

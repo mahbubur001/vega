@@ -1,32 +1,124 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use collections::HashMap;
-use gpui::AsyncApp;
-use language::{LanguageServerName, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
+use gpui::{App, AsyncApp, Entity, Task};
+use language::{
+    Anchor, Buffer, BufferSnapshot, ContextLocation, ContextProvider, LanguageServerName,
+    LanguageToolchainStore, LspAdapter, LspAdapterDelegate, LspInstaller, Point, ToOffset as _,
+    Toolchain,
+};
 use lsp::{LanguageServerBinary, Uri};
 use managed_resources::ManagedResourceStore;
 use node_runtime::VersionStrategy;
-use project::{ContextProviderWithTasks, lsp_store::language_server_settings};
+use project::lsp_store::language_server_settings;
 use semver::Version;
 use serde_json::Value;
-use std::{future::Future, path::PathBuf, sync::Arc, vec};
-use task::{TaskTemplate, TaskTemplates, VariableName};
+use std::{borrow::Cow, future::Future, path::PathBuf, sync::Arc, vec};
+use task::{TaskTemplate, TaskTemplates, TaskVariables, VariableName};
 use util::{ResultExt, maybe};
 
-pub(super) fn bash_task_context() -> ContextProviderWithTasks {
-    ContextProviderWithTasks::new(TaskTemplates(vec![
-        TaskTemplate {
-            label: "execute selection".to_owned(),
-            command: VariableName::SelectedText.template_value(),
-            ..TaskTemplate::default()
-        },
-        TaskTemplate {
-            label: format!("run '{}'", VariableName::File.template_value()),
-            command: VariableName::File.template_value(),
-            tags: vec!["bash-script".to_owned()],
-            ..TaskTemplate::default()
-        },
-    ]))
+/// VEGA: the commands of the shell block of a Markdown file, and the first of
+/// them, which names the task.
+const SCRIPT: VariableName = VariableName::Custom(Cow::Borrowed("script"));
+const SCRIPT_START: VariableName = VariableName::Custom(Cow::Borrowed("script_start"));
+
+pub(super) struct BashContextProvider;
+
+impl ContextProvider for BashContextProvider {
+    fn associated_tasks(
+        &self,
+        buffer: Option<Entity<Buffer>>,
+        cx: &App,
+    ) -> Task<Option<TaskTemplates>> {
+        let is_embedded = buffer
+            .and_then(|buffer| Some(buffer.read(cx).language()?.name()))
+            .is_some_and(|language| language == "Markdown");
+        // The file around a block of commands isn't a script.
+        let run = if is_embedded {
+            TaskTemplate {
+                label: format!("run '{}'", SCRIPT_START.template_value()),
+                command: SCRIPT.template_value(),
+                tags: vec!["bash-script".to_owned()],
+                ..TaskTemplate::default()
+            }
+        } else {
+            TaskTemplate {
+                label: format!("run '{}'", VariableName::File.template_value()),
+                command: VariableName::File.template_value(),
+                tags: vec!["bash-script".to_owned()],
+                ..TaskTemplate::default()
+            }
+        };
+        Task::ready(Some(TaskTemplates(vec![
+            TaskTemplate {
+                label: "execute selection".to_owned(),
+                command: VariableName::SelectedText.template_value(),
+                ..TaskTemplate::default()
+            },
+            run,
+        ])))
+    }
+}
+
+/// VEGA: gives the tasks of a Markdown file the shell block they are run from.
+pub(super) struct MarkdownContextProvider;
+
+impl ContextProvider for MarkdownContextProvider {
+    fn build_context(
+        &self,
+        _: &TaskVariables,
+        location: ContextLocation<'_>,
+        _: Option<HashMap<String, String>>,
+        _: Arc<dyn LanguageToolchainStore>,
+        cx: &mut App,
+    ) -> Task<Result<TaskVariables>> {
+        let snapshot = location.file_location.buffer.read(cx).snapshot();
+        let position = location.file_location.range.start;
+        let mut variables = TaskVariables::default();
+        if let Some(script) = shell_block(&snapshot, position) {
+            let start = script
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .unwrap_or_default()
+                .to_string();
+            variables.insert(SCRIPT_START, start);
+            variables.insert(SCRIPT, script);
+        }
+        Task::ready(Ok(variables))
+    }
+}
+
+fn shell_block(snapshot: &BufferSnapshot, position: Anchor) -> Option<String> {
+    let offset = position.to_offset(snapshot);
+    let layer = snapshot
+        .syntax_layers_for_range(offset..offset, false)
+        .find(|layer| layer.language.name() == "Shell Script")?;
+    let block = layer.node().byte_range();
+    let line_start = Point::new(snapshot.offset_to_point(block.start).row, 0);
+    // In a quote every line starts with its marks, which aren't commands.
+    let quotes = snapshot
+        .text_for_range(line_start.to_offset(snapshot)..block.start)
+        .collect::<String>()
+        .matches('>')
+        .count();
+    let text: String = snapshot.text_for_range(block).collect();
+    let script = text
+        .lines()
+        .enumerate()
+        .map(|(index, line)| {
+            if index == 0 || quotes == 0 {
+                return line;
+            }
+            let content = (0..quotes).fold(line, |line, _| {
+                line.trim_start().strip_prefix('>').unwrap_or(line)
+            });
+            content.strip_prefix(' ').unwrap_or(content)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let script = script.trim();
+    (!script.is_empty()).then(|| script.to_string())
 }
 
 pub struct BashLspAdapter {
@@ -202,11 +294,39 @@ impl LspAdapter for BashLspAdapter {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, BorrowAppContext, Context, TestAppContext};
-    use language::{AutoindentMode, Buffer};
+    use language::{AutoindentMode, Buffer, LanguageRegistry};
     use settings::SettingsStore;
-    use std::num::NonZeroU32;
+    use std::{num::NonZeroU32, sync::Arc};
+
+    use super::shell_block;
     use unindent::Unindent;
     use util::test::marked_text_offsets;
+
+    #[gpui::test]
+    fn test_shell_blocks_of_markdown(cx: &mut TestAppContext) {
+        let registry = Arc::new(LanguageRegistry::test(cx.executor()));
+        registry.add(crate::language("bash", tree_sitter_bash::LANGUAGE.into()));
+        let markdown = crate::language("markdown", tree_sitter_md::LANGUAGE.into());
+        registry.add(markdown.clone());
+        let text = "a\n```sh\n# note\nls -l\ncd x\n```\n> ```bash\n> pwd\n> ls > a\n>\n> ```\n";
+        let buffer = cx.new(|cx| {
+            let mut buffer = Buffer::local(text, cx);
+            buffer.set_language_registry(registry);
+            buffer.set_language(Some(markdown), cx);
+            buffer
+        });
+        cx.run_until_parked();
+        buffer.read_with(cx, |buffer, _| {
+            let snapshot = buffer.snapshot();
+            let block_at = |found: &str| {
+                let offset = text.find(found).unwrap();
+                shell_block(&snapshot, snapshot.anchor_after(offset))
+            };
+            assert_eq!(block_at("ls -l").as_deref(), Some("# note\nls -l\ncd x"));
+            assert_eq!(block_at("pwd").as_deref(), Some("pwd\nls > a"));
+            assert_eq!(block_at("a\n"), None);
+        });
+    }
 
     #[gpui::test]
     async fn test_bash_autoindent(cx: &mut TestAppContext) {

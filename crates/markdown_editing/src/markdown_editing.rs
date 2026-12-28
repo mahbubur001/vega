@@ -1,6 +1,7 @@
 //! VEGA: editing commands for Markdown source: format toggles, links, pasting
 //! a URL over a selection, and moving through table cells.
 
+mod export;
 mod folding;
 mod formatting_strip;
 mod insert_image;
@@ -26,12 +27,14 @@ use text_edits::{CellDirection, InlineStyle, Replacement};
 
 pub use formatting_strip::MarkdownFormattingToolbar;
 
-#[derive(Clone, Copy, Debug, RegisterSetting)]
+#[derive(Clone, Debug, RegisterSetting)]
 pub(crate) struct MarkdownEditingSettings {
     pub formatting_toolbar: bool,
     pub show_problems: bool,
     pub update_links: bool,
     pub align_tables: bool,
+    /// Replaces the style of exported pages.
+    pub export_css: Option<String>,
 }
 
 impl Settings for MarkdownEditingSettings {
@@ -42,6 +45,7 @@ impl Settings for MarkdownEditingSettings {
             show_problems: content.show_problems.unwrap_or(true),
             update_links: content.update_links_on_move.unwrap_or(true),
             align_tables: content.align_tables_while_typing.unwrap_or(true),
+            export_css: content.export_css.filter(|path| !path.trim().is_empty()),
         }
     }
 }
@@ -115,6 +119,12 @@ actions!(
         InsertMenu,
         /// Inserts an image: asks for its file, size, alternate text and title.
         InsertImage,
+        /// Exports the file to an HTML page.
+        ExportToHtml,
+        /// Exports the file to a PDF. Needs Chrome, Chromium, Edge or Brave.
+        ExportToPdf,
+        /// Exports the file to a Word document. Needs Pandoc.
+        ExportToWord,
     ]
 );
 
@@ -236,6 +246,15 @@ pub fn init(cx: &mut App) {
         register::<GenerateTableOfContents>(editor, &handle, generate_table_of_contents);
         register::<Backspace>(editor, &handle, smart_backspace);
         register::<InsertMenu>(editor, &handle, show_insert_menu);
+        register::<ExportToHtml>(editor, &handle, |editor, window, cx| {
+            export::export(editor, export::Format::Html, window, cx)
+        });
+        register::<ExportToPdf>(editor, &handle, |editor, window, cx| {
+            export::export(editor, export::Format::Pdf, window, cx)
+        });
+        register::<ExportToWord>(editor, &handle, |editor, window, cx| {
+            export::export(editor, export::Format::Word, window, cx)
+        });
         register::<InsertImage>(editor, &handle, insert_image::insert_image);
         {
             let handle = handle.clone();

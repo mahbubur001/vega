@@ -2,7 +2,7 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-28, end of day (Markdown: link completion, warnings, rename header, links follow moved files). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-28, second session (Markdown: the rest of the PhpStorm list, see "Markdown, rest of the list"). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
 
 ## How the owner wants to work
 
@@ -35,7 +35,17 @@ _Last updated: 2026-12-28, end of day (Markdown: link completion, warnings, rena
 - Gradient fixed: PhpStorm's fixed toolbar tints are as dark as the Gruvbox bar, so they couldn't be seen; the tint is now the avatar colour at 40% (22% on light themes). It is drawn by `PlatformTitleBar::set_backdrop`, from the window's left edge, under the traffic lights (the bar clips its children, so a child can't reach there).
 - Popup fixed: the current window's projects were missing from "Open Projects" (a window can't be read through its handle while it is being updated; it now goes through `window.root()`).
 - Seen on screen: gradient, Project popup with both sections, branch button and its popup, Version Control button and its menu. **Not seen yet:** the right-click menu (Change Project Color, custom icon, Show Project Gradient) and a side-by-side with PhpStorm.
-- `cargo test -p vega_project_popup` doesn't compile: `recent_projects` doesn't handle `RemoteConnectionOptions::Mock`, which its test features switch on.
+
+**Markdown, rest of the list (2026-12-28, later):** all covered by tests, none seen in the app.
+- **Insert Image (#11):** ⌘U opens a dialog: path, width, height, alternate text, title, Convert to HTML (always on when there is a size). Files dropped on the text become links, images become images; near an edge or on the tabs a drop opens the file as before. Code: `insert_image.rs`; seams in `crates/editor`: `Editor::set_drop_handler`, `Item::handle_drop`.
+- **Quick fixes (#10, #4):** on the light bulb: spaces to `%20`, list numbers, `\|` in code, table side borders, and the new "Outdated table of contents" warning. Code: `text_inspections.rs`, `inspections::QuickFixes`; seam `Editor::add_code_action_provider`.
+- **Tables (#8, #3):** a table that is lined up stays so while typing (other tables are left alone, columns don't shrink, one undo takes back both). ⌘N › Table is a size grid.
+- **Lists (#6):** Tab right after a marker nests the item with everything in it under the item above, ⇧Tab moves it out; numbers follow.
+- **Reference labels (#9):** completed inside `[text][…]`.
+- **Shell blocks (#14):** Run button on `sh`, `bash`, `zsh`, `shell` and `fish` blocks of the preview, after the folder is trusted. Fixed: the editor's Run arrow next to a shell block ran the Markdown file itself as a command; it now runs the block (`crates/languages/src/bash.rs`).
+- **Export (#16):** strip button and `markdown_editing::ExportToHtml`, `ExportToPdf` (Chrome, Chromium, Edge or Brave), `ExportToWord` (Pandoc). Code: `export.rs`, `export.css`. Test with the real programs: `cargo test -p markdown_editing -- --ignored`.
+- **Settings › Markdown (#20):** own page. New: `show_problems`, `update_links_on_move`, `align_tables_while_typing`, `run_shell_blocks`, `export_css`, all under `markdown_preview`.
+- Reformat (#17) was there already: Format (⌥⌘L in the JetBrains keymap) uses Prettier.
 
 **Markdown formatting strip (2026-12-27):** above every editable Markdown editor: Header Style (Normal, Title, Subtitle, Heading 3–6), Bold, Italic, Strikethrough, Code, Create/Remove Link, Create Or Change List (Unordered, Ordered, Checkmark). Buttons light up for what the cursor or selection already is. New actions `markdown_editing::RemoveLink`, `ToggleUnorderedList`, `ToggleOrderedList`, `ToggleCheckmarkList` (no default keys). Setting `markdown_preview.formatting_toolbar` (default true, also in the Settings window). Code: `crates/markdown_editing/src/formatting_strip.rs` (UI) and `line_edits.rs` (text edits). With only a cursor the whole list at that level changes; nested lines stay nested. Header style, lists, Link and the menus were seen working on screen; the other buttons call the commands that were already there.
 - **Table editing (P2 #8), same day:** a Table button appears at the end of the strip when the cursor is in a table: insert/move/remove rows and columns, column alignment, Reformat Table. 14 `markdown_editing::…Table…` actions, no default keys. Every command rewrites the table with its columns lined up. Code: `table_edits.rs`. Not built: keeping a table lined up while typing, selecting a row or column, moving rows by dragging.
@@ -177,17 +187,18 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 **Start here next session (list made 2026-12-28).** Everything is committed and pushed to `vega`; nothing is half done. On another computer, first do "Setting up a new computer" at the top.
 
-Remaining work, in this order (Markdown details: `MARKDOWN_AUDIT.md`, code: `crates/markdown_editing`):
-
-1. [ ] Insert Image dialog, ⌘U (#11): path, width, height, alt text, title, "convert to HTML". Today ⌘U only picks a file and links it.
-2. [ ] Drag files and images into a Markdown editor to insert links (#11).
-3. [ ] One-click fixes for the warnings (#10): `%20` for spaces, the right list number, `\|` in code, side borders. Code: `text_inspections.rs`, `inspections.rs`.
-4. [ ] Settings page for Markdown with PhpStorm's labels (#20). Could hold switches for the warnings and for updating links on rename; neither can be turned off now.
-5. [ ] Run icons for shell commands in the preview (#14); also check what the editor's Run arrow next to a shell fence runs.
-6. [ ] Smaller leftovers: line up a table while typing (#8), complete reference labels `[text][label]` (#9), Tab nests a whole list item (#6), "outdated table of contents" warning (#4), table size grid in ⌘N (#3).
-7. [ ] Later (P3): math, export to HTML/PDF/Word, reformat, preview font size and custom CSS, PlantUML (#15 to #19).
+The Markdown list of 2026-12-28 is built (details: "Markdown, rest of the list" above). What is left of it:
+1. [ ] Math `$…$` in the preview (#15): wait for upstream, as decided earlier (M6).
+2. [ ] PlantUML (#19): needs Java and plantuml.jar, or a server that is sent the diagrams. Owner's decision.
+3. [ ] Custom CSS for the preview (#18): not possible, the preview isn't a web page. The CSS setting applies to exports.
+4. [ ] Smaller: Import Word, definition lists, Convert to Reference Link, preview below the editor (#16, #18, #19).
 
 Built but never tried in the app by the agent (tests only):
+- [ ] ⌘U dialog (Tab between the fields, Browse…, a size turns on HTML); dropping an image from the project panel and from Finder on the text; dropping on the tabs or near an edge still opens the file.
+- [ ] Light bulb (⌥Enter) on a Markdown warning; the "Outdated table of contents" warning and its fix.
+- [ ] Typing and Backspace in a lined up table, also with a Bengali input method; Tab and ⇧Tab right after a list marker; ⌘N › Table size grid; `[text][` completion.
+- [ ] Settings › Markdown page; Run button on a shell block in the preview; the Run arrow next to a shell block in the editor.
+- [ ] Export button in the strip: HTML, PDF, Word.
 - [ ] ⌘-click on a header link (Go to Definition was tried and works).
 - [ ] Moving a Markdown file to another folder by dragging, renaming a folder, undoing a move: the links should follow.
 - [ ] Increase/Decrease Header Level, inserting a table from ⌘N, inserting an image with ⌘U, updating an existing table of contents, and the table commands other than "move column right" and "insert row below".
@@ -197,7 +208,7 @@ Owner checks:
 - [ ] The 2026-12-10 list just below (Remote Host paste, Mappings folder picker, menu icons, Sync re-compare).
 - [ ] Decide on ⌘B in `.md` files (Bold for now); more under "Waiting on the owner's decision".
 
-Known problems: `cargo test -p vega_project_popup` doesn't compile (`recent_projects` doesn't handle `RemoteConnectionOptions::Mock`). Toggle comment (#13) is skipped on purpose, see the audit.
+Known problems: Toggle comment (#13) is skipped on purpose, see the audit.
 
 **Start here next session (2026-12-10 work, all built and tested, none seen by the agent in the app):** the owner checks in VEGA Dev (`script/vega-dev-app --build /tmp/vega-merge-test`, the test project with the RadiusTheme.net FTP server):
 1. Remote Host ⇄ project paste, both ways: a file, the `api` folder, Cut; the progress card (Cancel, Retry Failed), the row spinner/count, the status bar count.
@@ -205,7 +216,7 @@ Known problems: `cargo test -p vega_project_popup` doesn't compile (`recent_proj
 3. Right-click menus: icons on the left in one column, a few colored; Deployment submenu icons.
 4. Sync tab re-compares after Apply/OK in the Servers dialog (mapping now `/domains/radiustheme.net/public_html/test-md`).
 5. Remote Host opens at the root path, and the mapped folder is bold green with the "↔ vega-merge-test" tag.
-Known gaps: Retry in the Transfers panel does not work for paste tasks (it retries as a mapped download/upload); use the card's Retry Failed. `VEGA Preview.app` in /Applications is older than all of this; `script/vega-release-app --install` rebuilds it (full build, `target/release` was deleted).
+Fixed 2026-12-28: Retry in the Transfers panel puts pasted files where they were pasted, and a retried task leaves the failed list. Known gap: `VEGA Preview.app` in /Applications is older than all of this; `script/vega-release-app --install` rebuilds it (full build, `target/release` was deleted).
 
 **Before 2026-12-10:** the owner tries `/Applications/VEGA Preview.app` (see "Local beta" above). Then the owner's checks of 2026-12-08 (PhpStorm shortcuts, Claude Code Accept, cursor on save, Scratches section, language picker, terminal icons).
 

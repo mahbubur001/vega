@@ -73,6 +73,7 @@ type CheckboxToggleCallback = Rc<dyn Fn(Range<usize>, bool, &mut Window, &mut Ap
 /// Invoked when a mermaid diagram's zoom level changes (via scroll gesture or
 /// the reset button), so a scroll container can keep the diagram anchored.
 pub type MermaidZoomCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+type RunShellBlockCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, Default)]
 pub struct BlockQuoteKindColors {
@@ -1917,6 +1918,7 @@ pub struct MarkdownElement {
     on_source_click: Option<SourceClickCallback>,
     on_checkbox_toggle: Option<CheckboxToggleCallback>,
     on_mermaid_zoom: Option<MermaidZoomCallback>,
+    on_run_shell_block: Option<RunShellBlockCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
     show_root_block_markers: bool,
     autoscroll: AutoscrollBehavior,
@@ -1945,6 +1947,7 @@ impl MarkdownElement {
             on_source_click: None,
             on_checkbox_toggle: None,
             on_mermaid_zoom: None,
+            on_run_shell_block: None,
             image_resolver: None,
             show_root_block_markers: false,
             autoscroll: AutoscrollBehavior::Propagate,
@@ -2038,6 +2041,16 @@ impl MarkdownElement {
         handler: impl Fn(Range<usize>, bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_checkbox_toggle = Some(Rc::new(handler));
+        self
+    }
+
+    /// VEGA: shows a button on shell blocks that calls `handler` with their
+    /// commands.
+    pub fn on_run_shell_block(
+        mut self,
+        handler: impl Fn(String, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_run_shell_block = Some(Rc::new(handler));
         self
     }
 
@@ -2848,6 +2861,7 @@ impl Element for MarkdownElement {
         };
         let mut code_block_ids = HashSet::default();
         let mut current_code_block_text = None;
+        let mut is_shell_block = false;
 
         let mut current_img_block_range: Option<Range<usize>> = None;
         let mut link_destination = None;
@@ -3027,6 +3041,7 @@ impl Element for MarkdownElement {
                                 continue;
                             }
 
+                            is_shell_block = kind.is_shell();
                             current_code_block_text = match &self.code_block_renderer {
                                 CodeBlockRenderer::Default {
                                     copy_button_visibility,
@@ -3429,6 +3444,19 @@ impl Element for MarkdownElement {
                                             this.top_1().right_1().visible_on_hover("code_block")
                                         },
                                         |this| this.top_1p5().right_1p5(),
+                                    )
+                                    .when_some(
+                                        self.on_run_shell_block
+                                            .clone()
+                                            .filter(|_| is_shell_block && !code.trim().is_empty()),
+                                        |this, on_run| {
+                                            this.child(render_run_shell_block_button(
+                                                range.end,
+                                                code.clone(),
+                                                self.markdown.clone(),
+                                                on_run,
+                                            ))
+                                        },
                                     )
                                     .when(
                                         wrap_button_visibility != WrapButtonVisibility::Hidden,
@@ -3843,6 +3871,23 @@ fn render_wrap_code_block_button(
                 cx.notify();
             });
         })
+}
+
+fn render_run_shell_block_button(
+    id: usize,
+    code: String,
+    markdown: Entity<Markdown>,
+    on_run: RunShellBlockCallback,
+) -> impl IntoElement {
+    let id = ElementId::NamedChild(
+        Arc::new(ElementId::from(("run-markdown-code", markdown.entity_id()))),
+        id.to_string().into(),
+    );
+    IconButton::new(id, IconName::PlayOutlined)
+        .icon_size(IconSize::Small)
+        .icon_color(Color::Muted)
+        .tooltip(Tooltip::text("Run in Terminal"))
+        .on_click(move |_, window, cx| on_run(code.trim().to_string(), window, cx))
 }
 
 fn render_copy_code_block_button(
@@ -8702,6 +8747,47 @@ mod tests {
             .find(|(text, _)| text == "afi b")
             .expect("paragraph should be shaped");
         assert_eq!(font_run_lengths, &[1, 1, 3]);
+    }
+
+    #[gpui::test]
+    fn run_button_is_only_on_shell_blocks(cx: &mut TestAppContext) {
+        struct RunButtonTestView {
+            markdown: Entity<Markdown>,
+            ran: Rc<RefCell<Vec<String>>>,
+        }
+
+        impl Render for RunButtonTestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let ran = self.ran.clone();
+                div().size_full().child(
+                    MarkdownElement::new(self.markdown.clone(), MarkdownStyle::default())
+                        .code_block_renderer(CodeBlockRenderer::Default {
+                            copy_button_visibility: CopyButtonVisibility::AlwaysVisible,
+                            wrap_button_visibility: WrapButtonVisibility::Hidden,
+                            border: false,
+                        })
+                        .on_run_shell_block(move |script, _, _| ran.borrow_mut().push(script)),
+                )
+            }
+        }
+
+        ensure_theme_initialized(cx);
+        let source = "```bash\nls\ncd x\n```\n\n```rust\nfn a() {}\n```\n";
+        let markdown = cx.new(|cx| Markdown::new(source.into(), None, None, cx));
+        let ran = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view(|_, _| RunButtonTestView {
+            markdown,
+            ran: ran.clone(),
+        });
+        cx.run_until_parked();
+        for (block, ending) in ["cd x\n```", "{}\n```"].into_iter().enumerate() {
+            let end = source.find(ending).unwrap() + ending.len();
+            let selector: &'static str = format!("markdown_code_block_buttons_{end}").leak();
+            let buttons = cx.debug_bounds(selector).unwrap();
+            let first = point(buttons.left() + px(6.), buttons.center().y);
+            cx.simulate_click(first, gpui::Modifiers::default());
+            assert_eq!(ran.borrow().as_slice(), ["ls\ncd x"], "block {block}");
+        }
     }
 
     #[gpui::test]

@@ -47,7 +47,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [~] M2 Default layout — `markdown_preview.default_layout`: `editor` (default), `split`, `preview`; applied once when a file is first opened. Built and tested; not checked in the app
   - [~] M3 Two-way scroll sync — editor and preview keep the same source line at the top; off switches `scroll_preview_with_editor` and `scroll_editor_with_preview`; renderer seam `crates/markdown/src/scroll_sync.rs`. Built and tested; not checked in the app
   - [~] M4 Editing commands — bold, italic, strikethrough, code, insert link, URL paste as link, table Tab / Shift-Tab / Shift-Enter (`markdown_editing`). Built and tested; not checked in the app
-  - [ ] M5 Leftovers — preview below the editor, per-file layout memory, one shared preview in the split, selection toolbar, table column commands, table of contents
+  - [~] M5 Leftovers — built 2026-12-28 (tests only, not checked in the app): table commands, table of contents, formatting strip, warnings with quick fixes, Insert Image and drops, shell block Run, export to HTML/PDF/Word, Settings › Markdown. Not built: preview below the editor, per-file layout memory, one shared preview in the split
   - [ ] M6 Math and more HTML tags — wait for upstream
 
 ## Phase 3 — Ship

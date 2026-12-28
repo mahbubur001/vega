@@ -26,8 +26,9 @@ use markdown::{
     MarkdownOptions, MarkdownStyle, filter_non_rendered_matches,
 };
 use project::search::SearchQuery;
-use project::{Project, ProjectPath, image_store};
+use project::{Project, ProjectPath, TaskSourceKind, image_store};
 use settings::{SeedQuerySetting, Settings, update_settings_file};
+use task::{TaskContext, TaskTemplate, TaskVariables, VariableName};
 use theme::{SystemAppearance, Theme, ThemeRegistry};
 use theme_settings::ThemeSettings;
 use ui::utils::WithRemSize;
@@ -1212,6 +1213,14 @@ impl MarkdownPreviewView {
                 }
             });
 
+        if MarkdownPreviewSettings::get_global(cx).run_shell_blocks {
+            let view = cx.entity().downgrade();
+            let workspace = self.workspace.clone();
+            markdown_element = markdown_element.on_run_shell_block(move |script, window, cx| {
+                run_shell_block(script, &view, source_revision, &workspace, window, cx)
+            });
+        }
+
         if let Some(active_editor) = active_editor {
             let editor_for_checkbox = active_editor.clone();
             let view_handle = cx.entity().downgrade();
@@ -1325,6 +1334,75 @@ fn request_preview_link_trust(
                 .read_with(cx, |view, _| view.source_revision == source_revision)
                 .unwrap_or(false)
     })
+}
+
+/// VEGA: runs the commands in a terminal, in the project folder of the file,
+/// once the user trusts that folder.
+fn run_shell_block(
+    script: String,
+    view: &WeakEntity<MarkdownPreviewView>,
+    source_revision: usize,
+    workspace: &WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let source = view
+        .read_with(cx, |view, cx| {
+            let editor = view.active_editor.as_ref()?.editor.read(cx);
+            MarkdownPreviewView::project_path_for_active_editor(editor, cx)
+        })
+        .ok()
+        .flatten();
+    let trusted = request_preview_link_trust(view, source_revision, workspace, window, cx);
+    let workspace = workspace.clone();
+    window
+        .spawn(cx, async move |cx| {
+            if !trusted.await {
+                return;
+            }
+            workspace
+                .update_in(cx, |workspace, window, cx| {
+                    let cwd = source.and_then(|source| {
+                        let project = workspace.project().read(cx);
+                        let worktree = project.worktree_for_id(source.worktree_id, cx)?;
+                        Some(worktree.read(cx).root_dir()?.to_path_buf())
+                    });
+                    let (template, context) = shell_block_task(script, cwd);
+                    workspace.schedule_task(
+                        TaskSourceKind::UserInput,
+                        &template,
+                        &context,
+                        false,
+                        window,
+                        cx,
+                    );
+                })
+                .log_err();
+        })
+        .detach();
+}
+
+fn shell_block_task(script: String, cwd: Option<PathBuf>) -> (TaskTemplate, TaskContext) {
+    // Passed as variables, so that nothing in the commands is taken for one.
+    let command = VariableName::Custom("script".into());
+    let start = VariableName::Custom("script_start".into());
+    let template = TaskTemplate {
+        label: format!("run '{}'", start.template_value()),
+        command: command.template_value(),
+        ..Default::default()
+    };
+    let first_command = script
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .unwrap_or_default()
+        .to_string();
+    let context = TaskContext {
+        cwd,
+        task_variables: TaskVariables::from_iter([(start, first_command), (command, script)]),
+        ..Default::default()
+    };
+    (template, context)
 }
 
 fn handle_url_click(
@@ -2476,7 +2554,18 @@ mod tests {
 
     use super::{
         MarkdownPreviewView, handle_url_click, open_preview_url, reset_persisted_font_size,
+        shell_block_task,
     };
+
+    #[test]
+    fn shell_blocks_run_as_written() {
+        let script = "# $1 {note}\necho \"$HOME ${ZED_FILE} ${x:-y}\"\nls";
+        let (template, context) = shell_block_task(script.into(), Some("/p".into()));
+        let task = template.resolve_task("test", &context).unwrap();
+        assert_eq!(task.resolved.command.as_deref(), Some(script));
+        assert_eq!(task.resolved.cwd, Some("/p".into()));
+        assert!(task.resolved_label.starts_with("run 'echo"));
+    }
 
     #[gpui::test]
     async fn preview_tab_tooltip_matches_source_file_path(cx: &mut TestAppContext) {

@@ -157,6 +157,11 @@
     "update_links_on_move": true,
     // Whether a table with lined up columns stays that way while you type in it.
     "align_tables_while_typing": true,
+    // Whether shell blocks of the preview have a button that runs their
+    // commands in the terminal.
+    "run_shell_blocks": true,
+    // A CSS file that replaces the style of files exported to HTML and PDF.
+    "export_css": null,
     // Whether to limit the width of the rendered markdown content. When
     // enabled, content is constrained to `max_width` and centered
     // horizontally within the preview pane.

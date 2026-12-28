@@ -69,6 +69,7 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         keymap_page(),
         editor_page(),
         languages_and_tools_page(cx),
+        markdown_page(),
         search_and_files_page(),
         window_and_layout_page(),
         panels_page(),
@@ -592,6 +593,93 @@ fn general_page(cx: &App) -> SettingsPage {
             extensions_section(),
         )
         .into(),
+    }
+}
+
+/// VEGA: PhpStorm's Settings › Markdown.
+fn markdown_page() -> SettingsPage {
+    macro_rules! item {
+        ($title:literal, $description:literal, $field:ident) => {
+            SettingsPageItem::SettingItem(SettingItem {
+                title: $title,
+                description: $description,
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some(concat!("markdown_preview.", stringify!($field))),
+                    pick: |settings_content| {
+                        settings_content.markdown_preview.as_ref()?.$field.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .markdown_preview
+                            .get_or_insert_default()
+                            .$field = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            })
+        };
+    }
+
+    SettingsPage {
+        title: "Markdown",
+        items: Box::new([
+            SettingsPageItem::SectionHeader("Layout"),
+            item!(
+                "Default Layout",
+                "How a Markdown file is laid out when it is first opened: the editor, the editor with its preview beside it, or the preview alone.",
+                default_layout
+            ),
+            item!(
+                "Formatting Toolbar",
+                "Show the strip of formatting buttons above Markdown editors.",
+                formatting_toolbar
+            ),
+            SettingsPageItem::SectionHeader("Preview"),
+            item!(
+                "Preview Font Size",
+                "Font size of the preview. Falls back to the editor font size.",
+                font_size
+            ),
+            item!(
+                "Sync Scroll From the Editor",
+                "Scrolling a Markdown editor also scrolls its preview.",
+                scroll_preview_with_editor
+            ),
+            item!(
+                "Sync Scroll From the Preview",
+                "Scrolling a Markdown preview also scrolls its editor.",
+                scroll_editor_with_preview
+            ),
+            item!(
+                "Detect Commands That Can Be Run",
+                "Show a button on the shell blocks of the preview that runs their commands in the terminal.",
+                run_shell_blocks
+            ),
+            SettingsPageItem::SectionHeader("Editing"),
+            item!(
+                "Show Problems",
+                "Warn about broken links, wrong list numbers, tables that lose text and an outdated table of contents.",
+                show_problems
+            ),
+            item!(
+                "Update Links on Rename and Move",
+                "Renaming or moving a file or folder updates the links to it in Markdown files.",
+                update_links_on_move
+            ),
+            item!(
+                "Keep Tables Aligned",
+                "A table with lined up columns stays that way while you type in it.",
+                align_tables_while_typing
+            ),
+            SettingsPageItem::SectionHeader("Export"),
+            item!(
+                "Custom CSS",
+                "A CSS file that replaces the style of files exported to HTML and PDF.",
+                export_css
+            ),
+        ]),
     }
 }
 
@@ -11245,7 +11333,7 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
         ]
     }
 
-    fn global_only_miscellaneous_sub_section() -> [SettingsPageItem; 8] {
+    fn global_only_miscellaneous_sub_section() -> [SettingsPageItem; 4] {
         [
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Image Viewer",
@@ -11284,98 +11372,6 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
                             .markdown_preview
                             .get_or_insert_default()
                             .open_markdown_files_in_preview = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: "Markdown Default Layout",
-                description: "How a Markdown file is laid out when it is first opened: the editor, the editor with its preview beside it, or the preview alone.",
-                field: Box::new(SettingField {
-                    organization_override: None,
-                    json_path: Some("markdown_preview.default_layout"),
-                    pick: |settings_content| {
-                        settings_content
-                            .markdown_preview
-                            .as_ref()?
-                            .default_layout
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .markdown_preview
-                            .get_or_insert_default()
-                            .default_layout = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: "Markdown Formatting Toolbar",
-                description: "Whether to show the strip of formatting buttons above Markdown editors.",
-                field: Box::new(SettingField {
-                    organization_override: None,
-                    json_path: Some("markdown_preview.formatting_toolbar"),
-                    pick: |settings_content| {
-                        settings_content
-                            .markdown_preview
-                            .as_ref()?
-                            .formatting_toolbar
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .markdown_preview
-                            .get_or_insert_default()
-                            .formatting_toolbar = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: "Scroll Markdown Preview With Editor",
-                description: "Whether scrolling a Markdown editor also scrolls its previews.",
-                field: Box::new(SettingField {
-                    organization_override: None,
-                    json_path: Some("markdown_preview.scroll_preview_with_editor"),
-                    pick: |settings_content| {
-                        settings_content
-                            .markdown_preview
-                            .as_ref()?
-                            .scroll_preview_with_editor
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .markdown_preview
-                            .get_or_insert_default()
-                            .scroll_preview_with_editor = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: "Scroll Editor With Markdown Preview",
-                description: "Whether scrolling a Markdown preview also scrolls its editor.",
-                field: Box::new(SettingField {
-                    organization_override: None,
-                    json_path: Some("markdown_preview.scroll_editor_with_preview"),
-                    pick: |settings_content| {
-                        settings_content
-                            .markdown_preview
-                            .as_ref()?
-                            .scroll_editor_with_preview
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .markdown_preview
-                            .get_or_insert_default()
-                            .scroll_editor_with_preview = value;
                     },
                 }),
                 metadata: None,

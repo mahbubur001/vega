@@ -79,7 +79,7 @@ pub fn init(
     let built_in_languages = [
         LanguageInfo {
             name: "bash",
-            context: Some(Arc::new(bash::bash_task_context())),
+            context: Some(Arc::new(bash::BashContextProvider)),
             adapters: vec![bash_lsp_adapter],
             ..Default::default()
         },
@@ -143,6 +143,7 @@ pub fn init(
         LanguageInfo {
             name: "markdown",
             adapters: vec![],
+            context: Some(Arc::new(bash::MarkdownContextProvider)),
             ..Default::default()
         },
         LanguageInfo {

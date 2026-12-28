@@ -14,12 +14,12 @@ use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
 use workspace::{ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 use crate::{
-    AlignTableColumnCenter, AlignTableColumnLeft, AlignTableColumnRight, InsertLink,
-    InsertTableColumnLeft, InsertTableColumnRight, InsertTableRowAbove, InsertTableRowBelow,
-    MarkdownEditingSettings, MoveTableColumnLeft, MoveTableColumnRight, MoveTableRowDown,
-    MoveTableRowUp, ReformatTable, RemoveLink, RemoveTableColumn, RemoveTableRow, ToggleBold,
-    ToggleCheckmarkList, ToggleCode, ToggleItalic, ToggleOrderedList, ToggleStrikethrough,
-    ToggleUnorderedList,
+    AlignTableColumnCenter, AlignTableColumnLeft, AlignTableColumnRight, ExportToHtml, ExportToPdf,
+    ExportToWord, InsertLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableRowAbove,
+    InsertTableRowBelow, MarkdownEditingSettings, MoveTableColumnLeft, MoveTableColumnRight,
+    MoveTableRowDown, MoveTableRowUp, ReformatTable, RemoveLink, RemoveTableColumn, RemoveTableRow,
+    ToggleBold, ToggleCheckmarkList, ToggleCode, ToggleItalic, ToggleOrderedList,
+    ToggleStrikethrough, ToggleUnorderedList,
     folding::heading_level,
     line_edits::{self, ListKind},
     set_header_level, table_column_alignment,
@@ -273,6 +273,28 @@ impl MarkdownFormattingToolbar {
             })
     }
 
+    fn export_menu(editor: &Entity<Editor>, cx: &App) -> impl IntoElement {
+        let focus_handle = editor.focus_handle(cx);
+        PopoverMenu::new("markdown-export")
+            .trigger_with_tooltip(
+                IconButton::new("markdown-export-button", IconName::Share)
+                    .icon_size(IconSize::Small)
+                    .style(ButtonStyle::Subtle)
+                    .aria_label("Export"),
+                Tooltip::text("Export"),
+            )
+            .anchor(Anchor::TopLeft)
+            .menu(move |window, cx| {
+                let focus_handle = focus_handle.clone();
+                Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                    menu.context(focus_handle)
+                        .action("Export to HTML…", Box::new(ExportToHtml))
+                        .action("Export to PDF…", Box::new(ExportToPdf))
+                        .action("Export to Word…", Box::new(ExportToWord))
+                }))
+            })
+    }
+
     fn table_menu(editor: &Entity<Editor>, cx: &App) -> impl IntoElement {
         let focus_handle = editor.focus_handle(cx);
         let editor = editor.downgrade();
@@ -480,6 +502,7 @@ impl Render for MarkdownFormattingToolbar {
             ))
             .child(link)
             .child(self.list_menu(&editor, cx))
+            .child(Self::export_menu(&editor, cx))
             // Last, so that nothing moves when it comes and goes.
             .when(formatting.table, |strip| {
                 strip.child(Self::table_menu(&editor, cx))
