@@ -380,6 +380,8 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    // VEGA: drawn in the panel strip, not in the status bar.
+    in_strip: bool,
     _settings_subscription: Subscription,
 }
 
@@ -1374,19 +1376,39 @@ impl PanelButtons {
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            in_strip: false,
             _settings_subscription: settings_subscription,
         }
+    }
+
+    pub(crate) fn in_strip(mut self) -> Self {
+        self.in_strip = true;
+        self
+    }
+
+    pub(crate) fn has_buttons(&self, window: &Window, cx: &App) -> bool {
+        self.dock
+            .read(cx)
+            .panel_entries
+            .iter()
+            .any(|entry| entry.panel.icon(window, cx).is_some())
     }
 }
 
 impl Render for PanelButtons {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let in_strip = self.in_strip;
+        if in_strip != crate::vega_panel_strip::enabled(cx) {
+            return div();
+        }
         let dock = self.dock.read(cx);
         let active_index = dock.active_panel_index;
         let is_open = dock.is_open;
         let dock_position = dock.position;
 
         let (menu_anchor, menu_attach) = match dock.position {
+            DockPosition::Bottom if in_strip => (Anchor::BottomRight, Anchor::BottomLeft),
+            _ if in_strip => (Anchor::TopRight, Anchor::TopLeft),
             DockPosition::Left => (Anchor::BottomLeft, Anchor::TopLeft),
             DockPosition::Bottom | DockPosition::Right => (Anchor::BottomRight, Anchor::TopRight),
         };
@@ -1425,6 +1447,17 @@ impl Render for PanelButtons {
                     let action = entry.panel.toggle_action(window, cx);
 
                     (action, icon_tooltip.into())
+                };
+
+                let tooltip = if in_strip {
+                    icon_tooltip.into()
+                } else {
+                    tooltip
+                };
+                let tooltip_action = if in_strip {
+                    entry.panel.toggle_action(window, cx)
+                } else {
+                    action.boxed_clone()
                 };
 
                 let focus_handle = dock.panel_button_focus_handle(window, cx);
@@ -1522,7 +1555,7 @@ impl Render for PanelButtons {
                         })
                         .anchor(menu_anchor)
                         .attach(menu_attach)
-                        .trigger(move |is_active, _window, _cx| {
+                        .trigger(move |is_active, _window, cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
@@ -1539,9 +1572,15 @@ impl Render for PanelButtons {
                                 })
                                 .when(!is_active, |this| {
                                     this.tooltip(move |_window, cx| {
-                                        Tooltip::for_action(tooltip.clone(), &*action, cx)
+                                        Tooltip::for_action(tooltip.clone(), &*tooltip_action, cx)
                                     })
                                 });
+
+                            let button = if in_strip {
+                                crate::vega_panel_strip::button_look(button, is_active_button, cx)
+                            } else {
+                                button.into_any_element()
+                            };
 
                             div().relative().child(button).when_some(
                                 icon_label
@@ -1554,6 +1593,10 @@ impl Render for PanelButtons {
                 )
             })
             .collect();
+
+        if in_strip {
+            return v_flex().flex_none().gap_1().children(buttons);
+        }
 
         if dock_position == DockPosition::Right {
             buttons.reverse();

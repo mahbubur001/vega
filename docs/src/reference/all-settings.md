@@ -2489,7 +2489,8 @@ Like `extend_list_on_newline`, this can be set per language under `languages`.
     "cursor_position_button": true,
     "line_endings_button": false,
     "active_encoding_button": "non_utf8",
-    "pending_keystrokes_indicator": true
+    "pending_keystrokes_indicator": true,
+    "panel_strip": true
   }
 }
 ```
@@ -2502,6 +2503,7 @@ Like `extend_list_on_newline`, this can be set per language under `languages`.
 - `line_endings_button`: Whether to show the active line endings button (clicking it opens the line-ending selector)
 - `active_encoding_button`: When to show the active encoding button: `"enabled"`, `"disabled"`, or `"non_utf8"` (only for encodings other than UTF-8 without BOM)
 - `pending_keystrokes_indicator`: Whether to show an indicator while multi-stroke input is pending. If the input has a timeout, a countdown is shown and hovering the indicator pauses it. Its binding preview popover is disabled when the which-key popup is enabled (see [key bindings](../key-bindings.md#precedence))
+- `panel_strip`: Whether to show the panels' icons in a strip along the window's right edge instead of in the status bar
 
 There is an experimental setting that completely hides the status bar. This causes major usability problems (you will be unable to use many of Zed's features), but is provided for those who value screen real-estate above all else.
 

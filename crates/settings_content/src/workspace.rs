@@ -591,6 +591,11 @@ pub struct StatusBarSettingsContent {
     ///
     /// Default: true
     pub pending_keystrokes_indicator: Option<bool>,
+    /// Whether to show the panels' icons in a strip along the window's right edge
+    /// instead of in the status bar.
+    ///
+    /// Default: true
+    pub panel_strip: Option<bool>,
 }
 
 #[derive(

@@ -27,6 +27,7 @@ mod theme_preview;
 mod toast_layer;
 mod toolbar;
 pub mod vega_autosave;
+mod vega_panel_strip;
 pub mod vega_reload;
 pub mod vega_trust;
 pub mod welcome;
@@ -1728,6 +1729,7 @@ pub struct Workspace {
     titlebar_item: Option<AnyView>,
     window_tabs_item: Option<AnyView>,
     titlebar_focus_handle: FocusHandle,
+    panel_strip: Entity<vega_panel_strip::PanelStrip>,
     region_focus_handles: RegionFocusHandles,
     notifications: Notifications,
     suppressed_notifications: HashSet<NotificationId>,
@@ -2119,6 +2121,8 @@ impl Workspace {
         let left_dock_buttons = cx.new(|cx| PanelButtons::new(left_dock.clone(), cx));
         let bottom_dock_buttons = cx.new(|cx| PanelButtons::new(bottom_dock.clone(), cx));
         let right_dock_buttons = cx.new(|cx| PanelButtons::new(right_dock.clone(), cx));
+        let panel_strip = cx
+            .new(|cx| vega_panel_strip::PanelStrip::new(&left_dock, &right_dock, &bottom_dock, cx));
         let multi_workspace = window
             .root::<MultiWorkspace>()
             .flatten()
@@ -2246,6 +2250,7 @@ impl Workspace {
             titlebar_item: None,
             window_tabs_item: None,
             titlebar_focus_handle: cx.focus_handle(),
+            panel_strip,
             region_focus_handles: RegionFocusHandles::new(cx),
             notifications: Notifications::default(),
             suppressed_notifications: HashSet::default(),
@@ -9324,6 +9329,12 @@ impl Workspace {
             &self.bottom_dock,
             &self.region_focus_handles.bottom_dock,
         ));
+        parts.extend(
+            self.panel_strip
+                .read(cx)
+                .focus_part()
+                .map(FocusablePart::toolbar),
+        );
         // The status bar is an ARIA toolbar, so region navigation lands on its
         // first control rather than the toolbar container.
         parts.push(FocusablePart::toolbar(
@@ -10876,7 +10887,8 @@ impl Render for Workspace {
                                     }
                                 })
                             }))
-                            .children(self.render_notifications(window, cx)),
+                            .children(self.render_notifications(window, cx))
+                            .map(|this| vega_panel_strip::beside(this, &self.panel_strip)),
                     )
                     .when(self.status_bar_visible(cx), |parent| {
                         parent.child(self.status_bar.clone())
@@ -22329,12 +22341,59 @@ mod tests {
 
         let close_button = cx
             .debug_bounds("ICON-Terminal")
-            .expect("active panel button should be rendered in the status bar");
+            .expect("active panel button should be rendered in the panel strip");
         cx.simulate_click(close_button.center(), Modifiers::none());
         cx.run_until_parked();
         workspace.read_with(cx, |workspace, cx| {
             assert!(!workspace.bottom_dock().read(cx).is_open());
             assert_eq!(workspace.zoomed_position, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn vega_panel_strip_holds_the_icons_unless_turned_off(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("panel-strip").is_none());
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| SecondTestPanel {
+                focus_handle: cx.focus_handle(),
+                zoomed: false,
+            });
+            workspace.add_panel(panel, window, cx);
+        });
+        cx.run_until_parked();
+
+        let strip = cx.debug_bounds("panel-strip").expect("strip");
+        let icon = cx.debug_bounds("ICON-Terminal").expect("icon in the strip");
+        assert!(strip.contains(&icon.center()));
+        workspace.update_in(cx, |workspace, window, _| {
+            assert_eq!(strip.size.width, window.rem_size() * 2.5);
+            assert_eq!(strip.right(), window.viewport_size().width);
+            assert_eq!(workspace.bounds.right(), strip.left());
+        });
+
+        cx.simulate_click(icon.center(), Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.status_bar.get_or_insert_default().panel_strip = Some(false);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("panel-strip").is_none());
+        let icon = cx
+            .debug_bounds("ICON-Terminal")
+            .expect("icon in the status bar");
+        workspace.update_in(cx, |workspace, window, _| {
+            assert_eq!(workspace.bounds.right(), window.viewport_size().width);
+            assert!(icon.top() >= workspace.bounds.bottom());
         });
     }
 
