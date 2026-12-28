@@ -2,7 +2,24 @@
 
 The restart point for the next working session, possibly on another computer. Read this first, then `ROADMAP.md`. Update it at the end of every session.
 
-_Last updated: 2026-12-28, third session (PhpStorm's Commit window, see "Commit window like PhpStorm"; before it the rest of the Markdown list). **What to do next: the checklist "Start here next session (list made 2026-12-28)" below.** Before that 2026-12-27 (Reload Window, PhpStorm title bar, Markdown formatting strip and tables) and 2026-12-24 (upstream merged to `51241d4560`). Branch `vega`, everything committed and pushed._
+_Last updated: 2026-12-28, end of the day. Branch `vega`, everything committed and pushed. The next session is on another computer._
+
+## Next session: start here (written 2026-12-28)
+
+1. **New computer:** do "Setting up a new computer" below. The first build takes 20 to 40 minutes.
+2. **Release 1.36.0 (nothing is published yet).** Run 52276908564 of "VEGA release" builds commit `7cf42b965e`; at the end of the day only its macOS job was still running (the first attempt was cancelled because GitHub had no free Mac).
+   - Look: `gh run view 52276908564 -R mahbubur001/vega`. If it failed for lack of a Mac: `gh run rerun 52276908564 -R mahbubur001/vega --failed`. It is the first GitHub build signed with the certificate, so the signing step may need a fix.
+   - When it succeeded: `gh release edit v1.36.0-pre -R mahbubur001/vega --draft --notes-file vega/release-notes/1.36.0-pre.md`. Then download the files of the draft and check the signature of the app in the DMG (`codesign --verify --deep --strict`) and that both `.gz` files hold Linux programs.
+   - **The owner publishes it**, on GitHub's Releases page. Afterwards check the public download and Check for Updates.
+   - The Git window isn't in this release; it comes in the next version (raise the version number first).
+3. **Git window, batch 3** (the owner approved the three batches): commit menu entries Reset Current Branch to Here, Undo Commit, Edit Commit Message, Fixup, Squash Into, Drop Commits, Interactive Rebase from Here, Push All up to Here. Each asks before it runs. Squash and Drop need selecting several commits, which the list can't do yet. `vega_git_commands.rs` already has `unpushed_commits` and `squash_into` (from Amend). Details of batches 1 and 2: "Git window like PhpStorm's Git › Log".
+   - To try it: `script/vega-log-demo <folder>` makes the test repository. The approved design preview was a local file on the old Mac; the layout is built, so it isn't needed.
+4. **Then, for the next version:** the push question shows each commit's files and gets a "Push tags" option; Smart Checkout (stash, check out, unstash) when local changes are in the way.
+5. **Around 2026-12-31:** merge upstream, after the release.
+
+**Waiting for the owner:** click through the entries marked "Not clicked" in the Git window section, above all the right-clicks; say whether macOS still asks for the keychain password after an update (it shouldn't, since the builds are signed with one certificate).
+
+**Signing on another computer:** the certificate is only in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the GitHub secrets. Releases are signed on GitHub, so the new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop), then opens `vega-signing.p12` there; its password is in `password.txt`. Never put it in the repository or in a chat.
 
 ## How the owner wants to work
 
@@ -224,7 +241,7 @@ Docker SFTP test server: `crates/deployment/tests/servers` (see `DEPLOYMENT.md` 
 
 ## Next tasks, in order
 
-**Start here next session (list made 2026-12-28).** Everything is committed and pushed to `vega`; nothing is half done. On another computer, first do "Setting up a new computer" at the top.
+**Older checklist (made 2026-12-28, before the Git window; the current list is at the top).** Everything is committed and pushed to `vega`; nothing is half done. On another computer, first do "Setting up a new computer" at the top.
 
 The Markdown list of 2026-12-28 is built (details: "Markdown, rest of the list" above). What is left of it:
 1. [ ] Math `$…$` in the preview (#15): wait for upstream, as decided earlier (M6).

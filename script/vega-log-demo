@@ -1,0 +1,34 @@
+#!/bin/bash
+# Makes a throw-away repository to try the Git window on: 15 commits, four
+# branches, two tags, a local "server" and one changed file.
+#   script/vega-log-demo <folder>    creates <folder>/log-demo
+set -e
+[ -d "${1:-}" ] || { echo "usage: script/vega-log-demo <existing folder>" >&2; exit 1; }
+S=$(cd "$1" && pwd); D=$S/log-demo
+[ -e "$D" ] && { echo "$D already exists" >&2; exit 1; }
+git init -q -b main "$D"; cd "$D"
+git config user.name Amina; git config user.email amina@example.com
+mk(){ local when=$1 who=$2 msg=$3; shift 3
+ for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$msg" >> "$f"; done; git add .
+ local mail; mail="$(echo "$who" | tr A-Z a-z)@example.com"
+ GIT_AUTHOR_DATE="$when" GIT_COMMITTER_DATE="$when" git -c user.name="$who" -c user.email="$mail" commit -qm "$msg"; }
+mk 2026-11-24T15:15:00 Amina "Release 6.3.1" app/Resources/Options.php readme.txt; git tag v6.3.1
+mk 2026-11-24T15:47:00 Amina "Remove unused files" app/Legacy/OldFilter.php app/Controllers/Search.php
+mk 2026-11-26T14:58:00 Rafi 'Show "No data" in an empty listing form' app/Forms/FormBuilder.php assets/js/form.js
+mk 2026-11-30T15:08:00 Rafi "Translate month names in the date field" app/Forms/FormBuilder.php
+mk 2026-12-02T18:04:00 Jonas "Fix escaping in the settings page" app/Resources/Options.php
+mk 2026-12-13T10:02:00 Amina "Release 6.3.2" app/Resources/Options.php; git tag v6.3.2
+git checkout -qb dev; git branch fix/ajax-filter
+mk 2026-12-13T12:17:00 Amina "Keyword search now matches listing ZIP codes
+
+ZIP codes are stored as text, so a search for 01234 also works." app/Controllers/GeoQuery.php readme.txt
+git checkout -q fix/ajax-filter; git rm -q app/Legacy/OldFilter.php; mk 2026-12-20T15:38:00 Rafi "Fix Ajax filter error on array values" app/Controllers/Search.php
+git checkout -q dev; GIT_AUTHOR_DATE=2026-12-20T18:14:00 GIT_COMMITTER_DATE=2026-12-20T18:14:00 git merge -q --no-ff -m "Merge branch 'fix/ajax-filter' into dev" fix/ajax-filter
+git checkout -qb up; mk 2026-12-21T17:22:00 Jonas "Cache listing forms per request" app/Forms/FormBuilder.php
+mk 2026-12-24T15:25:00 Rafi "Hide locked contact details in single view" app/Resources/Options.php
+git checkout -qb feature/field-lock; mk 2026-12-27T16:12:00 Jonas "Lock fields for paid plans" app/Forms/FieldLock.php assets/js/form.js
+git checkout -q up; mk 2026-12-24T15:53:00 Rafi "Show search suggestions while typing" app/Controllers/GeoQuery.php
+mk 2026-12-28T10:22:00 Rafi "Show picked filter terms above the list" app/Forms/FormBuilder.php
+mk 2026-12-28T10:43:00 Rafi "Filter RSS feed and Google image results" app/Resources/Options.php
+git init -q --bare "$S/log-demo.git"; git remote add origin "$S/log-demo.git"; git push -q origin up:dev main fix/ajax-filter; git fetch -q
+git checkout -q dev; git branch -qD up; git branch -q -u origin/dev dev; echo x >> readme.txt

@@ -51,6 +51,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [ ] M6 Math and more HTML tags — wait for upstream
 
 ## Phase 3 — Ship
+- [~] Git window like PhpStorm's Git › Log — batches 1 (layout, branch tree, filters) and 2 (commit and branch menus) built 2026-12-28 and tried in the app; batch 3 (reset, edit message, squash, drop, interactive rebase) is next. Details: `HANDOFF.md`.
 - [~] Commit window like PhpStorm — built 2026-12-28 (tests only, not checked in the app): toolbar, amend the last or an older commit, message history, author, Commit and Push with a list of commits, checks before a commit, patches, stash extras, staging selected lines. Table: `vega/COMMIT_AUDIT.md`.
 - [~] Own update server / GitHub Releases auto-update (P10) — built 2026-12-28 for macOS (Apple Silicon) and the Linux remote server, not published yet; workflow "VEGA release". Still open: the other platforms, and the sandbox helper. Original note: must also serve `zed-remote-server` for SSH/WSL/Docker projects (`AutoUpdater::get_release_asset`), release notes (`auto_update_ui`, menu item removed), and the Linux build the WSL sandbox helper downloads (`sandbox::windows_wsl::PROVISION_HELPER_FROM_ZED_CLOUD`)
 - [ ] Signed + notarized macOS bundle (P11)
