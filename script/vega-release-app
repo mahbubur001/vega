@@ -15,6 +15,9 @@
 # certificate, so every build must use the same one. Without it in the keychain
 # the app is signed ad hoc; VEGA_REQUIRE_SIGNING=1 makes that an error.
 #
+# Preview releases leave out the slowest optimizations
+# (.cargo/preview-config.toml); stable ones have all of them.
+#
 # --quick builds much sooner for a try on this Mac (.cargo/quick-config.toml),
 # in target/vega-quick; it can't be used with --dmg.
 #
@@ -65,12 +68,17 @@ if [[ "$build" == 1 ]]; then
     features=(--features gpui_platform/runtime_shaders)
   fi
 
+  configs=(--config "$config")
+  if [[ "$channel" == preview && "$profile" == release ]]; then
+    configs+=(--config .cargo/preview-config.toml)
+  fi
+
   # Not through crates/zed/RELEASE_CHANNEL: writing that file makes cargo
   # compile the 150 crates above release_channel again on every build.
   export ZED_RELEASE_CHANNEL="$channel"
 
   echo "Building VEGA ($channel, $profile). The first build takes a long time."
-  env -u CARGO_INCREMENTAL cargo --config "$config" build --profile "$profile" -p zed -p cli ${features[@]+"${features[@]}"}
+  env -u CARGO_INCREMENTAL cargo "${configs[@]}" build --profile "$profile" -p zed -p cli ${features[@]+"${features[@]}"}
 fi
 [[ "$bundle" == 1 ]] || exit 0
 

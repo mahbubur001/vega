@@ -1,0 +1,12 @@
+# VEGA: Preview releases (`script/vega-release-app --channel preview`), on top of
+# bundle-config.toml. Leaves out the slowest optimizations, which work across
+# crates, so that a release builds sooner; the app is larger and may be a little
+# slower. Stable releases don't use this.
+[profile.release]
+lto = false
+codegen-units = 16
+# The app is stripped, so its debug info would be thrown away.
+debug = false
+
+[profile.release.package]
+zed = { codegen-units = 16 }

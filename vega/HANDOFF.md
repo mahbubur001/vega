@@ -75,6 +75,8 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 
 **Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
 
+**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from the version after 1.36.1; Stable keeps them. Not measured yet: compare the first one's build time (1.36.0 took 95 minutes) and app size with 1.36.0's, and try typing and scrolling in it.
+
 **Signing:** the certificate "VEGA Code Signing" (valid to 2046) is in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the repo secrets `VEGA_SIGNING_CERTIFICATE` and `VEGA_SIGNING_PASSWORD`. Releases are signed on GitHub, so a new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop) and opens `vega-signing.p12`; its password is in `password.txt`. Never put it in the repository or in a chat.
 
 ## Setting up a new computer
