@@ -73,6 +73,8 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 2. Run the "VEGA release" workflow (`.github/workflows/vega_release.yml`, about an hour). It makes a signed draft.
 3. Write the notes (`vega/release-notes/`), check the draft's files, then the owner publishes.
 
+**Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
+
 **Signing:** the certificate "VEGA Code Signing" (valid to 2046) is in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the repo secrets `VEGA_SIGNING_CERTIFICATE` and `VEGA_SIGNING_PASSWORD`. Releases are signed on GitHub, so a new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop) and opens `vega-signing.p12`; its password is in `password.txt`. Never put it in the repository or in a chat.
 
 ## Setting up a new computer

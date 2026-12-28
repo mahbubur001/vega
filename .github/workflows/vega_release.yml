@@ -14,6 +14,10 @@ on:
         type: choice
         options: [preview, stable]
         default: preview
+      linux_server:
+        description: Also build the Linux server files (without them, projects on Linux servers over SSH don't work in this version)
+        type: boolean
+        default: false
 
 concurrency:
   group: vega-release
@@ -60,6 +64,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The compiled dependencies of the last release. VEGA's own crates are
+      # always compiled again. GitHub drops it after a week without a release.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
       - run: script/vega-release-app --channel "$CHANNEL" --build-only
       # After the build, so that no build script of a dependency can reach the key.
       - name: Load the signing certificate
@@ -90,6 +99,7 @@ jobs:
   remote-server:
     name: Remote server (${{ matrix.arch }})
     needs: version
+    if: inputs.linux_server
     strategy:
       matrix:
         include:
@@ -129,6 +139,9 @@ jobs:
   draft:
     name: Draft release
     needs: [version, macos, remote-server]
+    if: >-
+      !cancelled() && needs.macos.result == 'success' &&
+      (needs.remote-server.result == 'success' || needs.remote-server.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
