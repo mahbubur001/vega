@@ -4,9 +4,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 ## Current state (2026-12-29)
 
-- **Published:** VEGA Preview 1.36.0, https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre (tag on `7cf42b965e`). Downloads, signature and start were checked.
+- **Published:** VEGA Preview 1.36.2 (2026-12-29), https://github.com/mahbubur001/vega/releases/tag/v1.36.2-pre (tag on `a43932ea24`). Mac only, so no projects on Linux servers over SSH. Checksum, signature and public download were checked; the app wasn't started before publishing. It's the only release: 1.36.0 was deleted on the owner's yes (its tag stays), and 1.36.1 was built but never released.
 - **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
-- **1.36.2 is public** (`v1.36.2-pre`, published 2026-12-29 on the owner's yes, Mac only, so no projects on Linux servers over SSH). The owner also asked to remove the old version; deleting the 1.36.0 release waits for a clear yes, because it holds the only Linux server files. **1.36.1 was built but never released** (the owner chose to skip it; it is installed on the owner's Mac).
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
@@ -45,7 +44,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Account menu: the states Conflict, Failed and Sync off (only tested in code), Sync History and Turn Off in the submenu.
 - [ ] Trust window: a wrong folder in the field, a project over SSH (says that not everything could be checked), a single file.
 
-**Can be tried in 1.36.0:**
+**Can be tried in 1.36.2:**
 - [ ] Check for Updates: should say it is up to date. "GitHub answered 403" means the hourly limit is used up; try again within the hour.
 - [ ] After an update: macOS shouldn't ask for the keychain password again.
 - [ ] Commit window: toolbar and ⚙ entries, right-click a group › Apply Patch…, stash picker (To New Branch…, Clear…), warnings (CRLF, over 50 MB, detached HEAD, no blank line below the title), Check TODO.
@@ -72,6 +71,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 1. Raise `version` in `crates/zed/Cargo.toml` if the tag `v<version>-pre` exists; the updater compares only `x.y.z`. `crates/zed/RELEASE_CHANNEL` stays `dev`.
 2. Run the "VEGA release" workflow (`.github/workflows/vega_release.yml`, about an hour). It makes a signed draft.
 3. Write the notes (`vega/release-notes/`), check the draft's files, then the owner publishes.
+4. **After a new Preview is public, delete all older Preview releases** (owner, 2026-12-29, standing instruction). First check that the new one's public download works; keep the git tags; never touch Stable releases or drafts. `gh release delete <tag> --yes`. Then tell the owner which ones were deleted.
 
 **Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
 
