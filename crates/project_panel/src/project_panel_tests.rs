@@ -14233,15 +14233,56 @@ fn entry_row_bounds(panel: &ProjectPanel, entry_id: ProjectEntryId) -> Bounds<Pi
 /// VEGA: add-on rows listed after the project tree (`extra_rows.rs`).
 #[gpui::test]
 async fn test_extra_rows_follow_the_project_tree(cx: &mut gpui::TestAppContext) {
-    struct Rows(Vec<usize>);
+    /// Rows by depth. Expanded rows are followed by deeper ones; row 1 is a note.
+    struct Rows {
+        depths: Vec<usize>,
+        selected: Option<usize>,
+        toggled: Vec<usize>,
+        opened: Vec<usize>,
+    }
+
+    impl Rows {
+        fn new(depths: &[usize]) -> Self {
+            Self {
+                depths: depths.to_vec(),
+                selected: None,
+                toggled: Vec::new(),
+                opened: Vec::new(),
+            }
+        }
+    }
 
     impl ProjectPanelExtraRows for Rows {
+        fn selected_row(&self, _: &App) -> Option<usize> {
+            self.selected
+        }
+
+        fn select_row(&mut self, index: Option<usize>, _: &mut Context<Self>) {
+            self.selected = index;
+        }
+
+        fn is_row_selectable(&self, index: usize, _: &App) -> bool {
+            index != 1
+        }
+
+        fn is_row_expanded(&self, index: usize, _: &App) -> Option<bool> {
+            (index == 0).then_some(true)
+        }
+
+        fn toggle_row(&mut self, index: usize, _: &mut Context<Self>) {
+            self.toggled.push(index);
+        }
+
+        fn open_row(&mut self, index: usize, _: &mut Window, _: &mut Context<Self>) {
+            self.opened.push(index);
+        }
+
         fn row_count(&self, _: &App) -> usize {
-            self.0.len()
+            self.depths.len()
         }
 
         fn row_depth(&self, index: usize, _: &App) -> usize {
-            self.0[index]
+            self.depths[index]
         }
 
         fn render_row(
@@ -14268,14 +14309,14 @@ async fn test_extra_rows_follow_the_project_tree(cx: &mut gpui::TestAppContext) 
     let panel = workspace.update_in(cx, ProjectPanel::new);
     cx.run_until_parked();
 
-    let first = cx.new(|_| Rows(vec![0, 1]));
-    let second = cx.new(|_| Rows(vec![0, 1, 2]));
+    let first = cx.new(|_| Rows::new(&[0, 1]));
+    let second = cx.new(|_| Rows::new(&[0, 1, 1]));
     panel.update(cx, |panel, cx| {
-        panel.add_extra_rows(first, cx);
-        panel.add_extra_rows(second, cx);
+        panel.add_extra_rows(first.clone(), cx);
+        panel.add_extra_rows(second.clone(), cx);
         assert_eq!(panel.extra_row_count(cx), 5);
         // Three project rows (root, a.txt, b.txt), then the add-on rows.
-        assert_eq!(panel.extra_row_depths(0..8, 3, cx), [0, 1, 0, 1, 2]);
+        assert_eq!(panel.extra_row_depths(0..8, 3, cx), [0, 1, 0, 1, 1]);
         assert_eq!(panel.extra_row_depths(4..6, 3, cx), [1, 0]);
         assert!(panel.extra_row_depths(0..3, 3, cx).is_empty());
     });
@@ -14292,4 +14333,69 @@ async fn test_extra_rows_follow_the_project_tree(cx: &mut gpui::TestAppContext) 
         panel.clear_selection(cx);
         assert!(panel.selection.is_none());
     });
+
+    // Arrow keys, Enter, Home and End. Row 1 of each add-on is a note, which
+    // the arrow keys skip.
+    let selected = |cx: &mut VisualTestContext| {
+        (
+            panel.read_with(cx, |panel, _| panel.selection.is_some()),
+            first.read_with(cx, |rows, _| rows.selected),
+            second.read_with(cx, |rows, _| rows.selected),
+        )
+    };
+    panel.update_in(cx, |panel, window, cx| {
+        panel.select_first(&SelectFirst, window, cx);
+        panel.select_next(&SelectNext, window, cx);
+        panel.select_next(&SelectNext, window, cx);
+    });
+    assert_eq!(selected(cx), (true, None, None));
+    let down = |cx: &mut VisualTestContext| {
+        panel.update_in(cx, |panel, window, cx| {
+            panel.select_next(&SelectNext, window, cx)
+        });
+        selected(cx)
+    };
+    assert_eq!(down(cx), (false, Some(0), None));
+    panel.update_in(cx, |panel, window, cx| {
+        assert!(panel.dispatch_context(window, cx).contains("library_row"))
+    });
+    assert_eq!(down(cx), (false, None, Some(0)));
+    assert_eq!(down(cx), (false, None, Some(2)));
+    assert_eq!(down(cx), (false, None, Some(2)), "stays at the end");
+
+    // Enter opens a file; Left goes to its parent and collapses it.
+    panel.update_in(cx, |panel, window, cx| panel.open(&Open, window, cx));
+    second.read_with(cx, |rows, _| assert_eq!(rows.opened, [2]));
+    panel.update_in(cx, |panel, window, cx| {
+        panel.collapse_selected_entry(&CollapseSelectedEntry, window, cx)
+    });
+    assert_eq!(selected(cx), (false, None, Some(0)));
+    second.read_with(cx, |rows, _| assert_eq!(rows.toggled, [0]));
+    // Enter on a row that can be expanded toggles it.
+    panel.update_in(cx, |panel, window, cx| panel.open(&Open, window, cx));
+    second.read_with(cx, |rows, _| {
+        assert_eq!((rows.toggled.len(), rows.opened.len()), (2, 1))
+    });
+
+    // Up goes back into the project tree, to its last entry.
+    let up = |cx: &mut VisualTestContext| {
+        panel.update_in(cx, |panel, window, cx| {
+            panel.select_previous(&SelectPrevious, window, cx)
+        });
+        selected(cx)
+    };
+    assert_eq!(up(cx), (false, Some(0), None));
+    assert!(up(cx).0);
+    panel.read_with(cx, |panel, _| {
+        let (_, _, index) = panel.index_for_selection(panel.selection.unwrap()).unwrap();
+        assert_eq!(index, 2);
+    });
+    panel.update_in(cx, |panel, window, cx| {
+        panel.select_last(&SelectLast, window, cx)
+    });
+    assert_eq!(selected(cx), (false, None, Some(2)));
+    panel.update_in(cx, |panel, window, cx| {
+        panel.select_first(&SelectFirst, window, cx)
+    });
+    assert!(selected(cx).0);
 }

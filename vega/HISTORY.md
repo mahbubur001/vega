@@ -6,6 +6,10 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Empty window, keyboard in External Libraries (2026-12-29):** for the version after 1.36.3.
+- **Empty window:** the panel layout of the last window without a project is saved (`default_dock_state`) and restored in the next one, so the project panel stayed open there. `crates/workspace/src/vega_empty_window.rs` leaves the project panel out in a window without folders; other panels are restored.
+- **Keyboard:** the project panel moves through its add-on rows (`extra_rows.rs`: `selected_row`, `select_row`, `toggle_row`, `open_row`): Down from the last project entry goes in, Up from the first goes back, Right and Left expand and collapse, Enter opens. Notes ("Loading…") are skipped. The key context `library_row` makes Enter open instead of rename. Scratches had its own keys already.
+
 **Terminal: New Session menu (2026-12-29; preview `vega/mockups/terminal-new-session.html`):** for the version after 1.36.3, like PhpStorm's "New Predefined Session".
 - `crates/terminal_view/src/vega_new_session.rs`: + opens a terminal at once (it used to open a menu), the arrow joined to it opens the menu: shells (`/etc/shells` and `PATH`, without csh, dash and ksh), hosts of `~/.ssh/config` and "New SSH Session…", installed AI agents (claude, codex, opencode, gemini, junie), Spawn Task, Terminal Settings. Read each time the menu opens.
 - SSH and agents run inside the user's shell (`zsh -l -i -c "ssh …; exec zsh -l"`), so a failed connection stays readable and ends at a prompt. A Python virtual environment isn't activated there, as its script would be typed into the session. Tabs get the name and icon (`TerminalView::session_icon`), also when split.

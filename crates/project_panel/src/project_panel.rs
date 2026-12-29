@@ -1532,6 +1532,10 @@ impl ProjectPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // VEGA: add-on rows below the tree.
+        if self.expand_selected_extra_row(cx) {
+            return;
+        }
         if let Some((worktree, entry)) = self.selected_entry(cx) {
             if let Some(folded_ancestors) = self.state.ancestors.get_mut(&entry.id)
                 && folded_ancestors.current_ancestor_depth > 0
@@ -1573,6 +1577,10 @@ impl ProjectPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // VEGA: add-on rows below the tree.
+        if self.collapse_selected_extra_row(cx) {
+            return;
+        }
         let Some((worktree, entry)) = self.selected_entry_handle(cx) else {
             return;
         };
@@ -1947,6 +1955,10 @@ impl ProjectPanel {
             });
             return;
         }
+        // VEGA: add-on rows below the tree.
+        if self.select_adjacent_extra_row(false, window, cx) {
+            return;
+        }
         if let Some(previous_selection) = self.selection {
             let (mut worktree_ix, mut entry_ix, _) = self
                 .index_for_selection(previous_selection)
@@ -2011,6 +2023,10 @@ impl ProjectPanel {
     }
 
     fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
+        // VEGA: add-on rows below the tree.
+        if self.open_selected_extra_row(window, cx) {
+            return;
+        }
         let preview_tabs_enabled =
             PreviewTabsSettings::get_global(cx).enable_preview_from_project_panel;
         self.open_internal(
@@ -2023,6 +2039,10 @@ impl ProjectPanel {
     }
 
     fn open_permanent(&mut self, _: &OpenPermanent, window: &mut Window, cx: &mut Context<Self>) {
+        // VEGA: add-on rows below the tree.
+        if self.open_selected_extra_row(window, cx) {
+            return;
+        }
         self.open_internal(false, true, None, window, cx);
     }
 
@@ -3307,6 +3327,10 @@ impl ProjectPanel {
             });
             return;
         }
+        // VEGA: add-on rows below the tree.
+        if self.select_adjacent_extra_row(true, window, cx) {
+            return;
+        }
         if let Some(previous_selection) = self.selection {
             let (mut worktree_ix, mut entry_ix, _) = self
                 .index_for_selection(previous_selection)
@@ -3597,6 +3621,10 @@ impl ProjectPanel {
     }
 
     fn select_last(&mut self, _: &SelectLast, _: &mut Window, cx: &mut Context<Self>) {
+        // VEGA: add-on rows below the tree.
+        if self.select_last_extra_row(cx) {
+            return;
+        }
         if let Some(VisibleEntriesForWorktree {
             worktree_id,
             entries,
@@ -7339,6 +7367,10 @@ impl ProjectPanel {
         // Space to files keeps it showing as the shortcut for its other action on folders.
         if self.quick_look_entry(window, cx).is_some() {
             dispatch_context.add("quick_look_available");
+        }
+        // VEGA: Enter opens these instead of renaming them.
+        if self.selected_extra_row(cx).is_some() {
+            dispatch_context.add("library_row");
         }
         dispatch_context
     }

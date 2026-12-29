@@ -3896,6 +3896,67 @@ mod tests {
             .unwrap();
     }
 
+    /// VEGA: the project panel left open in a window without a project isn't
+    /// open in the next one; another panel is.
+    #[gpui::test]
+    async fn test_empty_window_opens_without_project_panel(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        let open_empty = async |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                open_new(
+                    Default::default(),
+                    app_state.clone(),
+                    cx,
+                    |workspace, window, cx| {
+                        Editor::new_file(workspace, &Default::default(), window, cx)
+                    },
+                )
+            })
+            .await
+            .unwrap();
+            cx.run_until_parked();
+            cx.update(|cx| {
+                cx.windows()
+                    .last()
+                    .unwrap()
+                    .downcast::<MultiWorkspace>()
+                    .unwrap()
+            })
+        };
+        let open_panels = |window: &WindowHandle<MultiWorkspace>, cx: &mut TestAppContext| {
+            window
+                .update(cx, |multi, window, cx| {
+                    let workspace = multi.workspace().read(cx);
+                    let docks = workspace.capture_dock_state(window, cx);
+                    [docks.left, docks.bottom, docks.right]
+                        .into_iter()
+                        .filter(|dock| dock.visible)
+                        .filter_map(|dock| dock.active_panel)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+
+        let first = open_empty(cx).await;
+        assert!(open_panels(&first, cx).is_empty());
+        let save = first
+            .update(cx, |multi, window, cx| {
+                multi.workspace().update(cx, |workspace, cx| {
+                    workspace.open_panel::<ProjectPanel>(window, cx);
+                    workspace.open_panel::<DebugPanel>(window, cx);
+                    workspace.flush_serialization(window, cx)
+                })
+            })
+            .unwrap();
+        save.await;
+        cx.run_until_parked();
+        assert_eq!(open_panels(&first, cx).len(), 2);
+
+        let second = open_empty(cx).await;
+        assert_ne!(first.window_id(), second.window_id());
+        assert_eq!(open_panels(&second, cx), ["DebugPanel"]);
+    }
+
     #[gpui::test]
     async fn test_new_window_initial_items(cx: &mut TestAppContext) {
         let app_state = init_test(cx);

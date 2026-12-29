@@ -561,7 +561,7 @@ impl LibraryRows {
                 }
             };
             menu.when(row.kind == RowKind::File, |menu| {
-                menu.entry("Open", None, act(Self::open_row)).separator()
+                menu.entry("Open", None, act(Self::open_file)).separator()
             })
             .when(row.kind == RowKind::Php && !downloading, |menu| {
                 menu.entry(
@@ -605,7 +605,7 @@ impl LibraryRows {
         cx.notify();
     }
 
-    fn open_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_file(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = row.path.clone() {
             self.open(path, true, window, cx);
         }
@@ -746,6 +746,43 @@ impl ProjectPanelExtraRows for LibraryRows {
 
     fn row_depth(&self, index: usize, _: &App) -> usize {
         self.rows.get(index).map_or(0, |row| row.depth)
+    }
+
+    fn selected_row(&self, _: &App) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows.iter().position(|row| &row.key == selected)
+    }
+
+    fn select_row(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        self.selected = index
+            .and_then(|index| self.rows.get(index))
+            .map(|row| row.key.clone());
+        cx.notify();
+    }
+
+    fn is_row_selectable(&self, index: usize, _: &App) -> bool {
+        self.rows
+            .get(index)
+            .is_some_and(|row| row.kind != RowKind::Note)
+    }
+
+    fn is_row_expanded(&self, index: usize, _: &App) -> Option<bool> {
+        let row = self.rows.get(index).filter(|row| row.expandable())?;
+        Some(self.expanded.contains(&row.key))
+    }
+
+    fn toggle_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows.get(index).cloned() {
+            self.toggle(&row, cx);
+        }
+    }
+
+    fn open_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows.get(index).cloned()
+            && row.kind == RowKind::File
+        {
+            self.open_file(&row, window, cx);
+        }
     }
 
     fn render_row(

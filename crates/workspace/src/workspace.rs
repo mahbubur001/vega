@@ -27,6 +27,7 @@ mod theme_preview;
 mod toast_layer;
 mod toolbar;
 pub mod vega_autosave;
+mod vega_empty_window;
 pub mod vega_open_project;
 mod vega_panel_strip;
 pub mod vega_reload;
@@ -2609,6 +2610,8 @@ impl Workspace {
                     window
                         .update(cx, |_, window, cx| {
                             workspace.update(cx, |workspace, cx| {
+                                let default_docks =
+                                    workspace.vega_docks_to_restore(default_docks, cx);
                                 for (dock, serialized_dock) in [
                                     (&workspace.right_dock, &default_docks.right),
                                     (&workspace.left_dock, &default_docks.left),
@@ -8528,7 +8531,7 @@ impl Workspace {
                     }
                 }
 
-                let docks = serialized_workspace.docks;
+                let docks = workspace.vega_docks_to_restore(serialized_workspace.docks, cx);
 
                 for (dock, serialized_dock) in [
                     (&mut workspace.right_dock, docks.right),

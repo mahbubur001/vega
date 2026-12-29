@@ -8,8 +8,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **New in 1.36.3:** File › Recent Projects, the "Open Project" question, the project popup in a window without a project, the sidebar in PhpStorm's sizes with colored icons and a "…" menu, and Scratches in the sidebar (notes: `vega/release-notes/1.36.3-pre.md`; preview `vega/mockups/welcome-picker-sidebar.html`, approved by the owner).
 - **New in 1.36.2:** the icon strip, VEGA's name in the AI panel and messages, the trust window, the account menu, the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
-- **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
-- **Built after 1.36.3, for the next version:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Release notes for it aren't written yet.
+- **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
+- **Built after 1.36.3, for the next version:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md` (the version number isn't raised yet).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
@@ -65,7 +65,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 ## Not built yet
 
 - Notarized app (needs a paid Apple Developer account); apps for Windows, Linux and Intel Macs.
-- Add-on rows in the project panel (libraries, scratches): arrow keys and Enter. JavaScript › Libraries page. Include paths and stubs in the file finder.
+- JavaScript › Libraries page. Include paths and stubs in the file finder.
 - PhpStorm comparison not finished for some Deployment screens: see `PHPSTORM_AUDIT.md`.
 - "Zed" wording: only in hidden cloud and collaboration UI, where it means Zed's own services, in setting values ("Zed (Default)", base keymap "Zed"), and in the docs folder. A settings-window entry for `claude_code.ide_integration`.
 - Known failing test, not from VEGA's work (noted 2026-11): `extensions_ui` `test_suggestion_returns_after_failed_install`.

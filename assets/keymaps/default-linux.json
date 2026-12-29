@@ -1048,6 +1048,13 @@
     },
   },
   {
+    // VEGA: a row of External Libraries is opened, not renamed.
+    "context": "ProjectPanel && not_editing && library_row",
+    "bindings": {
+      "enter": "project_panel::Open",
+    },
+  },
+  {
     "context": "Workspace",
     "use_key_equivalents": true,
     "bindings": {
