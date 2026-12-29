@@ -39,6 +39,8 @@ use workspace::{
 
 use anyhow::{Result, anyhow};
 
+use crate::vega_new_session::{SessionIcon, new_session_buttons};
+
 const TERMINAL_PANEL_KEY: &str = "TerminalPanel";
 
 actions!(
@@ -114,6 +116,7 @@ impl TerminalPanel {
         terminal_pane: &Entity<Pane>,
         cx: &mut Context<Self>,
     ) {
+        let terminal_panel = cx.weak_entity();
         terminal_pane.update(cx, |pane, cx| {
             pane.set_render_tab_bar_buttons(cx, move |pane, window, cx| {
                 let split_context = pane
@@ -133,34 +136,12 @@ impl TerminalPanel {
                 let focus_handle = pane.focus_handle(cx);
                 let right_children = h_flex()
                     .gap(DynamicSpacing::Base02.rems(cx))
-                    .child(
-                        PopoverMenu::new("terminal-tab-bar-popover-menu")
-                            .trigger_with_tooltip(
-                                IconButton::new("plus", IconName::Plus).icon_size(IconSize::Small),
-                                Tooltip::text("New…"),
-                            )
-                            .anchor(Anchor::TopRight)
-                            .with_handle(pane.new_item_context_menu_handle.clone())
-                            .menu(move |window, cx| {
-                                let focus_handle = focus_handle.clone();
-                                let menu = ContextMenu::build(window, cx, |menu, _, _| {
-                                    menu.context(focus_handle.clone())
-                                        .action(
-                                            "New Terminal",
-                                            workspace::NewTerminal::default().boxed_clone(),
-                                        )
-                                        // We want the focus to go back to terminal panel once task modal is dismissed,
-                                        // hence we focus that first. Otherwise, we'd end up without a focused element, as
-                                        // context menu will be gone the moment we spawn the modal.
-                                        .action(
-                                            "Spawn Task",
-                                            zed_actions::Spawn::modal().boxed_clone(),
-                                        )
-                                });
-
-                                Some(menu)
-                            }),
-                    )
+                    .child(new_session_buttons(
+                        terminal_panel.clone(),
+                        focus_handle,
+                        pane.new_item_context_menu_handle.clone(),
+                        cx,
+                    ))
                     .child(
                         PopoverMenu::new("terminal-pane-tab-bar-split")
                             .trigger_with_tooltip(
@@ -569,6 +550,9 @@ impl TerminalPanel {
             false
         };
         cx.spawn_in(window, async move |panel, cx| {
+            let session_icon = terminal_view
+                .as_ref()
+                .and_then(|view| view.read_with(cx, |view, _| view.session_icon));
             let terminal = project
                 .update(cx, |project, cx| match terminal_view {
                     Some(view) => project.clone_terminal(
@@ -584,14 +568,16 @@ impl TerminalPanel {
             panel
                 .update_in(cx, move |terminal_panel, window, cx| {
                     let terminal_view = Box::new(cx.new(|cx| {
-                        TerminalView::new(
+                        let mut view = TerminalView::new(
                             terminal.clone(),
                             weak_workspace.clone(),
                             database_id,
                             project.downgrade(),
                             window,
                             cx,
-                        )
+                        );
+                        view.session_icon = session_icon;
+                        view
                     }));
                     let pane = new_terminal_pane(weak_workspace, project, is_zoomed, window, cx);
                     terminal_panel.apply_tab_bar_buttons(&pane, cx);
@@ -936,35 +922,60 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<WeakEntity<Terminal>>> {
+        self.add_terminal(
+            move |project, cx| {
+                if force_local {
+                    project.create_local_terminal(cx)
+                } else {
+                    project.create_terminal_shell(cwd, cx)
+                }
+            },
+            None,
+            reveal_strategy,
+            window,
+            cx,
+        )
+    }
+
+    pub(crate) fn workspace(&self) -> &WeakEntity<Workspace> {
+        &self.workspace
+    }
+
+    pub(crate) fn add_terminal(
+        &mut self,
+        create_terminal: impl FnOnce(
+            &mut Project,
+            &mut Context<Project>,
+        ) -> Task<Result<Entity<Terminal>>>
+        + 'static,
+        session_icon: Option<SessionIcon>,
+        reveal_strategy: RevealStrategy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<WeakEntity<Terminal>>> {
         let workspace = self.workspace.clone();
         self.spawn_pending_terminal(window, cx, async move |terminal_panel, cx| {
             if workspace.update(cx, |workspace, cx| !is_enabled_in_workspace(workspace, cx))? {
                 anyhow::bail!("terminal not yet supported for collaborative projects");
             }
             let project = workspace.read_with(cx, |workspace, _| workspace.project().clone())?;
-            let terminal = if force_local {
-                project
-                    .update(cx, |project, cx| project.create_local_terminal(cx))
-                    .await
-            } else {
-                project
-                    .update(cx, |project, cx| project.create_terminal_shell(cwd, cx))
-                    .await
-            };
+            let terminal = project.update(cx, create_terminal).await;
 
             let pane = terminal_panel
                 .read_with(cx, |terminal_panel, _| terminal_panel.active_pane.clone())?;
             match terminal {
                 Ok(terminal) => workspace.update_in(cx, |workspace, window, cx| {
                     let terminal_view = Box::new(cx.new(|cx| {
-                        TerminalView::new(
+                        let mut view = TerminalView::new(
                             terminal.clone(),
                             workspace.weak_handle(),
                             workspace.database_id(),
                             workspace.project().downgrade(),
                             window,
                             cx,
-                        )
+                        );
+                        view.session_icon = session_icon;
+                        view
                     }));
 
                     let take_focus = reveal_strategy == RevealStrategy::Always

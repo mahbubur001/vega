@@ -3,6 +3,7 @@ pub mod terminal_element;
 pub mod terminal_panel;
 mod terminal_path_like_target;
 pub mod terminal_scrollbar;
+mod vega_new_session;
 mod vega_reload;
 
 use agent_settings::AgentSettings;
@@ -134,6 +135,7 @@ pub struct TerminalView {
     blinking_terminal_enabled: bool,
     needs_serialize: bool,
     custom_title: Option<String>,
+    pub(crate) session_icon: Option<vega_new_session::SessionIcon>,
     hover: Option<HoverTarget>,
     hover_tooltip_update: Task<()>,
     workspace_id: Option<WorkspaceId>,
@@ -277,6 +279,7 @@ impl TerminalView {
             scroll_handle,
             needs_serialize: false,
             custom_title: None,
+            session_icon: None,
             ime_state: None,
             self_handle: cx.entity().downgrade(),
             rename_editor: None,
@@ -1561,7 +1564,12 @@ impl Item for TerminalView {
                     }
                 }
             },
-            None => (IconName::Terminal, Color::Muted, None),
+            None => {
+                let (icon, color) = self
+                    .session_icon
+                    .map_or((IconName::Terminal, Color::Muted), |icon| icon.parts());
+                (icon, color, None)
+            }
         };
 
         let self_handle = self.self_handle.clone();
@@ -1833,14 +1841,16 @@ impl Item for TerminalView {
             let terminal = terminal.await.log_err()?;
             this.update_in(cx, |this, window, cx| {
                 cx.new(|cx| {
-                    TerminalView::new(
+                    let mut view = TerminalView::new(
                         terminal,
                         this.workspace.clone(),
                         workspace_id,
                         this.project.clone(),
                         window,
                         cx,
-                    )
+                    );
+                    view.session_icon = this.session_icon;
+                    view
                 })
             })
             .ok()

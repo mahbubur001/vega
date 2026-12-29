@@ -275,7 +275,7 @@ impl Project {
         cwd: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entity<Terminal>>> {
-        self.create_terminal_shell_internal(cwd, false, cx)
+        self.create_terminal_shell_internal(cwd, false, None, cx)
     }
 
     /// Creates a local terminal even if the project is remote.
@@ -292,7 +292,17 @@ impl Project {
             // Local project: use project directory like normal terminals
             self.active_project_directory(cx).map(|p| p.to_path_buf())
         };
-        self.create_terminal_shell_internal(working_directory, true, cx)
+        self.create_terminal_shell_internal(working_directory, true, None, cx)
+    }
+
+    /// VEGA: creates a local terminal with another shell than the one in the settings.
+    pub fn create_local_terminal_with_shell(
+        &mut self,
+        cwd: Option<PathBuf>,
+        shell: Shell,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Entity<Terminal>>> {
+        self.create_terminal_shell_internal(cwd, true, Some(shell), cx)
     }
 
     /// Internal method for creating terminal shells.
@@ -302,6 +312,7 @@ impl Project {
         &mut self,
         cwd: Option<PathBuf>,
         force_local: bool,
+        shell: Option<Shell>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entity<Terminal>>> {
         let path = cwd.map(|p| Arc::from(&*p));
@@ -316,8 +327,14 @@ impl Project {
                 path: RelPath::empty(),
             });
         }
-        let settings = TerminalSettings::get(settings_location, cx).clone();
-        let detect_venv = settings.detect_venv.as_option().is_some();
+        let mut settings = TerminalSettings::get(settings_location, cx).clone();
+        // The script that activates a virtual environment is typed into the terminal,
+        // where a shell started for a command (SSH, an agent) would pass it on.
+        let runs_command = matches!(shell, Some(Shell::WithArguments { .. }));
+        let detect_venv = settings.detect_venv.as_option().is_some() && !runs_command;
+        if let Some(shell) = shell {
+            settings.shell = shell;
+        }
         let local_path = if is_via_remote { None } else { path.clone() };
 
         // See create_terminal_task: scope the toolchain lookup to the

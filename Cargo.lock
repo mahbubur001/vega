@@ -19762,6 +19762,7 @@ dependencies = [
  "language",
  "log",
  "menu",
+ "paths",
  "pretty_assertions",
  "project",
  "regex",
@@ -19781,6 +19782,8 @@ dependencies = [
  "theme_settings",
  "ui",
  "util",
+ "vega_dialog",
+ "which",
  "workspace",
  "zed_actions",
 ]

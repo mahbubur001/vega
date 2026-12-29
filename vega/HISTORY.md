@@ -6,6 +6,11 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Terminal: New Session menu (2026-12-29; preview `vega/mockups/terminal-new-session.html`):** for the version after 1.36.3, like PhpStorm's "New Predefined Session".
+- `crates/terminal_view/src/vega_new_session.rs`: + opens a terminal at once (it used to open a menu), the arrow joined to it opens the menu: shells (`/etc/shells` and `PATH`, without csh, dash and ksh), hosts of `~/.ssh/config` and "New SSH Session…", installed AI agents (claude, codex, opencode, gemini, junie), Spawn Task, Terminal Settings. Read each time the menu opens.
+- SSH and agents run inside the user's shell (`zsh -l -i -c "ssh …; exec zsh -l"`), so a failed connection stays readable and ends at a prompt. A Python virtual environment isn't activated there, as its script would be typed into the session. Tabs get the name and icon (`TerminalView::session_icon`), also when split.
+- Limits: `Include` in the SSH config isn't followed; after a restart these tabs come back as plain shells; in a remote project only the remote shell and SSH are offered. Not tried: a real server, a split of such a tab, a remote project, Windows.
+
 **File › Recent Projects, the Open Project question, project popup without a project, sidebar like PhpStorm (2026-12-29; preview `vega/mockups/welcome-picker-sidebar.html`):** for 1.36.3.
 - **Welcome screen: built and removed again.** The owner approved it, then dropped it for File › Recent Projects. It is in the commits `7245a978a3` and `42304e14c1` (`welcome.rs`). A window without a project is as in 1.36.2.
 - **File › Recent Projects:** `crates/vega_project_popup/src/menu_bar.rs`, "name  [branch]". Rebuilt when a window is activated, a project opens, closes or changes places, and only if the list changed. It leaves out projects that a window shows; one kept in the background is listed, and choosing it brings it to the front.

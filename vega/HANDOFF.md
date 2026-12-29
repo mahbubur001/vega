@@ -9,7 +9,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **New in 1.36.2:** the icon strip, VEGA's name in the AI panel and messages, the trust window, the account menu, the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
-- **Waiting for the owner's answer:** a "New Session" menu next to + in the terminal (shells, SSH servers, AI agents), like PhpStorm's New Predefined Session. Preview: `vega/mockups/terminal-new-session.html`. Not built; for the version after 1.36.3.
+- **Built after 1.36.3, for the next version:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Release notes for it aren't written yet.
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
@@ -45,6 +45,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Icon strip: right-click an icon to dock its panel elsewhere, the tooltips, Settings › Status Bar › "Panel Icons in a Side Strip" off and on, a very low window (the strip scrolls).
 - [ ] Account menu: the states Conflict, Failed and Sync off (only tested in code), Sync History and Turn Off in the submenu.
 - [ ] Trust window: a wrong folder in the field, a project over SSH (says that not everything could be checked), a single file.
+- [ ] Terminal, arrow next to +: connect to a real SSH server, split such a tab.
 - [ ] Open Project question: "Don't ask again" (writes the settings file), File › Open with a folder, a remote project.
 - [ ] Sidebar: hide and show panels in the "…" menu (writes the settings file; only tested in code).
 
