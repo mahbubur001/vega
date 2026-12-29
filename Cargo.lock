@@ -21367,10 +21367,8 @@ dependencies = [
 name = "vega_project_popup"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "collections",
  "db",
- "editor",
  "fs",
  "git",
  "gpui",
@@ -21378,12 +21376,12 @@ dependencies = [
  "picker",
  "project",
  "recent_projects",
- "release_channel",
  "remote",
  "settings",
  "theme",
  "ui",
  "util",
+ "vega_dialog",
  "workspace",
  "zed_actions",
 ]
@@ -24296,7 +24294,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "1.36.2"
+version = "1.36.3"
 dependencies = [
  "acp_thread",
  "acp_tools",
@@ -24464,6 +24462,7 @@ dependencies = [
  "urlencoding",
  "util",
  "uuid",
+ "vega_project_popup",
  "vega_todo",
  "vim",
  "vim_mode_setting",

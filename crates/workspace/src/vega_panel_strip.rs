@@ -2,12 +2,12 @@
 //! in PhpStorm. The setting `status_bar.panel_strip` puts them back in the
 //! status bar.
 
-use gpui::{Anchor, AnyView, Div, Entity, FocusHandle, Global, Hsla, Role, Stateful, WeakEntity};
+use gpui::{Anchor, AnyView, Div, Entity, FocusHandle, Hsla, Role, Stateful};
 use settings::{Settings as _, SettingsContent, SettingsStore};
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*, rems_from_px};
 
 use crate::{
-    HideStatusItem, StatusBarSettings, Workspace,
+    HideStatusItem, StatusBarSettings,
     dock::{Dock, PanelButtons},
 };
 
@@ -16,15 +16,6 @@ const STRIP_WIDTH: f32 = 36.;
 const BUTTON_SIZE: f32 = 24.;
 const ICON_SIZE: f32 = 16.;
 const GAP: f32 = 8.;
-
-/// Builds the screen of a window without a project, and says what to focus in
-/// it. Set by `vega_project_popup`, which depends on this crate.
-#[derive(Clone, Copy)]
-pub struct WelcomeScreen(
-    pub fn(WeakEntity<Workspace>, &mut Window, &mut App) -> (AnyView, FocusHandle),
-);
-
-impl Global for WelcomeScreen {}
 
 /// The panels above the line in the strip, and those below it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,18 +110,6 @@ fn write_shown(panel: &str, shown: bool, settings: &mut SettingsContent) {
     if !shown && !has_own_setting {
         hidden.get_or_insert_default().push(panel.to_string());
     }
-}
-
-/// Whether the window shows the welcome screen: no project and nothing open.
-pub(crate) fn on_welcome_screen(workspace: &Workspace, cx: &App) -> bool {
-    cx.has_global::<WelcomeScreen>()
-        && workspace
-            .project()
-            .read(cx)
-            .visible_worktrees(cx)
-            .next()
-            .is_none()
-        && workspace.items(cx).next().is_none()
 }
 
 impl PanelStrip {
@@ -260,14 +239,7 @@ impl Render for PanelStrip {
             .filter(|button| !is_hidden(button.name, cx))
             .map(|button| button.view.clone())
             .collect();
-        // The welcome screen has the window for itself.
-        let on_welcome = self.docks[0]
-            .read(cx)
-            .workspace()
-            .upgrade()
-            .is_some_and(|workspace| on_welcome_screen(workspace.read(cx), cx));
-        self.visible =
-            enabled(cx) && (main || others || bottom || !extra.is_empty()) && !on_welcome;
+        self.visible = enabled(cx) && (main || others || bottom || !extra.is_empty());
         if !self.visible {
             return gpui::Empty.into_any_element();
         }

@@ -27,6 +27,7 @@ mod theme_preview;
 mod toast_layer;
 mod toolbar;
 pub mod vega_autosave;
+pub mod vega_open_project;
 mod vega_panel_strip;
 pub mod vega_reload;
 pub mod vega_trust;
@@ -164,8 +165,9 @@ use util::{
     serde::default_true,
 };
 use uuid::Uuid;
+use vega_open_project::OpenProjectChoice;
 pub use vega_panel_strip::{
-    StripButton, WelcomeScreen, button_look as strip_button_look, enabled as strip_enabled,
+    StripButton, button_look as strip_button_look, enabled as strip_enabled,
     is_hidden as strip_button_hidden, set_shown as show_strip_button,
 };
 pub use workspace_settings::{
@@ -1030,13 +1032,29 @@ pub fn prompt_for_open_path_and_open(
                 }
                 return;
             }
-            if let Some(handle) = multi_workspace_handle {
-                if let Ok(task) = handle.update(cx, |multi_workspace, window, cx| {
-                    multi_workspace.open_project(paths, OpenMode::Activate, window, cx)
-                }) {
-                    task.await.log_err();
-                }
+            // VEGA: PhpStorm's question.
+            let Some(choice) = ask_how_to_open_paths(&workspace, &paths, cx).await else {
                 return;
+            };
+            match choice {
+                OpenProjectChoice::Attach => {
+                    cx.update(|window, cx| {
+                        vega_open_project::attach(&workspace, paths, window, cx)
+                    })
+                    .log_err();
+                    return;
+                }
+                OpenProjectChoice::NewWindow => {}
+                OpenProjectChoice::ThisWindow => {
+                    if let Some(handle) = multi_workspace_handle {
+                        if let Ok(task) = handle.update(cx, |multi_workspace, window, cx| {
+                            multi_workspace.open_project(paths, OpenMode::Activate, window, cx)
+                        }) {
+                            task.await.log_err();
+                        }
+                        return;
+                    }
+                }
             }
         }
         if let Ok(task) = workspace.update_in(cx, |_, _, cx| {
@@ -1055,6 +1073,40 @@ pub fn prompt_for_open_path_and_open(
         }
     })
     .detach();
+}
+
+/// `None` when cancelled, or when the project was open and is now in front.
+async fn ask_how_to_open_paths(
+    workspace: &WeakEntity<Workspace>,
+    paths: &[PathBuf],
+    cx: &mut AsyncWindowContext,
+) -> Option<OpenProjectChoice> {
+    let project = paths
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (answer, choice) = futures::channel::oneshot::channel();
+    cx.update(|window, cx| {
+        let asks =
+            WorkspaceSettings::get_global(cx).default_open_behavior == DefaultOpenBehavior::Ask;
+        if asks && vega_open_project::activate_if_open(paths, window, cx) {
+            return;
+        }
+        vega_open_project::ask_how_to_open(
+            workspace,
+            project.into(),
+            true,
+            window,
+            cx,
+            move |choice, _, _| {
+                answer.send(choice).ok();
+            },
+        );
+    })
+    .log_err()?;
+    choice.await.ok()
 }
 
 pub fn init(app_state: Arc<AppState>, cx: &mut App) {
@@ -9203,18 +9255,6 @@ impl Workspace {
         if self.zoomed_position == Some(position) {
             return None;
         }
-        // VEGA: these only say that no project is open.
-        if vega_panel_strip::on_welcome_screen(self, cx)
-            && dock.read(cx).visible_panel().is_some_and(|panel| {
-                matches!(
-                    panel.persistent_name(),
-                    "Project Panel" | "GitPanel" | "Outline Panel"
-                )
-            })
-        {
-            return None;
-        }
-
         let leader_border = dock.read(cx).active_panel().and_then(|panel| {
             let pane = panel.pane(cx)?;
             let follower_states = &self.follower_states;

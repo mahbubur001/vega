@@ -6,11 +6,13 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
-**Welcome screen, project popup without a project, sidebar like PhpStorm (2026-12-29; preview `vega/mockups/welcome-picker-sidebar.html`):** for 1.36.3.
-- **Welcome screen:** `crates/vega_project_popup/src/welcome.rs`, handed to the pane through the global `workspace::WelcomeScreen` (that crate depends on `workspace`). The pane shows it where upstream's `WelcomePage` was: no project and no tab. Starting VEGA without a project no longer opens an empty tab, unless `restore_on_startup` is `empty_tab`. While it shows, the strip and an open Project, Git or Outline panel are hidden (`vega_panel_strip::on_welcome_screen`).
-- **Welcome screen's sizes:** measured in the owner's PhpStorm too (constants at the top of `welcome.rs`): project 72 high with 20 per line, place on the left 33, search bar 63, buttons 28.
+**File › Recent Projects, the Open Project question, project popup without a project, sidebar like PhpStorm (2026-12-29; preview `vega/mockups/welcome-picker-sidebar.html`):** for 1.36.3.
+- **Welcome screen: built and removed again.** The owner approved it, then dropped it for File › Recent Projects. It is in the commits `7245a978a3` and `42304e14c1` (`welcome.rs`). A window without a project is as in 1.36.2.
+- **File › Recent Projects:** `crates/vega_project_popup/src/menu_bar.rs`, "name  [branch]". Rebuilt when a window is activated, a project opens, closes or changes places, and only if the list changed. It leaves out projects that a window shows; one kept in the background is listed, and choosing it brings it to the front.
+- **"Open Project" question:** `workspace::vega_open_project` (when to ask, Attach) and `open_project_dialog.rs` in the popup's crate, joined by the global `OpenProjectPrompt`. Asked by File › Open, File › Recent Projects, the project popup and upstream's project search, if the window has a project and `default_open_behavior` is the new `ask` (default). Not asked: the command line, Finder, drag and drop, Remote Projects. "This Window" keeps the earlier project open in the background, as before.
 - **Popup:** a window without a project uses `vega_project_popup::empty_widget`. Its projects open in the same window; ⌘ opens a new one. With the threads sidebar open, the title bar still uses upstream's list.
 - **Sidebar:** sizes measured in the owner's PhpStorm, which is in Compact Mode: strip 36, button 24, icon 16, 32 from icon to icon. Colors are the theme's terminal colors (`icon_color`). Project and Commit are above the line (`Group::Main`).
+- **Scratches in the sidebar (2026-12-29):** its button moved from the status bar to the strip, through `Workspace::add_strip_button` (`StripButton`: for buttons that aren't a panel's). With `panel_strip` off it is in the status bar again. With the Project panel closed, a click now always shows the section.
 - **"…" menu:** writes the panel's own `button` setting, or `status_bar.hidden_panels` for panels without one (TODO, Git Log, Remote Host, File Transfer).
 
 **"Zed" wording (2026-12-29):** for 1.36.2.

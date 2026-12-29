@@ -498,8 +498,11 @@ pub enum CliDefaultOpenBehavior {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum DefaultOpenBehavior {
-    /// Open projects in the current Zed window.
+    /// Ask each time, when the window already has a project.
     #[default]
+    #[strum(serialize = "Ask Each Time")]
+    Ask,
+    /// Open projects in the current Zed window.
     #[strum(serialize = "Add to Existing Window")]
     ExistingWindow,
     /// Open projects in a new window.

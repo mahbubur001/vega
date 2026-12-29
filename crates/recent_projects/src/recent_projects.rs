@@ -36,6 +36,7 @@ use project::{Worktree, git_store::Repository};
 pub use remote_connections::RemoteSettings;
 pub use remote_servers::RemoteServerProjects;
 use settings::{DefaultOpenBehavior, Settings, WorktreeId};
+use workspace::vega_open_project::{OpenProjectChoice, ask_how_to_open, attach};
 use workspace::{OpenPathPromptMode, ProjectGroupKey};
 
 use dev_container::{DevContainerContext, find_devcontainer_configs};
@@ -316,7 +317,7 @@ pub fn init(cx: &mut App) {
             add_wsl_distro(fs, &open_wsl.distro, cx);
             let requesting_window =
                 match workspace::WorkspaceSettings::get_global(cx).default_open_behavior {
-                    DefaultOpenBehavior::ExistingWindow => {
+                    DefaultOpenBehavior::Ask | DefaultOpenBehavior::ExistingWindow => {
                         window.window_handle().downcast::<MultiWorkspace>()
                     }
                     DefaultOpenBehavior::NewWindow => None,
@@ -1136,7 +1137,11 @@ impl PickerDelegate for RecentProjectsDelegate {
             }
             Some(ProjectPickerEntry::RecentProject(selected_match)) => {
                 let candidate_id = selected_match.candidate_id;
-                self.open_recent_projects(candidate_id, secondary, window, cx);
+                if secondary || self.create_new_window {
+                    self.open_recent_projects(candidate_id, secondary, window, cx);
+                } else {
+                    self.ask_how_to_open_recent(candidate_id, window, cx);
+                }
             }
             _ => {}
         }
@@ -2050,6 +2055,54 @@ fn open_local_project(
 }
 
 impl RecentProjectsDelegate {
+    /// VEGA: PhpStorm's question.
+    fn ask_how_to_open_recent(
+        &mut self,
+        candidate_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) {
+        let Some(candidate) = self.workspaces.get(candidate_id) else {
+            return;
+        };
+        let paths = candidate.paths.paths().to_vec();
+        let name = paths
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let is_local = matches!(candidate.location, SerializedWorkspaceLocation::Local);
+        let workspace = self.workspace.clone();
+        let picker = cx.entity();
+        // The question reads the picker's window, and may answer itself.
+        window.defer(cx, move |window, cx| {
+            let handle = workspace.clone();
+            ask_how_to_open(
+                &workspace,
+                name.into(),
+                is_local,
+                window,
+                cx,
+                move |choice, window, cx| match choice {
+                    OpenProjectChoice::Attach => attach(&handle, paths, window, cx),
+                    OpenProjectChoice::NewWindow | OpenProjectChoice::ThisWindow => {
+                        let new_window = choice == OpenProjectChoice::NewWindow;
+                        picker.update(cx, |picker, cx| {
+                            picker.delegate.open_recent_projects(
+                                candidate_id,
+                                new_window,
+                                window,
+                                cx,
+                            )
+                        });
+                    }
+                },
+            );
+        });
+        cx.emit(DismissEvent);
+    }
+
     fn open_recent_projects(
         &mut self,
         candidate_id: usize,

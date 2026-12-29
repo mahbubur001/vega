@@ -4,10 +4,11 @@
 //! (every window) and "Recent Projects", each with its path and Git branch;
 //! typing filters the list. A right-click offers "Change Project Color",
 //! "Set Custom Project Icon…" and "Show Project Gradient". A window without a
-//! project has the same popup, and the welcome screen (`welcome.rs`).
+//! project has the same popup. File › Recent Projects is in `menu_bar.rs`.
 
 mod looks;
-mod welcome;
+mod menu_bar;
+mod open_project_dialog;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,10 +29,13 @@ use ui::{
 use util::ResultExt as _;
 use util::paths::PathExt as _;
 use workspace::notifications::DetachAndPromptErr as _;
+use workspace::vega_open_project::{OpenProjectChoice, ask_how_to_open, attach};
 use workspace::{
     MultiWorkspace, OpenMode, OpenOptions, RecentWorkspace, SerializedWorkspaceLocation, Workspace,
     WorkspaceDb, WorkspaceSettings,
 };
+
+pub use menu_bar::recent_projects_menu;
 
 const AVATAR_SIZE: f32 = 20.;
 const RECENT_LIMIT: usize = 50;
@@ -99,7 +103,8 @@ pub fn init(cx: &mut App) {
             looks::avatar(name, color, is_local.then_some(path), size, cx)
         },
     ));
-    welcome::init(cx);
+    menu_bar::init(cx);
+    open_project_dialog::init(cx);
 }
 
 // ---- the title bar widget -----------------------------------------------------------------------
@@ -337,7 +342,7 @@ pub struct ProjectPopup {
 impl ProjectPopup {
     fn build(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let open = open_projects(window, cx);
+            let open = open_projects(Some(window), cx);
             let fs = workspace
                 .upgrade()
                 .map(|workspace| workspace.read(cx).app_state().fs.clone());
@@ -405,13 +410,15 @@ struct RecentProject {
 ///
 /// `current` is the window being updated: it can't be read through its handle
 /// at this point, only through its root view.
-fn open_projects(current: &Window, cx: &App) -> Vec<OpenProject> {
+fn open_projects(current: Option<&Window>, cx: &App) -> Vec<OpenProject> {
     let mut open = Vec::new();
     for window in cx.windows() {
         let Some(window) = window.downcast::<MultiWorkspace>() else {
             continue;
         };
-        let multi = if window.window_id() == current.window_handle().window_id() {
+        let multi = if let Some(current) =
+            current.filter(|current| window.window_id() == current.window_handle().window_id())
+        {
             match current.root::<MultiWorkspace>().flatten() {
                 Some(root) => root.read(cx),
                 None => continue,
@@ -593,6 +600,38 @@ fn matches(query: &str, name: &str, path: &str) -> Option<Vec<usize>> {
     path.to_lowercase().contains(&query).then(Vec::new)
 }
 
+/// Asks how to open a recent project, unless it's for a new window anyway.
+fn open_recent_or_ask(
+    workspace: &WeakEntity<Workspace>,
+    recent: &RecentProject,
+    new_window: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = recent.project.name.clone();
+    let recent = recent.recent.clone();
+    if new_window {
+        open_recent(workspace, &recent, true, window, cx);
+        return;
+    }
+    let handle = workspace.clone();
+    let is_local = matches!(recent.location, SerializedWorkspaceLocation::Local);
+    ask_how_to_open(
+        workspace,
+        name,
+        is_local,
+        window,
+        cx,
+        move |choice, window, cx| match choice {
+            OpenProjectChoice::Attach => {
+                attach(&handle, recent.paths.paths().to_vec(), window, cx);
+            }
+            OpenProjectChoice::NewWindow => open_recent(&handle, &recent, true, window, cx),
+            OpenProjectChoice::ThisWindow => open_recent(&handle, &recent, false, window, cx),
+        },
+    );
+}
+
 /// Opens a recent project, in this window unless `new_window`.
 fn open_recent(
     workspace: &WeakEntity<Workspace>,
@@ -723,6 +762,13 @@ fn activate(open: &OpenProject, cx: &mut App) {
     });
 }
 
+fn opens_new_window_by_default(cx: &App) -> bool {
+    matches!(
+        WorkspaceSettings::get_global(cx).default_open_behavior,
+        DefaultOpenBehavior::NewWindow
+    )
+}
+
 /// A window without a project is there to be filled.
 fn opens_in_new_window(has_project: bool, by_default: bool, secondary: bool) -> bool {
     (has_project && by_default) != secondary
@@ -780,17 +826,13 @@ impl ProjectPopupDelegate {
     }
 
     fn open_in_new_window(&self, secondary: bool, cx: &App) -> bool {
-        let new_window = matches!(
-            WorkspaceSettings::get_global(cx).default_open_behavior,
-            DefaultOpenBehavior::NewWindow
-        );
-        opens_in_new_window(self.has_project, new_window, secondary)
+        opens_in_new_window(self.has_project, opens_new_window_by_default(cx), secondary)
     }
 
     fn open_recent(&self, ix: usize, secondary: bool, window: &mut Window, cx: &mut App) {
         if let Some(recent) = self.recent.get(ix) {
             let new_window = self.open_in_new_window(secondary, cx);
-            open_recent(&self.workspace, &recent.recent, new_window, window, cx);
+            open_recent_or_ask(&self.workspace, recent, new_window, window, cx);
         }
     }
 

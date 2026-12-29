@@ -922,10 +922,6 @@ impl Dock {
         self.panel_entries.iter().map(|entry| &entry.panel)
     }
 
-    pub(crate) fn workspace(&self) -> &WeakEntity<Workspace> {
-        &self.workspace
-    }
-
     pub fn panels_len(&self) -> usize {
         self.panel_entries.len()
     }

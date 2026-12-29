@@ -9518,8 +9518,7 @@ mod tests {
         assert_eq!(
             startup_windows(cx),
             vec![
-                // VEGA: the welcome screen instead of an empty tab.
-                (Vec::new(), Vec::new()),
+                (Vec::new(), vec![(String::new(), false)]),
                 (Vec::new(), vec![("UNSAVED".to_owned(), true)]),
             ]
         );

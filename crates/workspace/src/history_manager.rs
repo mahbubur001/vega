@@ -88,6 +88,8 @@ impl HistoryManager {
         }
         self.history.push(entry);
         self.update_jump_list(cx);
+        // VEGA: for File › Recent Projects.
+        cx.notify();
     }
 
     pub fn delete_history(&mut self, id: WorkspaceId, cx: &mut Context<'_, HistoryManager>) {
@@ -96,6 +98,7 @@ impl HistoryManager {
         };
         self.history.remove(pos);
         self.update_jump_list(cx);
+        cx.notify();
     }
 
     fn update_jump_list(&mut self, cx: &mut Context<'_, HistoryManager>) {
