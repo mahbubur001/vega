@@ -1,6 +1,6 @@
 //! Scratch files, like PhpStorm's "Scratches and Consoles": files kept
 //! outside projects in VEGA's config folder, listed in a section below the
-//! project tree that the Scratches button in the status bar shows and hides.
+//! project tree that the Scratches button in the panel strip shows and hides.
 //! New Scratch File
 //! asks for a language; scratch buffers are plain text and reused after five.
 
@@ -28,15 +28,16 @@ use language::LanguageRegistry;
 use project::{Project, ProjectPath};
 use project_panel::ProjectPanel;
 use project_panel::project_panel_settings::ProjectPanelSettings;
-use settings::SeedQuerySetting;
 use settings::{DockSide, Settings as _};
+use settings::{SeedQuerySetting, SettingsStore};
 use ui::Tooltip;
 use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::notifications::NotificationId;
 use workspace::searchable::SearchableItem as _;
 use workspace::{
-    HideStatusItem, ItemHandle, OpenOptions, OpenVisible, StatusItemView, Toast, Workspace,
+    HideStatusItem, ItemHandle, OpenOptions, OpenVisible, Panel as _, StatusItemView, StripButton,
+    Toast, Workspace, show_strip_button, strip_button_hidden, strip_button_look, strip_enabled,
 };
 use zed_actions::scratches::{
     NewScratchBuffer, NewScratchFile, RevealScratchesFolder, RunScratch, ShowScratchFiles,
@@ -90,9 +91,19 @@ pub fn init(cx: &mut App) {
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
             toggle_scratches(workspace, window, cx)
         });
-        // The button sits with the project panel's own button.
+        let handle = cx.entity().downgrade();
+        let view = cx
+            .new(|cx| ScratchesButton::new(handle.clone(), true, cx))
+            .into();
+        let button = StripButton {
+            name: BUTTON_NAME,
+            label: "Scratches",
+            view,
+        };
+        workspace.add_strip_button(button, cx);
+        // Without the strip, it sits with the project panel's own button.
         let on_right = ProjectPanelSettings::get_global(cx).dock == DockSide::Right;
-        let button = cx.new(ScratchesButton::new);
+        let button = cx.new(|cx| ScratchesButton::new(handle, false, cx));
         workspace.status_bar().update(cx, |status_bar, cx| {
             if on_right {
                 status_bar.add_right_item(button, window, cx);
@@ -144,7 +155,8 @@ pub(crate) fn scratches_visible(cx: &mut App) -> bool {
 }
 
 fn toggle_scratches(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let visible = !scratches_visible(cx);
+    // Hiding a section that isn't on screen would look like nothing happened.
+    let visible = !(scratches_visible(cx) && project_panel_open(workspace, cx));
     cx.set_global(ScratchesVisible(visible));
     let kvp = KeyValueStore::global(cx);
     let value = if visible { "1" } else { "0" };
@@ -156,28 +168,61 @@ fn toggle_scratches(workspace: &mut Workspace, window: &mut Window, cx: &mut Con
     }
 }
 
-/// The Scratches button in the status bar.
+fn project_panel_open(workspace: &Workspace, cx: &App) -> bool {
+    workspace.all_docks().into_iter().any(|dock| {
+        dock.read(cx)
+            .visible_panel()
+            .is_some_and(|panel| panel.persistent_name() == ProjectPanel::persistent_name())
+    })
+}
+
+const BUTTON_NAME: &str = "Scratches";
+
+/// The Scratches button: one in the panel strip and one in the status bar, of
+/// which the setting `status_bar.panel_strip` shows one.
 struct ScratchesButton {
-    _observe: gpui::Subscription,
+    workspace: WeakEntity<Workspace>,
+    in_strip: bool,
+    _observe: [gpui::Subscription; 2],
 }
 
 impl ScratchesButton {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(workspace: WeakEntity<Workspace>, in_strip: bool, cx: &mut Context<Self>) -> Self {
         Self {
-            _observe: cx.observe_global::<ScratchesVisible>(|_, cx| cx.notify()),
+            workspace,
+            in_strip,
+            _observe: [
+                cx.observe_global::<ScratchesVisible>(|_, cx| cx.notify()),
+                cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+            ],
         }
     }
 }
 
 impl Render for ScratchesButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        IconButton::new("scratches-toggle", IconName::Notepad)
+        if self.in_strip != strip_enabled(cx) || strip_button_hidden(BUTTON_NAME, cx) {
+            return gpui::Empty.into_any_element();
+        }
+        let is_shown = scratches_visible(cx)
+            && self
+                .workspace
+                .upgrade()
+                .is_some_and(|workspace| project_panel_open(workspace.read(cx), cx));
+        let button = IconButton::new("scratches-toggle", IconName::Notepad)
             .icon_size(IconSize::Small)
-            .toggle_state(scratches_visible(cx))
+            .toggle_state(is_shown)
+            .tab_index(0isize)
+            .aria_label("Scratches")
             .tooltip(|_, cx| Tooltip::for_action("Scratches", &ToggleFocus, cx))
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(ToggleFocus), cx);
-            })
+            });
+        if self.in_strip {
+            strip_button_look(BUTTON_NAME, button, is_shown, cx)
+        } else {
+            button.into_any_element()
+        }
     }
 }
 
@@ -191,7 +236,7 @@ impl StatusItemView for ScratchesButton {
     }
 
     fn hide_setting(&self, _: &App) -> Option<HideStatusItem> {
-        None
+        Some(show_strip_button(BUTTON_NAME, false))
     }
 }
 

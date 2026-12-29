@@ -39,7 +39,18 @@ impl Group {
     }
 }
 
+/// A button in the strip that isn't a panel's, such as Scratches. Its view
+/// draws itself with [`strip_button_look`].
+#[derive(Clone)]
+pub struct StripButton {
+    /// What `status_bar.hidden_panels` calls it.
+    pub name: &'static str,
+    pub label: &'static str,
+    pub view: AnyView,
+}
+
 pub struct PanelStrip {
+    extra: Vec<StripButton>,
     docks: [Entity<Dock>; 3],
     main: [Entity<PanelButtons>; 2],
     others: [Entity<PanelButtons>; 2],
@@ -48,7 +59,8 @@ pub struct PanelStrip {
     visible: bool,
 }
 
-pub(crate) fn enabled(cx: &App) -> bool {
+/// Whether the strip has the icons, not the status bar.
+pub fn enabled(cx: &App) -> bool {
     StatusBarSettings::get_global(cx).panel_strip
 }
 
@@ -74,7 +86,7 @@ fn button_setting<'a>(
 }
 
 /// Hidden by `status_bar.hidden_panels`.
-pub(crate) fn is_hidden(panel: &str, cx: &App) -> bool {
+pub fn is_hidden(panel: &str, cx: &App) -> bool {
     StatusBarSettings::get_global(cx)
         .hidden_panels
         .iter()
@@ -88,7 +100,7 @@ fn hidden_by_settings(panel: &str, cx: &App) -> bool {
 }
 
 /// The change to the settings that shows or hides a panel's icon.
-pub(crate) fn set_shown(panel: &'static str, shown: bool) -> HideStatusItem {
+pub fn set_shown(panel: &'static str, shown: bool) -> HideStatusItem {
     HideStatusItem::new(move |settings| write_shown(panel, shown, settings))
 }
 
@@ -138,6 +150,7 @@ impl PanelStrip {
             cx.new(|cx| PanelButtons::new(dock, cx).in_strip(group))
         };
         Self {
+            extra: Vec::new(),
             docks: [right.clone(), left.clone(), bottom.clone()],
             main: [right, left].map(|dock| buttons(dock, Some(Group::Main))),
             others: [right, left].map(|dock| buttons(dock, Some(Group::Other))),
@@ -147,12 +160,19 @@ impl PanelStrip {
         }
     }
 
+    pub(crate) fn add_button(&mut self, button: StripButton, cx: &mut Context<Self>) {
+        self.extra.push(button);
+        cx.notify();
+    }
+
     /// "…": shows and hides the icons of the panels.
     fn more_button(&self) -> impl IntoElement + use<> {
         let docks = self.docks.clone();
+        let extra = self.extra.clone();
         PopoverMenu::new("panel-strip-more")
             .menu(move |window, cx| {
                 let docks = docks.clone();
+                let extra = extra.clone();
                 Some(ContextMenu::build(
                     window,
                     cx,
@@ -177,6 +197,16 @@ impl PanelStrip {
                                     move |_, cx| set_shown(name, hidden).apply(cx),
                                 );
                             }
+                        }
+                        for StripButton { name, label, .. } in extra {
+                            let hidden = is_hidden(name, cx);
+                            menu = menu.toggleable_entry(
+                                label,
+                                !hidden,
+                                IconPosition::Start,
+                                None,
+                                move |_, cx| set_shown(name, hidden).apply(cx),
+                            );
                         }
                         menu
                     },
@@ -224,13 +254,20 @@ impl Render for PanelStrip {
         let main = self.main.iter().any(has_buttons);
         let others = self.others.iter().any(has_buttons);
         let bottom = has_buttons(&self.bottom);
+        let extra: Vec<_> = self
+            .extra
+            .iter()
+            .filter(|button| !is_hidden(button.name, cx))
+            .map(|button| button.view.clone())
+            .collect();
         // The welcome screen has the window for itself.
         let on_welcome = self.docks[0]
             .read(cx)
             .workspace()
             .upgrade()
             .is_some_and(|workspace| on_welcome_screen(workspace.read(cx), cx));
-        self.visible = enabled(cx) && (main || others || bottom) && !on_welcome;
+        self.visible =
+            enabled(cx) && (main || others || bottom || !extra.is_empty()) && !on_welcome;
         if !self.visible {
             return gpui::Empty.into_any_element();
         }
@@ -280,6 +317,7 @@ impl Render for PanelStrip {
                 this.child(div().flex_none().w_5().h_px().bg(colors.border))
             })
             .children(other_parts)
+            .children(extra)
             .child(self.more_button())
             .child(div().flex_1())
             .when(bottom, |this| this.child(self.bottom.clone()))
@@ -324,7 +362,7 @@ fn icon_color(panel: &str, cx: &App) -> Hsla {
     match panel {
         "Project Panel" | "CollabPanel" => cyan,
         "GitPanel" | "TodoPanel" => red.blend(yellow.opacity(0.5)),
-        "RemoteHostPanel" => yellow,
+        "RemoteHostPanel" | "Scratches" => yellow,
         "AgentPanel" => magenta,
         "Outline Panel" | "FileTransfersPanel" => green,
         "DebugPanel" => red,
@@ -334,7 +372,7 @@ fn icon_color(panel: &str, cx: &App) -> Hsla {
 }
 
 /// Smaller than the strip, with a soft square behind the icon of an open panel.
-pub(crate) fn button_look(
+pub fn button_look(
     panel: &'static str,
     button: IconButton,
     is_open: bool,

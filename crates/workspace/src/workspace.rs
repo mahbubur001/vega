@@ -164,7 +164,10 @@ use util::{
     serde::default_true,
 };
 use uuid::Uuid;
-pub use vega_panel_strip::WelcomeScreen;
+pub use vega_panel_strip::{
+    StripButton, WelcomeScreen, button_look as strip_button_look, enabled as strip_enabled,
+    is_hidden as strip_button_hidden, set_shown as show_strip_button,
+};
 pub use workspace_settings::{
     AccessibleMode, AutosaveSetting, BottomDockLayout, EncodingDisplayOptions, FocusFollowsMouse,
     RestoreOnStartupBehavior, StatusBarSettings, TabBarSettings, WorkspaceSettings,
@@ -3013,6 +3016,12 @@ impl Workspace {
         for dock in [&self.left_dock, &self.bottom_dock, &self.right_dock] {
             dock.update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
         }
+    }
+
+    /// VEGA: adds a button that isn't a panel's to the strip at the right edge.
+    pub fn add_strip_button(&mut self, button: StripButton, cx: &mut Context<Self>) {
+        self.panel_strip
+            .update(cx, |strip, cx| strip.add_button(button, cx));
     }
 
     pub fn status_bar(&self) -> &Entity<StatusBar> {
@@ -22360,6 +22369,49 @@ mod tests {
             assert!(!workspace.bottom_dock().read(cx).is_open());
             assert_eq!(workspace.zoomed_position, None);
         });
+    }
+
+    #[gpui::test]
+    async fn vega_panel_strip_holds_other_buttons(cx: &mut TestAppContext) {
+        struct Notes;
+        impl Render for Notes {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                strip_button_look(
+                    "Notes",
+                    IconButton::new("notes", IconName::Notepad),
+                    false,
+                    cx,
+                )
+            }
+        }
+
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        workspace.update(cx, |workspace, cx| {
+            let view = cx.new(|_| Notes).into();
+            let button = StripButton {
+                name: "Notes",
+                label: "Notes",
+                view,
+            };
+            workspace.add_strip_button(button, cx);
+        });
+        cx.run_until_parked();
+        let strip = cx.debug_bounds("panel-strip").expect("strip");
+        let icon = cx.debug_bounds("ICON-Notepad").expect("icon");
+        assert!(strip.contains(&icon.center()));
+
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.status_bar.get_or_insert_default().hidden_panels =
+                    Some(vec!["Notes".into()]);
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ICON-Notepad").is_none());
     }
 
     #[gpui::test]
