@@ -24291,7 +24291,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "1.36.1"
+version = "1.36.2"
 dependencies = [
  "acp_thread",
  "acp_tools",

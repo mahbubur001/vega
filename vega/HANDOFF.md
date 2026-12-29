@@ -6,8 +6,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 - **Published:** VEGA Preview 1.36.0, https://github.com/mahbubur001/vega/releases/tag/v1.36.0-pre (tag on `7cf42b965e`). Downloads, signature and start were checked.
 - **Built since, for the next version:** the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
-- **1.36.1 is being prepared** (started 2026-12-29): the version is raised, the notes are in `vega/release-notes/1.36.1-pre.md`, and the "VEGA release" workflow makes the draft `v1.36.1-pre`. Then: put the notes in, check the files, and ask the owner before publishing.
-- **Built after 1.36.1:** the icon strip for panels on the right edge (setting `status_bar.panel_strip`), and VEGA's name in the AI panel, messages, the default settings file and setting help. They aren't in the 1.36.1 draft.
+- **1.36.2 is being prepared** (started 2026-12-29, Mac only): notes in `vega/release-notes/1.36.2-pre.md`; the "VEGA release" workflow makes the draft `v1.36.2-pre`. Then: put the notes in, check the file, and ask the owner before publishing. **1.36.1 was built but never released** (the owner chose to skip it; it is installed on the owner's Mac).
+- **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
@@ -75,7 +75,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 
 **Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
 
-**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from the version after 1.36.1; Stable keeps them. Not measured yet: compare the first one's build time (1.36.0 took 95 minutes) and app size with 1.36.0's, and try typing and scrolling in it.
+**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from 1.36.2; Stable keeps them. Not measured yet: compare the first one's build time (1.36.0 took 95 minutes) and app size with 1.36.0's, and try typing and scrolling in it.
 
 **Signing:** the certificate "VEGA Code Signing" (valid to 2046) is in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the repo secrets `VEGA_SIGNING_CERTIFICATE` and `VEGA_SIGNING_PASSWORD`. Releases are signed on GitHub, so a new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop) and opens `vega-signing.p12`; its password is in `password.txt`. Never put it in the repository or in a chat.
 

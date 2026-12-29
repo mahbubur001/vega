@@ -6,12 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
-**"Zed" wording (2026-12-29):** for the version after 1.36.1.
+**"Zed" wording (2026-12-29):** for 1.36.2.
 - The AI agent is "VEGA Agent" everywhere it's shown (`agent::VEGA_AGENT_NAME`). `ZED_AGENT_ID` stays "Zed Agent", because every saved thread holds it.
 - The comments of the default settings and key bindings, and the help texts of settings, tasks and key bindings, are upstream's; `crates/release_channel/src/vega_wording.rs` changes the name when they are shown (`zed.rs`, `json_schema_store.rs`). Values in quotes, file names and "Zed's extension registry" stay.
 - MCP servers, their sign-in pages and debug adapters are told "VEGA" as the program's name. Copilot's API still gets "Zed/…", since it may check for known editors.
 
-**Icon strip for panels (2026-12-29; preview `vega/mockups/icon-strip.html`, the owner chose the single strip on the right):** for the version after 1.36.1.
+**Icon strip for panels (2026-12-29; preview `vega/mockups/icon-strip.html`, the owner chose the single strip on the right):** for 1.36.2.
 - All panel icons are in one strip on the window's right edge: right dock, a line, left dock, and the bottom dock at the lower end. `status_bar.panel_strip: false` puts them back in the status bar.
 - Code: `crates/workspace/src/vega_panel_strip.rs`. The buttons are upstream's `PanelButtons` (`dock.rs`) with `in_strip`; only the look, the menu's side and the tooltip differ. `workspace.rs` puts the strip next to the `workspace` element with `beside`, so `Workspace::bounds` (dock resizing) doesn't include it. It is a toolbar for FocusNextPart, with ↑/↓ inside.
 - Sizes are in rems, so the strip is 40 px at the default interface font size and scales with it.
