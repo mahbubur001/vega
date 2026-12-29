@@ -21367,20 +21367,25 @@ dependencies = [
 name = "vega_project_popup"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "collections",
  "db",
+ "editor",
  "fs",
  "git",
  "gpui",
+ "menu",
  "picker",
  "project",
  "recent_projects",
+ "release_channel",
  "remote",
  "settings",
  "theme",
  "ui",
  "util",
  "workspace",
+ "zed_actions",
 ]
 
 [[package]]

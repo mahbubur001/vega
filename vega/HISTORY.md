@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Welcome screen, project popup without a project, sidebar like PhpStorm (2026-12-29; preview `vega/mockups/welcome-picker-sidebar.html`):** for 1.36.3.
+- **Welcome screen:** `crates/vega_project_popup/src/welcome.rs`, handed to the pane through the global `workspace::WelcomeScreen` (that crate depends on `workspace`). The pane shows it where upstream's `WelcomePage` was: no project and no tab. Starting VEGA without a project no longer opens an empty tab, unless `restore_on_startup` is `empty_tab`. While it shows, the strip and an open Project, Git or Outline panel are hidden (`vega_panel_strip::on_welcome_screen`).
+- **Popup:** a window without a project uses `vega_project_popup::empty_widget`. Its projects open in the same window; ⌘ opens a new one. With the threads sidebar open, the title bar still uses upstream's list.
+- **Sidebar:** sizes measured in the owner's PhpStorm, which is in Compact Mode: strip 36, button 24, icon 16, 32 from icon to icon. Colors are the theme's terminal colors (`icon_color`). Project and Commit are above the line (`Group::Main`).
+- **"…" menu:** writes the panel's own `button` setting, or `status_bar.hidden_panels` for panels without one (TODO, Git Log, Remote Host, File Transfer).
+
 **"Zed" wording (2026-12-29):** for 1.36.2.
 - The AI agent is "VEGA Agent" everywhere it's shown (`agent::VEGA_AGENT_NAME`). `ZED_AGENT_ID` stays "Zed Agent", because every saved thread holds it.
 - The comments of the default settings and key bindings, and the help texts of settings, tasks and key bindings, are upstream's; `crates/release_channel/src/vega_wording.rs` changes the name when they are shown (`zed.rs`, `json_schema_store.rs`). Values in quotes, file names and "Zed's extension registry" stay.

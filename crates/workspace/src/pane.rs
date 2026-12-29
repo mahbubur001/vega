@@ -455,6 +455,7 @@ pub struct Pane {
     /// If a certain project item wants to get recreated with specific data, it can persist its data before the recreation here.
     pub project_item_restoration_data: HashMap<ProjectItemKind, Box<dyn Any + Send>>,
     welcome_page: Option<Entity<crate::welcome::WelcomePage>>,
+    vega_welcome: Option<(AnyView, FocusHandle)>,
 }
 
 pub struct ActivationHistoryEntry {
@@ -624,6 +625,7 @@ impl Pane {
             focus_follows_mouse: WorkspaceSettings::get_global(cx).focus_follows_mouse,
             diagnostic_summary_update: Task::ready(()),
             project_item_restoration_data: HashMap::default(),
+            vega_welcome: None,
             welcome_page: None,
         }
     }
@@ -710,6 +712,12 @@ impl Pane {
             {
                 self.last_focus_handle_by_item
                     .insert(active_item.item_id(), focused.downgrade());
+            }
+        } else if self.should_display_welcome_page
+            && let Some((_, focus_handle)) = self.vega_welcome.as_ref()
+        {
+            if self.focus_handle.is_focused(window) {
+                focus_handle.focus(window, cx);
             }
         } else if self.should_display_welcome_page
             && let Some(welcome_page) = self.welcome_page.as_ref()
@@ -832,6 +840,20 @@ impl Pane {
         F: 'static + Fn(&Window, &mut Context<Pane>) -> bool,
     {
         self.should_display_tab_bar = Rc::new(should_display_tab_bar);
+    }
+
+    /// VEGA's welcome screen, when it is available.
+    fn vega_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
+        if self.vega_welcome.is_none() {
+            let crate::WelcomeScreen(build) = cx.try_global::<crate::WelcomeScreen>().copied()?;
+            let (view, focus_handle) = build(self.workspace.clone(), window, cx);
+            if self.focus_handle.is_focused(window) {
+                let focus_handle = focus_handle.clone();
+                window.defer(cx, move |window, cx| focus_handle.focus(window, cx));
+            }
+            self.vega_welcome = Some((view, focus_handle));
+        }
+        self.vega_welcome.as_ref().map(|(view, _)| view.clone())
     }
 
     pub fn set_should_display_welcome_page(&mut self, should_display_welcome_page: bool) {
@@ -4683,6 +4705,8 @@ impl Render for Pane {
                                 ));
                             if has_worktrees || !self.should_display_welcome_page {
                                 placeholder
+                            } else if let Some(welcome) = self.vega_welcome(window, cx) {
+                                placeholder.child(welcome)
                             } else {
                                 if self.welcome_page.is_none() {
                                     let workspace = self.workspace.clone();

@@ -225,6 +225,7 @@ pub struct StatusBarSettings {
     pub active_encoding_button: EncodingDisplayOptions,
     pub pending_keystrokes_indicator: bool,
     pub panel_strip: bool,
+    pub hidden_panels: Vec<String>,
 }
 
 impl Settings for StatusBarSettings {
@@ -239,6 +240,7 @@ impl Settings for StatusBarSettings {
             active_encoding_button: status_bar.active_encoding_button.unwrap(),
             pending_keystrokes_indicator: status_bar.pending_keystrokes_indicator.unwrap(),
             panel_strip: status_bar.panel_strip.unwrap(),
+            hidden_panels: status_bar.hidden_panels.unwrap_or_default(),
         }
     }
 }

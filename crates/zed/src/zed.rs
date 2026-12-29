@@ -6523,6 +6523,7 @@ mod tests {
                 "file_finder",
                 "git",
                 "git_graph",
+                "git_log",
                 "git_panel",
                 "git_picker",
                 "go_to_line",
@@ -9517,7 +9518,8 @@ mod tests {
         assert_eq!(
             startup_windows(cx),
             vec![
-                (Vec::new(), vec![(String::new(), false)]),
+                // VEGA: the welcome screen instead of an empty tab.
+                (Vec::new(), Vec::new()),
                 (Vec::new(), vec![("UNSAVED".to_owned(), true)]),
             ]
         );

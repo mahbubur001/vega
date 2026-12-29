@@ -889,6 +889,9 @@ impl TitleBar {
         if is_project_selected && let Some(workspace) = workspace.upgrade() {
             return vega_project_popup::widget(&workspace, display_name.into(), cx);
         }
+        if let Some(workspace) = workspace.upgrade() {
+            return vega_project_popup::empty_widget(&workspace, display_name.into());
+        }
 
         let focus_handle = workspace
             .upgrade()

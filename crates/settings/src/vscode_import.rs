@@ -850,6 +850,7 @@ impl VsCodeSettings {
             active_encoding_button: None,
             pending_keystrokes_indicator: None,
             panel_strip: None,
+            hidden_panels: None,
         })
     }
 

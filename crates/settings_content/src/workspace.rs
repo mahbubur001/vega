@@ -596,6 +596,11 @@ pub struct StatusBarSettingsContent {
     ///
     /// Default: true
     pub panel_strip: Option<bool>,
+    /// Panels whose icons are hidden, for panels without a `button` setting of
+    /// their own. The strip's "…" menu changes it.
+    ///
+    /// Default: []
+    pub hidden_panels: Option<Vec<String>>,
 }
 
 #[derive(

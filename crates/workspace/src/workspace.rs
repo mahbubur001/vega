@@ -164,6 +164,7 @@ use util::{
     serde::default_true,
 };
 use uuid::Uuid;
+pub use vega_panel_strip::WelcomeScreen;
 pub use workspace_settings::{
     AccessibleMode, AutosaveSetting, BottomDockLayout, EncodingDisplayOptions, FocusFollowsMouse,
     RestoreOnStartupBehavior, StatusBarSettings, TabBarSettings, WorkspaceSettings,
@@ -9191,6 +9192,17 @@ impl Workspace {
         cx: &mut App,
     ) -> Option<Stateful<Div>> {
         if self.zoomed_position == Some(position) {
+            return None;
+        }
+        // VEGA: these only say that no project is open.
+        if vega_panel_strip::on_welcome_screen(self, cx)
+            && dock.read(cx).visible_panel().is_some_and(|panel| {
+                matches!(
+                    panel.persistent_name(),
+                    "Project Panel" | "GitPanel" | "Outline Panel"
+                )
+            })
+        {
             return None;
         }
 
@@ -22373,7 +22385,7 @@ mod tests {
         let icon = cx.debug_bounds("ICON-Terminal").expect("icon in the strip");
         assert!(strip.contains(&icon.center()));
         workspace.update_in(cx, |workspace, window, _| {
-            assert_eq!(strip.size.width, window.rem_size() * 2.5);
+            assert_eq!(strip.size.width, window.rem_size() * (36. / 16.));
             assert_eq!(strip.right(), window.viewport_size().width);
             assert_eq!(workspace.bounds.right(), strip.left());
         });

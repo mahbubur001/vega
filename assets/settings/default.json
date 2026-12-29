@@ -2182,6 +2182,9 @@
     // Whether to show the panels' icons in a strip along the window's right
     // edge instead of in the status bar.
     "panel_strip": true,
+    // Panels whose icons are hidden, for panels without a "button" setting of
+    // their own. The "…" menu of the strip changes it.
+    "hidden_panels": [],
   },
   // Settings specific to the terminal
   "terminal": {

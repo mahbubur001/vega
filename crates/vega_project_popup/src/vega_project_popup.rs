@@ -3,9 +3,11 @@
 //! ⌄. Its popup lists "Open…" and "Clone Repository…", then "Open Projects"
 //! (every window) and "Recent Projects", each with its path and Git branch;
 //! typing filters the list. A right-click offers "Change Project Color",
-//! "Set Custom Project Icon…" and "Show Project Gradient".
+//! "Set Custom Project Icon…" and "Show Project Gradient". A window without a
+//! project has the same popup, and the welcome screen (`welcome.rs`).
 
 mod looks;
+mod welcome;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,6 +99,7 @@ pub fn init(cx: &mut App) {
             looks::avatar(name, color, is_local.then_some(path), size, cx)
         },
     ));
+    welcome::init(cx);
 }
 
 // ---- the title bar widget -----------------------------------------------------------------------
@@ -147,6 +150,28 @@ pub fn widget(workspace: &Entity<Workspace>, name: SharedString, cx: &mut App) -
                 cx,
             )
         })
+        .into_any_element()
+}
+
+/// The widget of a window without a project: the same popup.
+pub fn empty_widget(workspace: &Entity<Workspace>, label: SharedString) -> AnyElement {
+    let weak = workspace.downgrade();
+    PopoverMenu::new("vega-project-popup")
+        .menu(move |window, cx| Some(ProjectPopup::build(weak.clone(), window, cx)))
+        .trigger_with_tooltip(
+            ButtonLike::new("vega-project-widget").child(
+                h_flex()
+                    .gap_1p5()
+                    .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+            ),
+            |_, cx| Tooltip::for_action("Recent Projects", &zed_actions::OpenRecent::default(), cx),
+        )
+        .anchor(gpui::Anchor::TopLeft)
         .into_any_element()
 }
 
@@ -316,7 +341,9 @@ impl ProjectPopup {
             let fs = workspace
                 .upgrade()
                 .map(|workspace| workspace.read(cx).app_state().fs.clone());
+            let has_project = open.iter().any(|open| open.workspace == workspace);
             let delegate = ProjectPopupDelegate {
+                has_project,
                 workspace,
                 open,
                 recent: Vec::new(),
@@ -426,51 +453,7 @@ fn load_recent(
         .collect();
     window
         .spawn(cx, async move |cx| {
-            let workspaces = db
-                .recent_project_workspaces(fs.as_ref())
-                .await
-                .log_err()
-                .unwrap_or_default();
-            let mut recent = Vec::new();
-            for workspace in workspaces {
-                let paths = workspace.paths.paths().to_vec();
-                let Some(first) = paths.first().cloned() else {
-                    continue;
-                };
-                let key = first.to_string_lossy().to_string();
-                if open_keys.contains(&key) {
-                    continue;
-                }
-                let name = paths
-                    .iter()
-                    .filter_map(|path| path.file_name())
-                    .map(|name| name.to_string_lossy().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let (local_root, path_label, branch) = match &workspace.location {
-                    SerializedWorkspaceLocation::Local => (
-                        Some(first.clone()),
-                        first.compact().to_string_lossy().to_string().into(),
-                        head_branch(fs.as_ref(), &first).await,
-                    ),
-                    SerializedWorkspaceLocation::Remote(connection) => {
-                        (None, remote_label(connection, Some(&first)), None)
-                    }
-                };
-                recent.push(RecentProject {
-                    project: Project {
-                        name: name.into(),
-                        key,
-                        local_root,
-                        path_label,
-                        branch,
-                    },
-                    recent: workspace,
-                });
-                if recent.len() == RECENT_LIMIT {
-                    break;
-                }
-            }
+            let recent = recent_projects(db, fs, open_keys).await;
             picker
                 .update_in(cx, |picker, window, cx| {
                     picker.delegate.recent = recent;
@@ -479,6 +462,60 @@ fn load_recent(
                 .log_err();
         })
         .detach();
+}
+
+/// The recent projects, without those in `open_keys`.
+async fn recent_projects(
+    db: WorkspaceDb,
+    fs: Arc<dyn Fs>,
+    open_keys: Vec<String>,
+) -> Vec<RecentProject> {
+    let workspaces = db
+        .recent_project_workspaces(fs.as_ref())
+        .await
+        .log_err()
+        .unwrap_or_default();
+    let mut recent = Vec::new();
+    for workspace in workspaces {
+        let paths = workspace.paths.paths().to_vec();
+        let Some(first) = paths.first().cloned() else {
+            continue;
+        };
+        let key = first.to_string_lossy().to_string();
+        if open_keys.contains(&key) {
+            continue;
+        }
+        let name = paths
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (local_root, path_label, branch) = match &workspace.location {
+            SerializedWorkspaceLocation::Local => (
+                Some(first.clone()),
+                first.compact().to_string_lossy().to_string().into(),
+                head_branch(fs.as_ref(), &first).await,
+            ),
+            SerializedWorkspaceLocation::Remote(connection) => {
+                (None, remote_label(connection, Some(&first)), None)
+            }
+        };
+        recent.push(RecentProject {
+            project: Project {
+                name: name.into(),
+                key,
+                local_root,
+                path_label,
+                branch,
+            },
+            recent: workspace,
+        });
+        if recent.len() == RECENT_LIMIT {
+            break;
+        }
+    }
+    recent
 }
 
 /// The branch checked out in a folder on this machine, from `.git/HEAD`.
@@ -492,15 +529,29 @@ async fn head_branch(fs: &dyn Fs, root: &Path) -> Option<SharedString> {
 enum Command {
     Open,
     CloneRepository,
+    RemoteProjects,
 }
 
 impl Command {
-    const ALL: [Command; 2] = [Command::Open, Command::CloneRepository];
+    const ALL: [Command; 3] = [
+        Command::Open,
+        Command::CloneRepository,
+        Command::RemoteProjects,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Command::Open => "Open…",
             Command::CloneRepository => "Clone Repository…",
+            Command::RemoteProjects => "Remote Projects…",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Command::Open => IconName::FolderOpen,
+            Command::CloneRepository => IconName::GitBranch,
+            Command::RemoteProjects => IconName::Server,
         }
     }
 }
@@ -513,6 +564,9 @@ enum Row {
 }
 
 struct ProjectPopupDelegate {
+    /// Without one, a project opens in this window, and the search field is
+    /// always shown.
+    has_project: bool,
     workspace: WeakEntity<Workspace>,
     open: Vec<OpenProject>,
     recent: Vec<RecentProject>,
@@ -537,6 +591,141 @@ fn matches(query: &str, name: &str, path: &str) -> Option<Vec<usize>> {
         );
     }
     path.to_lowercase().contains(&query).then(Vec::new)
+}
+
+/// Opens a recent project, in this window unless `new_window`.
+fn open_recent(
+    workspace: &WeakEntity<Workspace>,
+    recent: &RecentWorkspace,
+    new_window: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(workspace) = workspace.upgrade() else {
+        return;
+    };
+    let paths = recent.paths.paths().to_vec();
+    match recent.location.clone() {
+        SerializedWorkspaceLocation::Local => {
+            if new_window {
+                workspace.update(cx, |workspace, cx| {
+                    workspace
+                        .open_workspace_for_paths(OpenMode::NewWindow, paths, window, cx)
+                        .detach_and_prompt_err("Failed to open project", window, cx, |_, _, _| {
+                            None
+                        });
+                });
+            } else if let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() {
+                cx.defer(move |cx| {
+                    if let Some(task) = handle
+                        .update(cx, |multi, window, cx| {
+                            multi.open_project(paths, OpenMode::Activate, window, cx)
+                        })
+                        .log_err()
+                    {
+                        task.detach_and_log_err(cx);
+                    }
+                });
+            }
+        }
+        SerializedWorkspaceLocation::Remote(mut connection) => {
+            let app_state = workspace.read(cx).app_state().clone();
+            let requesting_window = if new_window {
+                None
+            } else {
+                window.window_handle().downcast::<MultiWorkspace>()
+            };
+            if let RemoteConnectionOptions::Ssh(connection) = &mut connection {
+                recent_projects::RemoteSettings::get_global(cx)
+                    .fill_connection_options_from_settings(connection);
+            }
+            let open_options = OpenOptions {
+                requesting_window,
+                ..Default::default()
+            };
+            window
+                .spawn(cx, async move |cx| {
+                    recent_projects::open_remote_project(
+                        connection,
+                        paths,
+                        app_state,
+                        open_options,
+                        cx,
+                    )
+                    .await
+                })
+                .detach_and_prompt_err("Failed to open project", window, cx, |_, _, _| None);
+        }
+    }
+}
+
+/// A project's icon, name, path and branch.
+fn project_row(project: &Project, positions: &[usize], cx: &mut App) -> Div {
+    let color = looks::color(&project.key, cx);
+    let avatar = looks::avatar(
+        &project.name,
+        color,
+        project.local_root.as_deref(),
+        px(AVATAR_SIZE),
+        cx,
+    );
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_2()
+        .child(div().pt_0p5().child(avatar))
+        .child(
+            v_flex()
+                .min_w_0()
+                .flex_1()
+                .child(HighlightedLabel::new(project.name.clone(), positions.to_vec()).truncate())
+                .child(
+                    Label::new(project.path_label.clone())
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .truncate(),
+                )
+                .when_some(project.branch.clone(), |this, branch| {
+                    this.child(
+                        h_flex()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                Icon::new(IconName::GitBranch)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                            .child(
+                                Label::new(branch)
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
+                    )
+                }),
+        )
+}
+
+/// Brings an open project to the front.
+fn activate(open: &OpenProject, cx: &mut App) {
+    let handle = open.window;
+    let target = open.workspace.clone();
+    cx.defer(move |cx| {
+        handle
+            .update(cx, |multi, window, cx| {
+                if let Some(workspace) = target.upgrade() {
+                    multi.activate(workspace, None, window, cx);
+                }
+                window.activate_window();
+            })
+            .log_err();
+    });
+}
+
+/// A window without a project is there to be filled.
+fn opens_in_new_window(has_project: bool, by_default: bool, secondary: bool) -> bool {
+    (has_project && by_default) != secondary
 }
 
 impl ProjectPopupDelegate {
@@ -595,72 +784,13 @@ impl ProjectPopupDelegate {
             WorkspaceSettings::get_global(cx).default_open_behavior,
             DefaultOpenBehavior::NewWindow
         );
-        new_window != secondary
+        opens_in_new_window(self.has_project, new_window, secondary)
     }
 
     fn open_recent(&self, ix: usize, secondary: bool, window: &mut Window, cx: &mut App) {
-        let Some(recent) = self.recent.get(ix) else {
-            return;
-        };
-        let Some(workspace) = self.workspace.upgrade() else {
-            return;
-        };
-        let new_window = self.open_in_new_window(secondary, cx);
-        let paths = recent.recent.paths.paths().to_vec();
-        match recent.recent.location.clone() {
-            SerializedWorkspaceLocation::Local => {
-                if new_window {
-                    workspace.update(cx, |workspace, cx| {
-                        workspace
-                            .open_workspace_for_paths(OpenMode::NewWindow, paths, window, cx)
-                            .detach_and_prompt_err(
-                                "Failed to open project",
-                                window,
-                                cx,
-                                |_, _, _| None,
-                            );
-                    });
-                } else if let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() {
-                    cx.defer(move |cx| {
-                        if let Some(task) = handle
-                            .update(cx, |multi, window, cx| {
-                                multi.open_project(paths, OpenMode::Activate, window, cx)
-                            })
-                            .log_err()
-                        {
-                            task.detach_and_log_err(cx);
-                        }
-                    });
-                }
-            }
-            SerializedWorkspaceLocation::Remote(mut connection) => {
-                let app_state = workspace.read(cx).app_state().clone();
-                let requesting_window = if new_window {
-                    None
-                } else {
-                    window.window_handle().downcast::<MultiWorkspace>()
-                };
-                if let RemoteConnectionOptions::Ssh(connection) = &mut connection {
-                    recent_projects::RemoteSettings::get_global(cx)
-                        .fill_connection_options_from_settings(connection);
-                }
-                let open_options = OpenOptions {
-                    requesting_window,
-                    ..Default::default()
-                };
-                window
-                    .spawn(cx, async move |cx| {
-                        recent_projects::open_remote_project(
-                            connection,
-                            paths,
-                            app_state,
-                            open_options,
-                            cx,
-                        )
-                        .await
-                    })
-                    .detach_and_prompt_err("Failed to open project", window, cx, |_, _, _| None);
-            }
+        if let Some(recent) = self.recent.get(ix) {
+            let new_window = self.open_in_new_window(secondary, cx);
+            open_recent(&self.workspace, &recent.recent, new_window, window, cx);
         }
     }
 
@@ -672,59 +802,11 @@ impl ProjectPopupDelegate {
         selected: bool,
         cx: &mut App,
     ) -> AnyElement {
-        let color = looks::color(&project.key, cx);
-        let avatar = looks::avatar(
-            &project.name,
-            color,
-            project.local_root.as_deref(),
-            px(AVATAR_SIZE),
-            cx,
-        );
         ListItem::new(ix)
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(selected)
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap_2()
-                    .child(div().pt_0p5().child(avatar))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                HighlightedLabel::new(project.name.clone(), positions.to_vec())
-                                    .truncate(),
-                            )
-                            .child(
-                                Label::new(project.path_label.clone())
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            )
-                            .when_some(project.branch.clone(), |this, branch| {
-                                this.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .min_w_0()
-                                        .child(
-                                            Icon::new(IconName::GitBranch)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Muted),
-                                        )
-                                        .child(
-                                            Label::new(branch)
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Muted)
-                                                .truncate(),
-                                        ),
-                                )
-                            }),
-                    ),
-            )
+            .child(project_row(project, positions, cx))
             .into_any_element()
     }
 }
@@ -739,7 +821,7 @@ impl PickerDelegate for ProjectPopupDelegate {
     }
 
     fn placeholder_text(&self, _: &mut Window, _: &mut App) -> Arc<str> {
-        "".into()
+        "Search projects".into()
     }
 
     fn match_count(&self) -> usize {
@@ -781,7 +863,7 @@ impl PickerDelegate for ProjectPopupDelegate {
         cx: &mut Context<Picker<Self>>,
     ) -> Option<Div> {
         let editor = editor.render(window, cx);
-        Some(if self.query.is_empty() {
+        Some(if self.query.is_empty() && self.has_project {
             div().h_0().overflow_hidden().child(editor)
         } else {
             h_flex()
@@ -807,6 +889,7 @@ impl PickerDelegate for ProjectPopupDelegate {
                         create_new_window: None,
                     }),
                     Command::CloneRepository => Box::new(git::Clone),
+                    Command::RemoteProjects => Box::new(zed_actions::OpenRemote::default()),
                 };
                 window.dispatch_action(action, cx);
             }
@@ -814,18 +897,7 @@ impl PickerDelegate for ProjectPopupDelegate {
                 let Some(open) = self.open.get(*ix) else {
                     return;
                 };
-                let handle = open.window;
-                let target = open.workspace.clone();
-                cx.defer(move |cx| {
-                    handle
-                        .update(cx, |multi, window, cx| {
-                            if let Some(workspace) = target.upgrade() {
-                                multi.activate(workspace, None, window, cx);
-                            }
-                            window.activate_window();
-                        })
-                        .log_err();
-                });
+                activate(open, cx);
             }
             Some(Row::Recent(ix, _)) => self.open_recent(*ix, secondary, window, cx),
             Some(Row::Header(_)) | None => return,
@@ -848,7 +920,16 @@ impl PickerDelegate for ProjectPopupDelegate {
                     .inset(true)
                     .spacing(ListItemSpacing::Sparse)
                     .toggle_state(selected)
-                    .child(HighlightedLabel::new(command.label(), positions.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Icon::new(command.icon())
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted),
+                            )
+                            .child(HighlightedLabel::new(command.label(), positions.clone())),
+                    )
                     .into_any_element(),
             ),
             Row::Header(title) => Some(
@@ -880,7 +961,7 @@ impl PickerDelegate for ProjectPopupDelegate {
 
 #[cfg(test)]
 mod tests {
-    use super::matches;
+    use super::{matches, opens_in_new_window};
 
     #[test]
     fn speed_search_matches_name_then_path() {
@@ -888,5 +969,13 @@ mod tests {
         assert_eq!(matches("EG", "vega", "~/dev/vega"), Some(vec![1, 2]));
         assert_eq!(matches("dev", "vega", "~/dev/vega"), Some(vec![]));
         assert_eq!(matches("zzz", "vega", "~/dev/vega"), None);
+    }
+
+    #[test]
+    fn a_window_without_a_project_is_reused() {
+        assert!(!opens_in_new_window(false, true, false));
+        assert!(opens_in_new_window(false, true, true));
+        assert!(opens_in_new_window(true, true, false));
+        assert!(!opens_in_new_window(true, false, false));
     }
 }

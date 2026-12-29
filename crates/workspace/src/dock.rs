@@ -382,6 +382,7 @@ pub struct PanelButtons {
     dock: Entity<Dock>,
     // VEGA: drawn in the panel strip, not in the status bar.
     in_strip: bool,
+    strip_group: Option<crate::vega_panel_strip::Group>,
     _settings_subscription: Subscription,
 }
 
@@ -917,6 +918,14 @@ impl Dock {
         }
     }
 
+    pub(crate) fn panels(&self) -> impl Iterator<Item = &Arc<dyn PanelHandle>> {
+        self.panel_entries.iter().map(|entry| &entry.panel)
+    }
+
+    pub(crate) fn workspace(&self) -> &WeakEntity<Workspace> {
+        &self.workspace
+    }
+
     pub fn panels_len(&self) -> usize {
         self.panel_entries.len()
     }
@@ -1377,13 +1386,31 @@ impl PanelButtons {
         Self {
             dock,
             in_strip: false,
+            strip_group: None,
             _settings_subscription: settings_subscription,
         }
     }
 
-    pub(crate) fn in_strip(mut self) -> Self {
+    pub(crate) fn in_strip(mut self, group: Option<crate::vega_panel_strip::Group>) -> Self {
         self.in_strip = true;
+        self.strip_group = group;
         self
+    }
+
+    fn icon(&self, panel: &dyn PanelHandle, window: &Window, cx: &App) -> Option<ui::IconName> {
+        let name = panel.persistent_name();
+        if self.strip_group.is_some_and(|group| !group.holds(name))
+            || crate::vega_panel_strip::is_hidden(name, cx)
+        {
+            return None;
+        }
+        let icon = panel.icon(window, cx)?;
+        // Git Log is next to it in the strip and also looks like a branch.
+        Some(if self.in_strip && name == "GitPanel" {
+            ui::IconName::GitCommit
+        } else {
+            icon
+        })
     }
 
     pub(crate) fn has_buttons(&self, window: &Window, cx: &App) -> bool {
@@ -1391,7 +1418,7 @@ impl PanelButtons {
             .read(cx)
             .panel_entries
             .iter()
-            .any(|entry| entry.panel.icon(window, cx).is_some())
+            .any(|entry| self.icon(entry.panel.as_ref(), window, cx).is_some())
     }
 }
 
@@ -1420,7 +1447,7 @@ impl Render for PanelButtons {
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
-                let icon = entry.panel.icon(window, cx)?;
+                let icon = self.icon(entry.panel.as_ref(), window, cx)?;
                 let icon_tooltip = entry
                     .panel
                     .icon_tooltip(window, cx)
@@ -1472,7 +1499,9 @@ impl Render for PanelButtons {
                                 DockPosition::Bottom,
                             ];
 
-                            let panel_hide = panel.hide_button_setting(cx);
+                            let panel_hide = panel
+                                .hide_button_setting(cx)
+                                .or_else(|| Some(crate::vega_panel_strip::set_shown(name, false)));
                             ContextMenu::build(window, cx, |mut menu, _, cx| {
                                 let mut has_position_entries = false;
                                 for position in POSITIONS {
@@ -1577,7 +1606,12 @@ impl Render for PanelButtons {
                                 });
 
                             let button = if in_strip {
-                                crate::vega_panel_strip::button_look(button, is_active_button, cx)
+                                crate::vega_panel_strip::button_look(
+                                    name,
+                                    button,
+                                    is_active_button,
+                                    cx,
+                                )
                             } else {
                                 button.into_any_element()
                             };
@@ -1595,7 +1629,10 @@ impl Render for PanelButtons {
             .collect();
 
         if in_strip {
-            return v_flex().flex_none().gap_1().children(buttons);
+            return v_flex()
+                .flex_none()
+                .gap(crate::vega_panel_strip::gap())
+                .children(buttons);
         }
 
         if dock_position == DockPosition::Right {
