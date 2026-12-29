@@ -9,7 +9,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **New in 1.36.2:** the icon strip, VEGA's name in the AI panel and messages, the trust window, the account menu, the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
-- **Built after 1.36.3, for the next version:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md` (the version number isn't raised yet).
+- **Built after 1.36.3, for the next version:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md`.
 - **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner

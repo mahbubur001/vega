@@ -2,7 +2,7 @@
 description = "The fast, collaborative code editor."
 edition.workspace = true
 name = "zed"
-version = "1.36.3"
+version = "1.36.4"
 publish.workspace = true
 license = "GPL-3.0-or-later"
 default-run = "vega"
