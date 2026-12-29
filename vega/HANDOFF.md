@@ -5,7 +5,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 ## Current state (2026-12-29)
 
 - **Published:** VEGA Preview 1.36.2 (2026-12-29), https://github.com/mahbubur001/vega/releases/tag/v1.36.2-pre (tag on `a43932ea24`). Mac only, so no projects on Linux servers over SSH. Checksum, signature and public download were checked; the app wasn't started before publishing. It's the only release: 1.36.0 was deleted on the owner's yes (its tag stays), and 1.36.1 was built but never released.
-- **Built after 1.36.2, for 1.36.3:** File › Recent Projects, the "Open Project" question, the project popup in a window without a project, the sidebar in PhpStorm's sizes with colored icons and a "…" menu, and Scratches in the sidebar (notes: `vega/release-notes/1.36.3-pre.md`; preview `vega/mockups/welcome-picker-sidebar.html`, approved by the owner).
+- **1.36.3 is a finished private draft, waiting for the owner's yes** (built from `036b9afe0a`; checksum, version and signature checked, and the app starts and opens a project). After publishing, delete 1.36.2. It contains: File › Recent Projects, the "Open Project" question, the project popup in a window without a project, the sidebar in PhpStorm's sizes with colored icons and a "…" menu, and Scratches in the sidebar (notes: `vega/release-notes/1.36.3-pre.md`; preview `vega/mockups/welcome-picker-sidebar.html`, approved by the owner).
 - **New in 1.36.2:** the icon strip, VEGA's name in the AI panel and messages, the trust window, the account menu, the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `653d9b9fb1`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
@@ -74,13 +74,13 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 ## Making a release
 
 1. Raise `version` in `crates/zed/Cargo.toml` if the tag `v<version>-pre` exists; the updater compares only `x.y.z`. `crates/zed/RELEASE_CHANNEL` stays `dev`.
-2. Run the "VEGA release" workflow (`.github/workflows/vega_release.yml`, about an hour). It makes a signed draft.
+2. Run the "VEGA release" workflow (`.github/workflows/vega_release.yml`; 15 to 50 minutes, plus waiting for a free Mac). It makes a signed draft.
 3. Write the notes (`vega/release-notes/`), check the draft's files, then the owner publishes.
 4. **After a new Preview is public, delete all older Preview releases** (owner, 2026-12-29, standing instruction). First check that the new one's public download works; keep the git tags; never touch Stable releases or drafts. `gh release delete <tag> --yes`. Then tell the owner which ones were deleted.
 
 **Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
 
-**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from 1.36.2; Stable keeps them. 1.36.2, the first one: Mac job 48 minutes without stored dependencies (1.36.0: about 95), download 128 MB (112), app 324 MB (1.36.1: 276). Still to try: typing and scrolling in it.
+**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from 1.36.2; Stable keeps them. 1.36.2, the first one: Mac job 48 minutes without stored dependencies (1.36.0: about 95), download 128 MB (112), app 324 MB (1.36.1: 276). 1.36.3, with stored dependencies: Mac job 14 minutes. Still to try: typing and scrolling in it.
 
 **Signing:** the certificate "VEGA Code Signing" (valid to 2046) is in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the repo secrets `VEGA_SIGNING_CERTIFICATE` and `VEGA_SIGNING_PASSWORD`. Releases are signed on GitHub, so a new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop) and opens `vega-signing.p12`; its password is in `password.txt`. Never put it in the repository or in a chat.
 
