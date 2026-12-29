@@ -4,23 +4,101 @@
 
 use editor::{Editor, EditorEvent};
 use gpui::{
-    Action, AnyView, App, Context, Entity, FocusHandle, Focusable, PathPromptOptions, Render,
-    ScrollHandle, SharedString, Subscription, WeakEntity, Window, prelude::*, rems,
+    Action, AnyView, App, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    PathPromptOptions, Render, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity,
+    Window, prelude::*, px, rems,
 };
 use release_channel::{AppVersion, ReleaseChannel};
 use ui::{
-    Button, ButtonStyle, Icon, IconButton, IconName, IconSize, Label, LabelSize, ListItem,
-    ListItemSpacing, Tooltip, Vector, VectorName, WithScrollbar as _, prelude::*, rems_from_px,
+    ButtonLike, ButtonSize, ButtonStyle, HighlightedLabel, Icon, IconButton, IconName, IconSize,
+    Label, LabelSize, Tooltip, Vector, VectorName, WithScrollbar as _, prelude::*, rems_from_px,
 };
 use workspace::notifications::DetachAndPromptErr as _;
 use workspace::{MultiWorkspace, OpenOptions, WelcomeScreen, Workspace, WorkspaceDb};
 
 use crate::{
-    OpenProject, Project, RecentProject, activate, matches, open_projects, open_recent,
-    opens_in_new_window, project_row, recent_projects,
+    AVATAR_SIZE, OpenProject, Project, RecentProject, activate, looks, matches, open_projects,
+    open_recent, opens_in_new_window, recent_projects,
 };
 
-const SIDE_WIDTH: f32 = 215.;
+// Sizes measured in PhpStorm's welcome window (Compact Mode).
+const SIDE_WIDTH: f32 = 224.;
+const SIDE_HEADER_HEIGHT: f32 = 84.;
+const PLACE_HEIGHT: f32 = 33.;
+const TOOLS_HEIGHT: f32 = 63.;
+/// From the edges of an area to its rows, and to the line below the search.
+const EDGE: f32 = 12.;
+/// A project's name, folder and branch.
+const LINE_HEIGHT: f32 = 20.;
+const TEXT: LabelSize = LabelSize::Custom(rems(13. / 16.));
+
+/// A row with room around its content, more than a `ListItem` has.
+fn row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+    let colors = cx.theme().colors();
+    h_flex()
+        .id(id)
+        .w_full()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.ghost_element_hover))
+        .active(|style| style.bg(colors.ghost_element_active))
+        .when(selected, |this| this.bg(colors.ghost_element_selected))
+}
+
+fn project_content(project: &Project, positions: &[usize], cx: &mut App) -> Div {
+    let color = looks::color(&project.key, cx);
+    let avatar = looks::avatar(
+        &project.name,
+        color,
+        project.local_root.as_deref(),
+        px(AVATAR_SIZE),
+        cx,
+    );
+    let line = || h_flex().h(rems_from_px(LINE_HEIGHT)).min_w_0();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_3()
+        .child(div().flex_none().pt_1().child(avatar))
+        .child(
+            v_flex()
+                .min_w_0()
+                .flex_1()
+                .child(
+                    line().child(
+                        HighlightedLabel::new(project.name.clone(), positions.to_vec())
+                            .size(TEXT)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    line().child(
+                        Label::new(project.path_label.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+                )
+                .when_some(project.branch.clone(), |this, branch| {
+                    this.child(
+                        line()
+                            .gap_1p5()
+                            .child(
+                                Icon::new(IconName::GitBranch)
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted),
+                            )
+                            .child(
+                                Label::new(branch)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
+                    )
+                }),
+        )
+}
 
 pub(crate) fn init(cx: &mut App) {
     cx.set_global(WelcomeScreen(|workspace, window, cx| {
@@ -196,39 +274,35 @@ impl Welcome {
         // Without the commit that a build adds.
         let version = AppVersion::global(cx);
         let version = format!("{}.{}.{}", version.major, version.minor, version.patch);
-        let place =
-            |id: &'static str, label: &'static str, icon: Option<IconName>| {
-                ListItem::new(id)
-                    .inset(true)
-                    .spacing(ListItemSpacing::Sparse)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .when(icon.is_some(), |this| this.pl_4())
-                            .children(icon.map(|icon| {
-                                Icon::new(icon).size(IconSize::Small).color(Color::Muted)
-                            }))
-                            .child(Label::new(label)),
-                    )
-            };
+        let place = |id: &'static str, label: &'static str, icon: Option<IconName>| {
+            row(id, id == "projects", cx)
+                .h(rems_from_px(PLACE_HEIGHT))
+                .pl(rems_from_px(if icon.is_some() { 41_f32 } else { 22_f32 }))
+                .gap_1p5()
+                .children(
+                    icon.map(|icon| Icon::new(icon).size(IconSize::Small).color(Color::Muted)),
+                )
+                .child(Label::new(label).size(TEXT))
+        };
         v_flex()
             .flex_none()
             .w(rems_from_px(SIDE_WIDTH))
             .h_full()
-            .py_4()
-            .px_1()
+            .px(rems_from_px(EDGE))
+            .pb(rems_from_px(19_f32))
             .bg(colors.panel_background)
             .border_r_1()
             .border_color(colors.border)
             .child(
                 h_flex()
-                    .px_3()
-                    .pb_4()
-                    .gap_2p5()
-                    .child(Vector::square(VectorName::ZedLogo, rems_from_px(28_f32)))
+                    .flex_none()
+                    .h(rems_from_px(SIDE_HEADER_HEIGHT))
+                    .pl_2()
+                    .gap_3()
+                    .child(Vector::square(VectorName::ZedLogo, rems_from_px(24_f32)))
                     .child(
                         v_flex()
-                            .child(Label::new(ReleaseChannel::global(cx).display_name()))
+                            .child(Label::new(ReleaseChannel::global(cx).display_name()).size(TEXT))
                             .child(
                                 Label::new(version)
                                     .size(LabelSize::XSmall)
@@ -236,13 +310,12 @@ impl Welcome {
                             ),
                     ),
             )
-            .child(place("projects", "Projects", None).toggle_state(true))
+            .child(place("projects", "Projects", None))
             .child(
-                div()
-                    .px_3()
-                    .pt_2()
-                    .pb_1()
-                    .child(Label::new("Remote Projects").color(Color::Muted)),
+                h_flex()
+                    .h(rems_from_px(PLACE_HEIGHT))
+                    .pl(rems_from_px(22_f32))
+                    .child(Label::new("Remote Projects").size(TEXT).color(Color::Muted)),
             )
             .child(
                 place("ssh", "SSH", Some(IconName::TerminalAlt))
@@ -254,10 +327,8 @@ impl Welcome {
                 ),
             )
             .child(
-                div().pt_2().child(
-                    place("customize", "Customize", None)
-                        .on_click(dispatch(zed_actions::OpenOnboarding)),
-                ),
+                place("customize", "Customize", None)
+                    .on_click(dispatch(zed_actions::OpenOnboarding)),
             )
             .child(
                 place("extensions", "Extensions", None)
@@ -265,7 +336,7 @@ impl Welcome {
             )
             .child(div().flex_1())
             .child(
-                div().px_2().child(
+                div().pl_1().child(
                     IconButton::new("settings", IconName::Settings)
                         .icon_size(IconSize::Small)
                         .icon_color(Color::Muted)
@@ -278,13 +349,25 @@ impl Welcome {
 
     fn render_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let button = |id: &'static str, label: &'static str| {
-            Button::new(id, label).style(ButtonStyle::Outlined)
+            ButtonLike::new(id)
+                .style(ButtonStyle::Outlined)
+                .size(ButtonSize::Medium)
+                .aria_label(label)
+                .child(
+                    h_flex()
+                        .min_w(rems_from_px(54_f32))
+                        .px_1()
+                        .justify_center()
+                        .child(Label::new(label).size(TEXT)),
+                )
         };
         h_flex()
             .flex_none()
-            .w_full()
-            .px_4()
-            .py_2p5()
+            .min_h(rems_from_px(TOOLS_HEIGHT))
+            .mx(rems_from_px(EDGE))
+            .pl_2()
+            .pr_1()
+            .py_2()
             .gap_2()
             .flex_wrap()
             .border_b_1()
@@ -303,7 +386,7 @@ impl Welcome {
             )
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_1p5()
                     .child(button("new-file", "New File").on_click(dispatch(workspace::NewFile)))
                     .child(button("open", "Open").on_click(dispatch(workspace::Open {
                         create_new_window: None,
@@ -331,11 +414,11 @@ impl Welcome {
             .filter_map(|(ix, (entry, positions))| {
                 let project = self.entries.get(*entry)?.project();
                 Some(
-                    ListItem::new(("project", ix))
-                        .inset(true)
-                        .spacing(ListItemSpacing::Sparse)
-                        .toggle_state(ix == self.selected)
-                        .child(project_row(project, positions, cx).py_1())
+                    row(("project", ix), ix == self.selected, cx)
+                        .flex_none()
+                        .px(rems_from_px(18_f32))
+                        .py_1p5()
+                        .child(project_content(project, positions, cx))
                         .on_click(cx.listener(
                             move |this, event: &gpui::ClickEvent, window, cx| {
                                 this.selected = ix;
@@ -354,15 +437,14 @@ impl Welcome {
                 v_flex()
                     .id("projects")
                     .size_full()
-                    .py_2()
-                    .px_1()
+                    .p(rems_from_px(EDGE))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(rows)
                     .children(message.map(|message| {
                         div()
-                            .px_3()
-                            .py_2()
+                            .px(rems_from_px(18_f32))
+                            .py_1p5()
                             .child(Label::new(message).color(Color::Muted))
                     })),
             )
