@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**More PHP inspections (2026-12-30, phase 4, parts 1 and 2):** Settings › PHP › Inspections, all off by default, saved per project.
+- **Intelephense beside phpactor:** only for its diagnostics; `crates/project/src/vega_php_problems.rs` takes its other capabilities away when phpactor runs too. Messages both report come from Intelephense (list of phpactor codes in that file), and phpactor checks the open files again when Intelephense starts or stops.
+- **Why it's off:** on a copy of `classified-listing` with 10 open files phpactor used 82 MB and Intelephense 324 MB (peak 346).
+- **PHPStan and PHP_CodeSniffer:** phpactor runs them; VEGA finds them in `vendor/bin`, Composer's global folder or `PATH` (`php_settings/src/linters.rs`) and writes phpactor's options to `.vega/settings.json`. One that isn't found stays off. Tried with stand-in scripts, not yet with the real tools.
+- **Left in phase 4:** our own checks and Inspect Project.
+
 **Hover box like PhpStorm's (2026-12-30, asked for by the owner with screenshots):** for the version after 1.36.4.
 - **Typo or problem on top:** `crates/editor/src/vega_hover.rs`. "Typo: In word '…'", the first fix (⌥⇧Enter, `editor::ApplyHoverFix`) and "More actions…" (⌥Enter). A provider names its problems with `CodeActionProvider::problem_at`; for a diagnostic the box adds the first quick fix once the language server has answered.
 - **Function help on arguments:** on a plain value (`'ABSPATH'`, a number) VEGA asks for the function that is called. On a variable it still shows the variable.

@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod interpreters;
+pub mod linters;
 mod phpactor;
 pub mod store;
 pub mod stubs;

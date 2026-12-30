@@ -23,6 +23,21 @@ pub struct PhpConfig {
     pub stubs: Option<Vec<String>>,
     /// List Composer packages under External Libraries.
     pub composer_libraries: bool,
+    /// Intelephense next to phpactor, for the problems only it finds.
+    pub intelephense: bool,
+    pub phpstan: bool,
+    /// `5`; `None` is the level in the project's PHPStan configuration.
+    pub phpstan_level: Option<String>,
+    pub code_sniffer: bool,
+    /// `WordPress`; `None` is the project's `phpcs.xml`.
+    pub code_sniffer_standard: Option<String>,
+}
+
+/// Where PHPStan and PHP_CodeSniffer are, if they were found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Linters {
+    pub phpstan: Option<PathBuf>,
+    pub code_sniffer: Option<PathBuf>,
 }
 
 impl Default for PhpConfig {
@@ -33,6 +48,11 @@ impl Default for PhpConfig {
             include_paths: Vec::new(),
             stubs: None,
             composer_libraries: true,
+            intelephense: false,
+            phpstan: false,
+            phpstan_level: None,
+            code_sniffer: false,
+            code_sniffer_standard: None,
         }
     }
 }
@@ -81,11 +101,17 @@ pub fn settings_with_lsp_keys(
     settings: &str,
     config: &PhpConfig,
     stub_dir: Option<&Path>,
+    linters: &Linters,
 ) -> String {
     let text = settings_with_stub_keys(settings, stub_dir);
+    let text = settings_with_language_servers(text, config.intelephense);
+    let text = apply_edits(
+        text,
+        linter_options(config, linters).map(|(key, value)| ([PHPACTOR, &[key]].concat(), value)),
+    );
     let include_paths = (!config.include_paths.is_empty()).then(|| json!(config.include_paths));
     let level = config.language_level.as_deref();
-    let edits: [(Vec<&str>, Option<Value>); 5] = [
+    let edits: [(Vec<&str>, Option<Value>); 6] = [
         (
             [INTELEPHENSE, &["environment", "includePaths"]].concat(),
             include_paths.clone(),
@@ -103,8 +129,63 @@ pub fn settings_with_lsp_keys(
             level.map(|level| json!(level)),
         ),
         ([PHPACTOR, &["indexer.stub_paths"]].concat(), include_paths),
+        // phpactor and Prettier format; Intelephense would be a second one.
+        (
+            [INTELEPHENSE, &["format", "enable"]].concat(),
+            config.intelephense.then(|| json!(false)),
+        ),
     ];
     apply_edits(text, edits)
+}
+
+/// phpactor's options for PHPStan and PHP_CodeSniffer. One that wasn't found
+/// stays off: phpactor would report an error for every file.
+pub fn linter_options(config: &PhpConfig, linters: &Linters) -> [(&'static str, Option<Value>); 7] {
+    let phpstan = linters.phpstan.as_ref().filter(|_| config.phpstan);
+    let sniffer = linters
+        .code_sniffer
+        .as_ref()
+        .filter(|_| config.code_sniffer);
+    let path = |path: &PathBuf| json!(path.to_string_lossy());
+    [
+        (
+            "language_server_phpstan.enabled",
+            phpstan.map(|_| json!(true)),
+        ),
+        ("language_server_phpstan.bin", phpstan.map(path)),
+        (
+            "language_server_phpstan.level",
+            phpstan
+                .and(config.phpstan_level.as_ref())
+                .map(|level| json!(level)),
+        ),
+        ("php_code_sniffer.enabled", sniffer.map(|_| json!(true))),
+        ("php_code_sniffer.bin", sniffer.map(path)),
+        // Where it looks for `phpcs.xml`.
+        (
+            "php_code_sniffer.cwd",
+            sniffer.map(|_| json!("%project_root%")),
+        ),
+        (
+            "php_code_sniffer.args",
+            sniffer
+                .and(config.code_sniffer_standard.as_ref())
+                .map(|standard| json!([format!("--standard={standard}")])),
+        ),
+    ]
+}
+
+/// Adds Intelephense to the project's PHP language servers, or takes our list
+/// out again. A list someone wrote by hand stays when it's switched off.
+fn settings_with_language_servers(text: String, intelephense: bool) -> String {
+    let path = ["languages", "PHP", "language_servers"];
+    let ours = json!(["phpactor", "intelephense", "!phptools", "!phpantom", "..."]);
+    let is_ours = settings_json::parse_json_with_comments::<Value>(&text)
+        .is_ok_and(|value| value["languages"]["PHP"]["language_servers"] == ours);
+    if intelephense == is_ours {
+        return text;
+    }
+    apply_edits(text, [(path.to_vec(), intelephense.then_some(ours))])
 }
 
 /// `settings.json` text with phpactor pointed at the downloaded stubs
@@ -202,7 +283,12 @@ mod tests {
             stubs: Some(vec!["Core".into(), "standard".into()]),
             ..Default::default()
         };
-        let text = settings_with_lsp_keys("{\n  \"tab_size\": 4\n}\n", &config, None);
+        let text = settings_with_lsp_keys(
+            "{\n  \"tab_size\": 4\n}\n",
+            &config,
+            None,
+            &Linters::default(),
+        );
         let value: Value = settings_json::parse_json_with_comments(&text).unwrap();
         assert_eq!(value["tab_size"], 4);
         let intelephense = &value["lsp"]["intelephense"]["settings"]["intelephense"];
@@ -217,7 +303,7 @@ mod tests {
         assert_eq!(phpactor["indexer.stub_paths"], json!(["/libs/wordpress"]));
 
         // Back to the defaults: the keys go away, the rest stays.
-        let text = settings_with_lsp_keys(&text, &PhpConfig::default(), None);
+        let text = settings_with_lsp_keys(&text, &PhpConfig::default(), None, &Linters::default());
         let value: Value = settings_json::parse_json_with_comments(&text).unwrap();
         assert_eq!(value["tab_size"], 4);
         let intelephense = &value["lsp"]["intelephense"]["settings"]["intelephense"];
@@ -234,9 +320,75 @@ mod tests {
             "",
             &PhpConfig::default(),
             None,
+            &Linters::default(),
         ))
         .unwrap();
         assert_eq!(value, json!({}));
+    }
+
+    #[test]
+    fn switches_inspections_on_and_off() {
+        let config = PhpConfig {
+            intelephense: true,
+            phpstan: true,
+            phpstan_level: Some("5".into()),
+            code_sniffer: true,
+            code_sniffer_standard: Some("WordPress".into()),
+            ..Default::default()
+        };
+        let linters = Linters {
+            phpstan: Some("/shop/vendor/bin/phpstan".into()),
+            code_sniffer: None,
+        };
+        let read = |text: &str| -> Value { settings_json::parse_json_with_comments(text).unwrap() };
+        let before = "{\n  \"tab_size\": 4\n}\n";
+        let text = settings_with_lsp_keys(before, &config, None, &linters);
+        let value = read(&text);
+        assert_eq!(
+            value["languages"]["PHP"]["language_servers"],
+            json!(["phpactor", "intelephense", "!phptools", "!phpantom", "..."])
+        );
+        assert_eq!(
+            value["lsp"]["intelephense"]["settings"]["intelephense"]["format"]["enable"],
+            false
+        );
+        let phpactor = &value["lsp"]["phpactor"]["initialization_options"];
+        assert_eq!(phpactor["language_server_phpstan.enabled"], true);
+        assert_eq!(phpactor["language_server_phpstan.level"], "5");
+        assert_eq!(
+            phpactor["language_server_phpstan.bin"],
+            "/shop/vendor/bin/phpstan"
+        );
+        // It wasn't found.
+        assert!(phpactor.get("php_code_sniffer.enabled").is_none());
+
+        let linters = Linters {
+            code_sniffer: Some("/bin/phpcs".into()),
+            ..linters
+        };
+        let text = settings_with_lsp_keys(&text, &config, None, &linters);
+        assert_eq!(
+            read(&text)["lsp"]["phpactor"]["initialization_options"]["php_code_sniffer.args"],
+            json!(["--standard=WordPress"])
+        );
+
+        let value = read(&settings_with_lsp_keys(
+            &text,
+            &PhpConfig::default(),
+            None,
+            &linters,
+        ));
+        assert!(value["languages"]["PHP"].get("language_servers").is_none());
+        assert_eq!(
+            value["lsp"]["phpactor"]["initialization_options"],
+            json!({})
+        );
+        assert_eq!(value["tab_size"], 4);
+
+        // A list of one's own isn't ours to remove.
+        let own = r#"{"languages": {"PHP": {"language_servers": ["intelephense"]}}}"#;
+        let kept = settings_with_lsp_keys(own, &PhpConfig::default(), None, &linters);
+        assert_eq!(kept, own);
     }
 
     #[test]
@@ -246,6 +398,7 @@ mod tests {
             "{\n  \"tab_size\": 4\n}\n",
             &PhpConfig::default(),
             Some(stubs),
+            &Linters::default(),
         );
         let value: Value = settings_json::parse_json_with_comments(&text).unwrap();
         let phpactor = &value["lsp"]["phpactor"]["initialization_options"];

@@ -3622,6 +3622,104 @@ async fn test_single_file_worktrees_diagnostics(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// VEGA
+#[gpui::test]
+async fn test_intelephense_beside_phpactor_only_finds_problems(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.project.all_languages.languages.0.insert(
+                    "PHP".into(),
+                    LanguageSettingsContent {
+                        language_servers: Some(vec!["phpactor".into(), "intelephense".into()]),
+                        ..Default::default()
+                    },
+                );
+            });
+        });
+    });
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/shop"), json!({ "a.php": "<?php nope();" }))
+        .await;
+    let project = Project::test(fs, [path!("/shop").as_ref()], cx).await;
+    let languages = project.read_with(cx, |project, _| project.languages().clone());
+    languages.add(Arc::new(Language::new(
+        LanguageConfig {
+            name: "PHP".into(),
+            matcher: Arc::new(LanguageMatcher {
+                path_suffixes: vec!["php".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        None,
+    )));
+    let start = |name: &'static str| {
+        languages.register_fake_lsp(
+            "PHP",
+            FakeLspAdapter {
+                name,
+                capabilities: lsp::ServerCapabilities {
+                    hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+    };
+    let mut phpactors = start("phpactor");
+    let mut intelephenses = start("intelephense");
+    let (buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/shop/a.php"), cx)
+        })
+        .await
+        .unwrap();
+    let phpactor = phpactors.next().await.unwrap();
+    let intelephense = intelephenses.next().await.unwrap();
+    cx.run_until_parked();
+
+    project.read_with(cx, |project, cx| {
+        let lsp_store = project.lsp_store();
+        let hovers = |id| {
+            let server = lsp_store.read(cx).language_server_for_id(id).unwrap();
+            server.capabilities().hover_provider.is_some()
+        };
+        assert!(hovers(phpactor.server.server_id()));
+        assert!(!hovers(intelephense.server.server_id()));
+    });
+
+    let publish = |codes: &[&str]| lsp::PublishDiagnosticsParams {
+        uri: Uri::from_file_path(path!("/shop/a.php")).unwrap(),
+        version: None,
+        diagnostics: codes
+            .iter()
+            .map(|code| lsp::Diagnostic {
+                range: lsp::Range::new(lsp::Position::new(0, 6), lsp::Position::new(0, 10)),
+                code: Some(lsp::NumberOrString::String(code.to_string())),
+                message: lsp::DiagnosticMessage::from(*code),
+                ..Default::default()
+            })
+            .collect(),
+    };
+    phpactor.notify::<lsp::notification::PublishDiagnostics>(publish(&[
+        "worse.unresolved_name",
+        "worse.missing_return_type",
+    ]));
+    intelephense.notify::<lsp::notification::PublishDiagnostics>(publish(&["P1010"]));
+    cx.run_until_parked();
+    buffer.read_with(cx, |buffer, _| {
+        let mut found = buffer
+            .snapshot()
+            .diagnostics_in_range::<_, usize>(0..buffer.len(), false)
+            .map(|entry| entry.diagnostic.message.as_str().to_string())
+            .collect::<Vec<_>>();
+        found.sort();
+        assert_eq!(found, ["P1010", "worse.missing_return_type"]);
+    });
+}
+
 #[gpui::test]
 async fn test_omitted_diagnostics(cx: &mut gpui::TestAppContext) {
     init_test(cx);

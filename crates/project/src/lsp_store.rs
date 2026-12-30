@@ -13836,8 +13836,14 @@ impl LspStore {
         anyhow::ensure!(self.mode.is_local(), "called update_diagnostics on remote");
         let updates = lsp_diagnostics
             .into_iter()
-            .filter_map(|update| {
+            .filter_map(|mut update| {
                 let abs_path = update.diagnostics.uri.to_file_path().ok()?;
+                // VEGA
+                if self.intelephense_runs_beside(update.server_id) {
+                    crate::vega_php_problems::remove_duplicates(
+                        &mut update.diagnostics.diagnostics,
+                    );
+                }
                 Some(DocumentDiagnosticsUpdate {
                     diagnostics: self.lsp_to_document_diagnostics(
                         abs_path,
@@ -13856,6 +13862,24 @@ impl LspStore {
             .collect();
         self.merge_diagnostic_entries(updates, merge, cx)?;
         Ok(())
+    }
+
+    /// VEGA: whether `server_id` is a phpactor whose project has a running
+    /// Intelephense too.
+    fn intelephense_runs_beside(&self, server_id: LanguageServerId) -> bool {
+        use crate::vega_php_problems::{INTELEPHENSE, PHPACTOR};
+        let Some(local) = self.as_local() else {
+            return false;
+        };
+        local
+            .language_server_ids
+            .iter()
+            .filter(|(seed, state)| state.id == server_id && seed.name == PHPACTOR)
+            .any(|(seed, _)| {
+                local
+                    .language_servers_for_worktree(seed.worktree_id)
+                    .any(|server| server.name() == INTELEPHENSE)
+            })
     }
 
     fn lsp_to_document_diagnostics(
@@ -14056,6 +14080,12 @@ impl LspStore {
         // indicating that the server is up and running and ready
         let workspace_folders = workspace_folders.lock().clone();
         language_server.set_workspace_folders(workspace_folders);
+        crate::vega_php_problems::limit_to_problems(
+            &language_server,
+            key.worktree_id,
+            &language_name,
+            cx,
+        );
         let server_capabilities = language_server.capabilities();
         local
             .initial_server_capabilities

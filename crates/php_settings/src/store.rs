@@ -83,7 +83,8 @@ impl PhpSettingsStore {
             let settings = settings_path(&root);
             let current = fs.load(&settings).await.unwrap_or_default();
             let stub_dir = crate::stubs::downloaded_stubs_dir(fs.as_ref()).await;
-            let updated = settings_with_lsp_keys(&current, &config, stub_dir.as_deref());
+            let linters = crate::linters::find_linters(&root, fs.as_ref()).await;
+            let updated = settings_with_lsp_keys(&current, &config, stub_dir.as_deref(), &linters);
             if updated != current {
                 fs.atomic_write(settings, updated)
                     .await

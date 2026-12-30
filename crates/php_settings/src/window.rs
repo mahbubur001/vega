@@ -18,8 +18,9 @@ use ui::{Checkbox, ContextMenu, Tooltip, prelude::*};
 use vega_dialog::dialog;
 use workspace::WorkspaceSettings;
 
-use crate::config::{LANGUAGE_LEVELS, PhpConfig, composer_php_level};
+use crate::config::{LANGUAGE_LEVELS, Linters, PhpConfig, composer_php_level};
 use crate::interpreters::{PhpInfo, find_interpreters, php_info, short_version};
+use crate::linters::find_linters;
 use crate::store::PhpSettingsStore;
 use crate::stubs::{download_stubs, stub_folders};
 
@@ -32,12 +33,15 @@ const MIN_SIZE: Size<Pixels> = Size {
     height: px(460.),
 };
 const LABEL_WIDTH: f32 = 11.;
+const PHPSTAN_LEVELS: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "max"];
+const SNIFFER_STANDARDS: &[&str] = &["WordPress", "WordPress-Core", "WordPress-Extra", "PSR12"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     IncludePath,
     Runtime,
     Composer,
+    Inspections,
 }
 
 pub struct PhpSettingsWindow {
@@ -55,6 +59,7 @@ pub struct PhpSettingsWindow {
     info: Option<PhpInfo>,
     composer_level: Option<String>,
     stub_names: Vec<String>,
+    linters: Linters,
     downloading: bool,
     tab: Tab,
     selected_include: Option<usize>,
@@ -151,6 +156,7 @@ impl PhpSettingsWindow {
             info: None,
             composer_level: None,
             stub_names: Vec::new(),
+            linters: Linters::default(),
             downloading: false,
             tab: Tab::IncludePath,
             selected_include: None,
@@ -179,6 +185,7 @@ impl PhpSettingsWindow {
     fn load_environment(&mut self, cx: &mut Context<Self>) {
         let fs = self.fs.clone();
         let composer = self.root.join("composer.json");
+        let root = self.root.clone();
         self._tasks.push(cx.spawn(async move |this, cx| {
             let interpreters = find_interpreters(fs.as_ref()).await;
             let stubs = stub_folders(fs.as_ref()).await;
@@ -186,7 +193,9 @@ impl PhpSettingsWindow {
                 Ok(text) => composer_php_level(&text),
                 Err(_) => None,
             };
+            let linters = find_linters(&root, fs.as_ref()).await;
             this.update(cx, |this, cx| {
+                this.linters = linters;
                 this.interpreters = interpreters;
                 this.stub_names = stubs.into_iter().map(|(name, _)| name).collect();
                 this.composer_level = composer_level;
@@ -570,6 +579,12 @@ impl PhpSettingsWindow {
             ))
             .child(tab_button("tab-runtime", "PHP Runtime", Tab::Runtime, cx))
             .child(tab_button("tab-composer", "Composer", Tab::Composer, cx))
+            .child(tab_button(
+                "tab-inspections",
+                "Inspections",
+                Tab::Inspections,
+                cx,
+            ))
     }
 
     fn render_include_paths(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -764,6 +779,119 @@ impl PhpSettingsWindow {
             .into_any_element()
     }
 
+    fn render_inspections(&self, cx: &mut Context<Self>) -> AnyElement {
+        let note = |text: SharedString, color: Color| {
+            div()
+                .pl_6()
+                .child(Label::new(text).size(LabelSize::Small).color(color))
+        };
+        let found = |path: &Option<PathBuf>, name: &str, package: &str| {
+            match path {
+            Some(path) => {
+                let path = path.strip_prefix(&self.root).unwrap_or(path);
+                (format!("Uses {}", path.display()).into(), Color::Muted)
+            }
+            None => (
+                format!(
+                    "{name} wasn't found. Run `composer require --dev {package}` in the project, then press Apply."
+                )
+                .into(),
+                Color::Warning,
+            ),
+        }
+        };
+        let phpstan = found(&self.linters.phpstan, "PHPStan", "phpstan/phpstan");
+        let sniffer = found(
+            &self.linters.code_sniffer,
+            "PHP_CodeSniffer",
+            "squizlabs/php_codesniffer",
+        );
+        // Windows has Intelephense instead of phpactor, which runs the others.
+        let has_phpactor = !cfg!(target_os = "windows");
+        v_flex()
+            .gap_2()
+            .child(
+                Label::new(if has_phpactor {
+                    "phpactor always checks the basics. These find more problems."
+                } else {
+                    "On Windows, Intelephense checks PHP files. The others need phpactor, which doesn't run on Windows."
+                })
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
+            .child(
+                Checkbox::new("php-intelephense", ToggleState::from(self.draft.intelephense))
+                    .label("Intelephense")
+                    .disabled(!has_phpactor)
+                    .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                        this.draft.intelephense = state.selected();
+                        cx.notify();
+                    })),
+            )
+            .child(note(
+                "Unused variables, dead code and missing arguments. Uses about 300 MB more memory."
+                    .into(),
+                Color::Muted,
+            ))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Checkbox::new("php-phpstan", ToggleState::from(self.draft.phpstan))
+                            .label("PHPStan")
+                            .disabled(!has_phpactor)
+                            .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                                this.draft.phpstan = state.selected();
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.draft.phpstan, |row| {
+                        row.child(choice(
+                            "php-phpstan-level",
+                            "Level from the project",
+                            PHPSTAN_LEVELS,
+                            "Level ",
+                            |config| &mut config.phpstan_level,
+                            &self.draft.phpstan_level,
+                            cx,
+                        ))
+                    }),
+            )
+            .child(note("Wrong types.".into(), Color::Muted))
+            .child(note(phpstan.0, phpstan.1))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Checkbox::new("php-sniffer", ToggleState::from(self.draft.code_sniffer))
+                            .label("PHP_CodeSniffer")
+                            .disabled(!has_phpactor)
+                            .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                                this.draft.code_sniffer = state.selected();
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.draft.code_sniffer, |row| {
+                        row.child(choice(
+                            "php-sniffer-standard",
+                            "Standard from the project",
+                            SNIFFER_STANDARDS,
+                            "",
+                            |config| &mut config.code_sniffer_standard,
+                            &self.draft.code_sniffer_standard,
+                            cx,
+                        ))
+                    }),
+            )
+            .child(note(
+                "Code style. The WordPress standard needs `wp-coding-standards/wpcs` as well."
+                    .into(),
+                Color::Muted,
+            ))
+            .child(note(sniffer.0, sniffer.1))
+            .into_any_element()
+    }
+
     fn render_composer(&self) -> AnyElement {
         v_flex()
             .gap_2()
@@ -779,6 +907,43 @@ impl PhpSettingsWindow {
             )
             .into_any_element()
     }
+}
+
+/// A menu for an optional setting of `draft`; `none` is the entry for `None`.
+fn choice(
+    id: &'static str,
+    none: &'static str,
+    values: &'static [&'static str],
+    prefix: &'static str,
+    setting: fn(&mut PhpConfig) -> &mut Option<String>,
+    current: &Option<String>,
+    cx: &mut Context<PhpSettingsWindow>,
+) -> impl IntoElement {
+    let this = cx.entity().downgrade();
+    let label = current
+        .as_ref()
+        .map(|value| format!("{prefix}{value}"))
+        .unwrap_or_else(|| none.to_string());
+    let menu = move |window: &mut Window, cx: &mut App| {
+        let this = this.clone();
+        ContextMenu::build(window, cx, move |menu, _, _| {
+            let set = |value: Option<&'static str>| {
+                let this = this.clone();
+                move |_: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| {
+                        *setting(&mut this.draft) = value.map(str::to_string);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            };
+            let menu = menu.entry(none, None, set(None)).separator();
+            values.iter().fold(menu, |menu, value| {
+                menu.entry(format!("{prefix}{value}"), None, set(Some(value)))
+            })
+        })
+    };
+    dialog::combo_box(id, None, label, Some(rems(15.)), menu, cx)
 }
 
 fn field_row(label: &'static str, field: impl IntoElement) -> impl IntoElement {
@@ -838,6 +1003,7 @@ impl Render for PhpSettingsWindow {
             Tab::IncludePath => self.render_include_paths(cx),
             Tab::Runtime => self.render_runtime(cx),
             Tab::Composer => self.render_composer(),
+            Tab::Inspections => self.render_inspections(cx),
         };
         let content = v_flex()
             .size_full()

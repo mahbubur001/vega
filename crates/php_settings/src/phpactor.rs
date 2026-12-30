@@ -13,6 +13,7 @@ use lsp::{LanguageServerId, LanguageServerName, LanguageServerSelector};
 use project::Project;
 use project::lsp_command::file_path_to_lsp_url;
 use project::lsp_store::{LspStore, LspStoreEvent, language_server_settings_for};
+use project::vega_php_problems::INTELEPHENSE;
 use proto::update_language_server::Variant;
 use serde_json::Value;
 use settings::SettingsLocation;
@@ -76,6 +77,7 @@ pub(crate) fn watch(project: Entity<Project>, cx: &mut App) {
     let watched = project.clone();
     // phpactor's "Indexing workspace" progress, by server.
     let mut indexing: Vec<(LanguageServerId, proto::ProgressToken)> = Vec::new();
+    let mut intelephense: Option<LanguageServerId> = None;
     cx.subscribe(&lsp_store, move |lsp_store, event, cx| {
         if let LspStoreEvent::LanguageServerUpdate {
             language_server_id,
@@ -102,6 +104,31 @@ pub(crate) fn watch(project: Entity<Project>, cx: &mut App) {
                     }
                 }
                 _ => {}
+            }
+            return;
+        }
+        // What both report is taken from Intelephense, so phpactor's list is
+        // another one with it than without it.
+        let intelephense_changed = match event {
+            LspStoreEvent::LanguageServerAdded(id, name, _) if *name == INTELEPHENSE => {
+                intelephense = Some(*id);
+                true
+            }
+            LspStoreEvent::LanguageServerRemoved(id) if intelephense == Some(*id) => {
+                intelephense = None;
+                true
+            }
+            _ => false,
+        };
+        if intelephense_changed {
+            let servers: Vec<_> = lsp_store
+                .read(cx)
+                .language_server_statuses()
+                .filter(|(_, status)| status.name.0.as_ref() == PHPACTOR)
+                .map(|(id, _)| id)
+                .collect();
+            for id in servers {
+                recheck_open_files(&lsp_store, id, cx);
             }
             return;
         }
