@@ -1,6 +1,6 @@
 # Plan: spelling, Alt+Enter fixes and PHP inspections (PhpStorm parity)
 
-Status: **approved by the owner on 2026-12-30**, with these choices: `ABSPATH` isn't a typo, words are saved to the project by default, Intelephense stays off (measured: 324 MB, against 82 MB for phpactor). Phases 1, 2, 3A and 4 are built (see `HISTORY.md`), except extra Hunspell dictionaries and "add an argument name"; 3B is next, then 5 and 3C. Preview: `mockups/php-fixes-spelling.html`.
+Status: **approved by the owner on 2026-12-30**, with these choices: `ABSPATH` isn't a typo, words are saved to the project by default, Intelephense stays off (measured: 324 MB, against 82 MB for phpactor). Phases 1, 2, 3A, 3B and 4 are built (see `HISTORY.md`), except extra Hunspell dictionaries and "add an argument name"; 5 is next, then 3C. Preview: `mockups/php-fixes-spelling.html`.
 
 ## What was checked
 

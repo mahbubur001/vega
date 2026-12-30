@@ -32,6 +32,7 @@ pub fn rewrites(root: Node, text: &str, offset: usize) -> Vec<Rewrite> {
         }
         operator_rewrites(&path, text, offset, &mut found);
         string_rewrites(&path, text, offset, &mut found);
+        crate::statements::statement_rewrites(&path, text, &mut found);
     }
     let mut titles = Vec::new();
     found.retain(|rewrite: &Rewrite| {
@@ -560,7 +561,11 @@ mod tests {
             let start = "<?php\n$r = ".len();
             for offset in (start..=start + code.len()).filter(|at| text.is_char_boundary(*at)) {
                 for rewrite in at(&text, offset) {
-                    if rewrite.title.contains("changes the result") {
+                    // The second one changes the whole statement; `statements`
+                    // has a test for it.
+                    if rewrite.title.contains("changes the result")
+                        || rewrite.title == "Replace '?:' with 'if'"
+                    {
                         continue;
                     }
                     let mut new = text.clone();

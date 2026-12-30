@@ -63,7 +63,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [x] In-app `zed.dev/docs` links open VEGA's own docs: `VegaPlatform` in `crates/zed/src/zed/vega_platform.rs` wraps GPUI's platform and rewrites `open_url` (GPUI is an external crate since 2026-12-09), mapping in `crates/release_channel/src/vega_docs.rs` (pages from `docs/src/SUMMARY.md` + `book.toml` redirects; base URL is one constant, currently the GitHub repo, so links work for others once the repo or docs are public)
   - [x] Every other zed.dev link VEGA opens goes to VEGA's repo (`/releases` → VEGA releases): `rewrite_zed_url` in the same hook. Help menu: feedback and bug reports go to VEGA's GitHub issues; Zed's email, Twitter and jobs items removed
   - [ ] Branding sweep of user-facing "Zed" strings (e.g. "Update Zed" error actions)
-- [~] PhpStorm's spelling, Alt+Enter menu and PHP inspections (`PHP_FIXES_SPELLING_PLAN.md`): phases 1 (spelling), 2 (menu, names in calls), 3A (first PHP actions), the hover box, and phase 4 (own PHP checks, Intelephense for problems, PHPStan, PHP_CodeSniffer, Inspect Project) built 2026-12-30
+- [~] PhpStorm's spelling, Alt+Enter menu and PHP inspections (`PHP_FIXES_SPELLING_PLAN.md`): phases 1 (spelling), 2 (menu, names in calls), 3A and 3B (PHP actions), the hover box, and phase 4 (own PHP checks, Intelephense for problems, PHPStan, PHP_CodeSniffer, Inspect Project) built 2026-12-30
 - [ ] Extension catalogue without zed.dev — built 2026-12-24 (`extension_host::vega_catalogue`, `script/vega-extensions-catalogue`, "VEGA extensions" workflow); not published: the owner said no need (2026-12-25)
 
 ## Changed defaults

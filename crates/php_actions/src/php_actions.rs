@@ -5,6 +5,7 @@ mod actions;
 pub mod checks;
 mod hover;
 mod literal;
+mod statements;
 
 use std::{ops::Range, rc::Rc, sync::Arc};
 

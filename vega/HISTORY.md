@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**More PHP actions in the Alt+Enter menu (2026-12-30, phase 3B):** `crates/php_actions/src/statements.rs`, syntax tree only.
+- **Conditions:** invert `if`, merge/split nested `if`, merge/split `elseif`, `if` ↔ `?:`, `if` ↔ `switch`. From `===` the label says that `switch` compares with `==`.
+- **Others:** `array()` ↔ `[]`, arrow function ↔ closure (with the right `use`), change visibility, add a doc comment.
+- **No offer when unsure:** a comment that would get lost, fall-through in a `switch`, `break` for an outer loop, `use ( &$x )`, `compact()`, multi-line strings that would have to move.
+- **Checks:** 4,664 changes run in real PHP before and after, with 121 pairs of values each (`cargo test -p php_actions statements_do_the_same -- --ignored`); up to 150 of each kind on `classified-listing` still parse (`PHP_REPORT=~/dev/classified-listing cargo test -p php_actions real_code -- --ignored --nocapture`).
+
 **VEGA's own PHP checks and Inspect Project (2026-12-30, phase 4, parts 3 and 4):**
 - **Checks:** `crates/php_actions/src/checks.rs`, syntax tree only: unused variable, unreachable code, fixed value assigned in an `if`, duplicate array key, duplicate `case`, same operands, `if ( … );`. On by default (Settings › PHP › Inspections). On `classified-listing`: 595 files, 48 found, slowest file 22 ms. Noise report: `PHP_REPORT=~/dev/classified-listing cargo test -p php_actions checks::tests::report -- --ignored --nocapture`.
 - **While typing:** `crates/vega_inspections/src/live.rs` reports them through the `LspStore` with a server id of its own, so underlines and problem counts work as for a language server.
