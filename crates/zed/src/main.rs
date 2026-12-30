@@ -723,6 +723,7 @@ fn main() {
         scratches::init(cx);
         php_actions::init(cx);
         spelling::init(cx);
+        vega_inspections::init(cx);
         vega_todo::init(cx);
         git_ui::vega_git_log::init(cx);
 

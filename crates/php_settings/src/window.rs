@@ -820,6 +820,18 @@ impl PhpSettingsWindow {
                 .color(Color::Muted),
             )
             .child(
+                Checkbox::new("php-own-checks", ToggleState::from(self.draft.own_checks))
+                    .label("VEGA's own checks")
+                    .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                        this.draft.own_checks = state.selected();
+                        cx.notify();
+                    })),
+            )
+            .child(note(
+                "Unused variables, code that never runs, keys that are there twice.".into(),
+                Color::Muted,
+            ))
+            .child(
                 Checkbox::new("php-intelephense", ToggleState::from(self.draft.intelephense))
                     .label("Intelephense")
                     .disabled(!has_phpactor)

@@ -204,6 +204,50 @@ struct FoundTypo {
     place: Place,
 }
 
+/// How long to wait for the dictionaries, which are read once.
+const LOADING_TIME: Duration = Duration::from_secs(3);
+
+/// The typos of a file that needn't be in an editor: where, and the word.
+pub fn typos(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    cx: &mut App,
+) -> Task<Vec<(usize, String)>> {
+    let settings = *SpellingSettings::get_global(cx);
+    if !settings.enabled || !is_checked(buffer, cx) {
+        return Task::ready(Vec::new());
+    }
+    let root = project_folder(Some(project), buffer, cx);
+    let snapshot = buffer.read(cx).snapshot();
+    cx.spawn(async move |cx| {
+        let step = Duration::from_millis(50);
+        let mut waited = Duration::ZERO;
+        let speller = loop {
+            let speller = cx.update(|cx| {
+                SpellingStore::global(cx).update(cx, |store, cx| {
+                    store.speller(root.as_deref(), settings.technical_words, cx)
+                })
+            });
+            match speller {
+                Some(speller) => break speller,
+                None if waited >= LOADING_TIME => return Vec::new(),
+                None => cx.background_executor().timer(step).await,
+            }
+            waited += step;
+        };
+        cx.background_spawn(async move {
+            scan::typos(&snapshot, &speller, settings.places)
+                .into_iter()
+                .map(|typo| {
+                    let word = snapshot.text_for_range(typo.range.clone()).collect();
+                    (typo.range.start, word)
+                })
+                .collect()
+        })
+        .await
+    })
+}
+
 /// Keeps the typos of one editor up to date.
 #[derive(Clone)]
 struct Checker {

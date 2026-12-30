@@ -233,6 +233,7 @@ members = [
     "crates/vega_project_popup",
     "crates/php_actions",
     "crates/spelling",
+    "crates/vega_inspections",
     "crates/vega_todo",
     "crates/vega_dialog",
     "crates/vim",
@@ -509,6 +510,7 @@ vega_branch_popup = { path = "crates/vega_branch_popup" }
 vega_project_popup = { path = "crates/vega_project_popup" }
 php_actions = { path = "crates/php_actions" }
 spelling = { path = "crates/spelling" }
+vega_inspections = { path = "crates/vega_inspections" }
 vega_todo = { path = "crates/vega_todo" }
 vega_dialog = { path = "crates/vega_dialog" }
 vim = { path = "crates/vim" }

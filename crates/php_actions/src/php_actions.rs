@@ -2,6 +2,7 @@
 //! entries of the code action menu like PhpStorm's intentions.
 
 mod actions;
+pub mod checks;
 mod hover;
 mod literal;
 

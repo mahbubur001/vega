@@ -311,6 +311,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             name: "Tools".into(),
             disabled: false,
             items: vec![
+                MenuItem::action("Inspect Project", vega_inspections::InspectProject),
                 MenuItem::action("PHP Settings…", zed_actions::php::OpenPhpSettings),
                 MenuItem::action(
                     "Show/Hide External Libraries",

@@ -6596,6 +6596,7 @@ mod tests {
                 "keystroke_input",
                 "language_selector",
                 "spelling",
+                "inspections",
                 "welcome",
                 "line_ending_selector",
                 "lsp_command_selector",

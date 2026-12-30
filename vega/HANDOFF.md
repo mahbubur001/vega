@@ -40,6 +40,8 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 **Needs a build of the current code** (`script/vega-release-app --quick --install`):
 - [ ] Spelling: the look of the green underline, light bulb and Alt+Enter on a typo, Rename of a `$variable` with phpactor, Save to dictionary and its Undo, Settings › Spelling and its two Open buttons.
 - [ ] Alt+Enter menu: lines between the groups, icons, light bulb (yellow, red on a line with an error), F1 preview beside the menu, Add to Agent Context.
+- [ ] Inspect Project (Tools menu): the list, a click on a problem, Stop and Run Again; with Intelephense switched on too.
+- [ ] Unused variables and dead code underlined while typing.
 - [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them.
 - [ ] Hover box: on a typo, on an argument such as `'ABSPATH'`, on a function, on an error; ⌥⇧Enter and "More actions…"; the php.net and Source links.
 - [ ] PHP actions in the Alt+Enter menu: cursor on `||` or in a string.

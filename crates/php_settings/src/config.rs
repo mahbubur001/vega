@@ -23,6 +23,8 @@ pub struct PhpConfig {
     pub stubs: Option<Vec<String>>,
     /// List Composer packages under External Libraries.
     pub composer_libraries: bool,
+    /// VEGA's own checks, which need no other program.
+    pub own_checks: bool,
     /// Intelephense next to phpactor, for the problems only it finds.
     pub intelephense: bool,
     pub phpstan: bool,
@@ -48,6 +50,7 @@ impl Default for PhpConfig {
             include_paths: Vec::new(),
             stubs: None,
             composer_libraries: true,
+            own_checks: true,
             intelephense: false,
             phpstan: false,
             phpstan_level: None,

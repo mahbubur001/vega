@@ -14610,6 +14610,7 @@ name = "php_actions"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "collections",
  "editor",
  "fs",
  "gpui",
@@ -21428,6 +21429,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega_inspections"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collections",
+ "editor",
+ "fs",
+ "futures 0.3.34",
+ "gpui",
+ "language",
+ "log",
+ "lsp",
+ "menu",
+ "php_actions",
+ "php_settings",
+ "project",
+ "serde_json",
+ "settings",
+ "spelling",
+ "theme",
+ "theme_settings",
+ "tree-sitter-php",
+ "ui",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "vega_project_popup"
 version = "0.1.0"
 dependencies = [
@@ -24528,6 +24557,7 @@ dependencies = [
  "urlencoding",
  "util",
  "uuid",
+ "vega_inspections",
  "vega_project_popup",
  "vega_todo",
  "vim",
