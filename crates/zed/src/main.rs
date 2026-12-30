@@ -722,6 +722,7 @@ fn main() {
         external_libraries::init(cx);
         scratches::init(cx);
         php_actions::init(cx);
+        php_refactor_ui::init(cx);
         spelling::init(cx);
         vega_inspections::init(cx);
         vega_todo::init(cx);

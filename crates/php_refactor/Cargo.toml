@@ -1,0 +1,20 @@
+[package]
+name = "php_refactor"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/php_refactor.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+collections.workspace = true
+serde_json.workspace = true
+tree-sitter.workspace = true
+tree-sitter-php.workspace = true
