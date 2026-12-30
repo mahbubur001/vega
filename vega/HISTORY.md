@@ -6,6 +6,11 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Zoomed terminal next to side panels, PHP scratches (2026-12-30):**
+- **Zoomed bottom panel:** `crates/workspace/src/vega_zoomed_bottom.rs`, called from `dismiss_zoomed_items_to_reveal`, `toggle_dock` and pane focus. A zoomed panel at the bottom is drawn over the editor area only, so left and right panels stay visible and can be resized. A file hides it (also with one click in the project panel, where the focus stays); it returns when the last file is closed. Closed by the user, it stays closed. A side panel that is zoomed itself still covers everything. Preview: `vega/mockups/zoomed-terminal.html`, approved by the owner.
+- **PHP scratch:** starts with `<?php` and the cursor on line 2, like PhpStorm; the tag also goes in front of selected PHP code. The small wavy line in an empty file was phpactor's hint "Empty file".
+- **Sidebar test:** `test_sidebar_action_hover_contrasts_with_row` found the "…" button of the panel strip; the strip is off in that test.
+
 **PHP suggestions, Live Templates and postfix templates (2026-12-30):** `crates/php_completion` (no editor code: text in, suggestions out) and `crates/vega_completions` (wraps the editor's normal suggestions).
 - **Suggestion list:** PHP keywords, and the functions of PHP (stubs), the include paths (WordPress) and the project, with parameters and return type. phpactor still does `$this->`, classes and variables; its own function and keyword entries are dropped where VEGA has the same. Functions are read once, when the first PHP file opens, and project files again when they change.
 - **Live Templates:** `src/templates/`. PhpStorm's abbreviations and syntax (`$NAME$`, `$END$`), 7 for WordPress (`wpaction`, `wpfilter`, `wpajax`, `wpnonce`, `wpcan`, `wpquery`, `wpexit`), offered only where they fit. VEGA's own follow the file's spacing (`if ( $a )` or `if ($a)`). Saved in `~/.config/vega/live_templates.json`: only what differs from the built-in ones. A broken file is reported and never overwritten.

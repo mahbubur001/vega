@@ -437,8 +437,7 @@ impl Dock {
                 });
             let zoom_subscription = cx.subscribe(&workspace, |dock, workspace, e: &Event, cx| {
                 if matches!(e, Event::ZoomChanged) {
-                    let is_zoomed = workspace.read(cx).zoomed.is_some();
-                    dock.zoom_layer_open = is_zoomed;
+                    dock.zoom_layer_open = !workspace.read(cx).can_resize_docks();
                 }
             });
             Self {
@@ -485,6 +484,9 @@ impl Dock {
             {
                 workspace.zoomed = Some(panel.to_any().downgrade());
                 workspace.zoomed_position = Some(position);
+                if position == DockPosition::Bottom {
+                    workspace.zoomed_bottom_waits = false;
+                }
                 cx.emit(Event::ZoomChanged);
                 return;
             }

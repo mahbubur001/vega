@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VEGA: zoomed terminal next to the project panel</title>
+<style>
+:root { --bar:#443c39; --panel:#33302f; --bg:#232323; --line:#58504c; --text:#ead9b5; --muted:#a3978a; --accent:#e8a33d; --green:#8ec07c; }
+* { box-sizing:border-box; }
+body { margin:0; padding:20px; background:#191817; color:var(--text); font:14px/1.45 -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size:18px; margin:0 0 4px; }
+p { margin:0 0 14px; color:var(--muted); max-width:75ch; }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.controls { display:flex; flex-wrap:wrap; gap:8px 20px; margin-bottom:12px; align-items:center; }
+.group { display:flex; align-items:center; gap:6px; color:var(--muted); }
+.group button { padding:4px 12px; border:1px solid var(--line); border-radius:6px; color:var(--text); }
+.group button[aria-pressed=true] { background:var(--accent); color:#1d1a16; border-color:var(--accent); }
+.window { height:560px; max-width:1100px; display:grid; grid-template-rows:32px 1fr 26px; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.title { background:linear-gradient(90deg,#43634a,var(--bar) 45%); display:flex; align-items:center; gap:8px; padding:0 12px; }
+.dot { width:12px; height:12px; border-radius:50%; }
+.main { display:flex; min-height:0; }
+.work { flex:1; min-width:0; display:flex; }
+.work.left { flex-direction:row-reverse; }
+.center { flex:1; min-width:0; display:flex; flex-direction:column; }
+.editor { flex:1; min-height:0; background:var(--bar); display:flex; flex-direction:column; }
+.editor.open { background:var(--bg); }
+.tabs { height:32px; background:var(--bar); border-bottom:1px solid var(--line); display:flex; align-items:center; flex:none; }
+.tab { height:100%; display:flex; align-items:center; gap:8px; padding:0 12px; background:var(--bg); border-right:1px solid var(--line); }
+.spacer { flex:1; }
+.tabs .icon { padding:2px 10px; color:var(--muted); font-size:16px; }
+pre { margin:0; padding:12px; font:12.5px/1.6 ui-monospace, Menlo, monospace; overflow:hidden; white-space:pre-wrap; }
+.terminal { height:210px; flex:none; background:var(--bg); border-top:1px solid var(--line); display:flex; flex-direction:column; overflow:hidden; }
+.terminal.zoomed { height:auto; flex:1; border-top:0; }
+.project { width:240px; flex:none; background:var(--panel); border-left:1px solid var(--line); padding:8px; overflow:auto; }
+.left .project { border-left:0; border-right:1px solid var(--line); }
+.project div, .project button { display:block; width:100%; text-align:left; padding:3px 8px; border-radius:4px; }
+.project button:hover { background:#4b4340; }
+.strip { width:40px; flex:none; background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; align-items:center; padding:8px 0; gap:6px; }
+.strip button { width:30px; height:28px; border-radius:5px; font-size:15px; }
+.strip button[aria-pressed=true] { background:#5a514d; }
+.status { background:var(--bar); border-top:1px solid var(--line); }
+#said { min-height:44px; margin-top:12px; color:var(--text); }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>Zoomed terminal next to the project panel</h1>
+<p>Click the icons in the strip on the right, the zoom button of the terminal, a file in the project panel, and × on its tab. Switch to “Now” to compare.</p>
+<div class="controls">
+  <div class="group">Behaviour
+    <button id="new">New</button><button id="old">Now</button></div>
+  <div class="group">Project panel
+    <button id="right">Right</button><button id="left">Left</button></div>
+  <div class="group"><button id="reset">Start again</button></div>
+</div>
+<div class="window">
+  <div class="title"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><b>vega</b></div>
+  <div class="main">
+    <div class="work" id="work">
+      <div class="center">
+        <div class="editor" id="editor"><div id="file" hidden>
+          <div class="tabs"><div class="tab">Pagination.php <button id="close" aria-label="Close file">×</button></div></div>
+          <pre>&lt;?php
+class Pagination {
+	public static function links() {
+		// …
+	}
+}</pre></div></div>
+        <div class="terminal" id="terminal">
+          <div class="tabs"><div class="tab">›_ vega — claude</div><span class="spacer"></span><button class="icon" aria-label="New terminal">+</button><button class="icon" id="zoom"></button></div>
+          <pre>⏺ All pass. Running the wider tests.
+
+  $ cargo test -p editor --lib
+    test result: ok. 1275 passed; 0 failed
+
+❯ ▌</pre></div>
+      </div>
+      <div class="project" id="project"><div>▾ <b>classified-listing</b></div><div>&nbsp;▸ assets</div><div>&nbsp;▾ app</div><button id="open">&nbsp;&nbsp;&nbsp;&nbsp;Pagination.php</button><div>&nbsp;▸ templates</div><div>&nbsp;composer.json</div></div>
+    </div>
+    <div class="strip"><button id="project-icon" aria-label="Project panel" title="Project panel">▤</button><span class="spacer"></span><button id="terminal-icon" aria-label="Terminal" title="Terminal">›_</button></div>
+  </div>
+  <div class="status"></div>
+</div>
+<div id="said" role="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+let isNew = true, side = 'right', s;
+// `behind`: the zoomed terminal waits behind a file.
+function start() { s = { project:false, terminal:true, zoomed:true, file:false, behind:false }; say('The terminal is zoomed in. Open the project panel.'); }
+function say(text) { $('said').textContent = text; draw(); }
+function draw() {
+  const shown = s.terminal && !s.behind, zoomed = shown && s.zoomed;
+  $('project').hidden = !s.project;
+  $('terminal').hidden = !shown;
+  $('terminal').classList.toggle('zoomed', zoomed);
+  $('editor').hidden = zoomed;
+  $('editor').classList.toggle('open', s.file);
+  $('file').hidden = !s.file;
+  $('zoom').textContent = s.zoomed ? '⤡' : '⤢';
+  $('zoom').title = $('zoom').ariaLabel = s.zoomed ? 'Zoom Out' : 'Zoom In';
+  $('work').classList.toggle('left', side === 'left');
+  for (const [id, on] of [['new',isNew],['old',!isNew],['right',side==='right'],['left',side==='left'],['project-icon',s.project],['terminal-icon',shown]]) $(id).ariaPressed = on;
+}
+$('new').onclick = () => { isNew = true; start(); };
+$('old').onclick = () => { isNew = false; start(); };
+$('right').onclick = () => { side = 'right'; draw(); };
+$('left').onclick = () => { side = 'left'; draw(); };
+$('reset').onclick = start;
+$('project-icon').onclick = () => {
+  const zoomed = s.terminal && s.zoomed && !s.behind;
+  s.project = !s.project;
+  if (s.project && zoomed && !isNew) { s.terminal = false; return say('Now: the terminal disappears when the project panel opens.'); }
+  if (s.project) return say(zoomed ? 'The project panel opens beside the terminal, which stays zoomed in.' : 'The project panel is open.');
+  if (!isNew && !s.terminal && !s.file) return say('Now: the terminal doesn’t come back, so the window is empty.');
+  say(zoomed ? 'The terminal has the full width again.' : 'The project panel is closed.');
+};
+$('terminal-icon').onclick = () => {
+  const shown = s.terminal && !s.behind;
+  s.terminal = !shown; s.behind = false;
+  if (s.terminal && s.zoomed && !isNew) s.project = false;
+  say(s.terminal ? 'The terminal is open' + (s.zoomed ? ', zoomed in as before.' : '.') : 'You closed the terminal yourself, so it stays closed.');
+};
+$('zoom').onclick = () => { s.zoomed = !s.zoomed; say(s.zoomed ? 'Zoomed in: the terminal covers the editor.' : 'Zoomed out: the terminal is below the editor.'); };
+$('open').onclick = () => {
+  s.file = true;
+  if (s.terminal && s.zoomed) { s.behind = true; return say('The file is shown, and the zoomed terminal waits behind it. Close the file, or click the terminal icon.'); }
+  say('The file is open.');
+};
+$('close').onclick = () => {
+  s.file = false;
+  if (s.behind) { s.behind = false; return say('The last file is closed, so the zoomed terminal is back.'); }
+  say('The file is closed.');
+};
+start();
+</script>
+</body>
+</html>

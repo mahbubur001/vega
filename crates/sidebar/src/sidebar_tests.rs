@@ -1623,6 +1623,14 @@ async fn test_sidebar_action_hover_contrasts_with_row(cx: &mut TestAppContext) {
     cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    // VEGA: its panel strip has a "…" button too.
+    cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.status_bar.get_or_insert_default().panel_strip = Some(false);
+            });
+        });
+    });
     let (sidebar, _panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
     save_n_test_threads(1, &project, cx).await;
 

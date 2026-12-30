@@ -16,7 +16,7 @@ use std::time::SystemTime;
 
 use anyhow::Context as _;
 use db::kvp::KeyValueStore;
-use editor::Editor;
+use editor::{Editor, actions::MoveToEnd};
 use file_icons::FileIcons;
 use fs::Fs;
 use futures::StreamExt as _;
@@ -381,11 +381,12 @@ fn pick_scratch_language(
             preselect,
             move |name, window, cx| {
                 let (stem, extension) = scratch_file_for(&registry, &name);
+                let content = first_content(&extension, selection.unwrap_or_default());
                 create_scratch(
                     handle,
                     fs,
                     NewName::Scratch { stem, extension },
-                    selection.unwrap_or_default(),
+                    content,
                     window,
                     cx,
                 );
@@ -394,6 +395,17 @@ fn pick_scratch_language(
             cx,
         )
     });
+}
+
+/// PHP needs its opening tag, as PhpStorm writes it. Selected text that is a
+/// template or has the tag stays as it is.
+fn first_content(extension: &str, selection: String) -> String {
+    let start = selection.trim_start();
+    if extension != "php" || start.starts_with('<') || selection.contains("<?") {
+        selection
+    } else {
+        format!("<?php\n{selection}")
+    }
 }
 
 /// File › New › Scratch Buffer: a plain-text `bufferN.txt`.
@@ -428,6 +440,7 @@ pub(crate) fn create_scratch(
     window
         .spawn(cx, async move |cx| {
             let dir = scratches_dir();
+            let is_new = matches!(name, NewName::Scratch { .. });
             let result = async {
                 fs.create_dir(&dir).await?;
                 let existing = list_dir(fs.as_ref(), &dir).await;
@@ -456,7 +469,17 @@ pub(crate) fn create_scratch(
             }
             .await;
             match result {
-                Ok(path) => open_scratch(&workspace, path, true, cx).await,
+                Ok(path) => {
+                    let item = open_scratch(&workspace, path, true, cx).await;
+                    if is_new && let Some(editor) = item.and_then(|item| item.downcast::<Editor>())
+                    {
+                        editor
+                            .update_in(cx, |editor, window, cx| {
+                                editor.move_to_end(&MoveToEnd, window, cx)
+                            })
+                            .ok();
+                    }
+                }
                 Err(error) => report(
                     &workspace,
                     format!("Couldn't create the scratch: {error}"),
@@ -473,7 +496,7 @@ pub(crate) async fn open_scratch(
     path: PathBuf,
     focus: bool,
     cx: &mut AsyncWindowContext,
-) {
+) -> Option<Box<dyn ItemHandle>> {
     let open = workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_abs_path(
             path,
@@ -486,10 +509,12 @@ pub(crate) async fn open_scratch(
             cx,
         )
     });
-    if let Ok(open) = open
-        && let Err(error) = open.await
-    {
-        report(workspace, format!("Couldn't open the scratch: {error}"), cx);
+    match open.ok()?.await {
+        Ok(item) => Some(item),
+        Err(error) => {
+            report(workspace, format!("Couldn't open the scratch: {error}"), cx);
+            None
+        }
     }
 }
 
@@ -582,7 +607,7 @@ fn show_scratch_files(workspace: &mut Workspace, window: &mut Window, cx: &mut C
                             };
                             window
                                 .spawn(cx, async move |cx| {
-                                    open_scratch(&workspace_handle, path, true, cx).await
+                                    open_scratch(&workspace_handle, path, true, cx).await;
                                 })
                                 .detach();
                         },
@@ -729,6 +754,16 @@ mod tests {
         assert!(!is_plain_extension("TAG_EDITMSG"));
         assert!(!is_plain_extension("Dockerfile"));
         assert!(!is_plain_extension(""));
+    }
+
+    #[test]
+    fn php_scratches_start_with_the_tag() {
+        let content = |extension, selection: &str| first_content(extension, selection.into());
+        assert_eq!(content("php", ""), "<?php\n");
+        assert_eq!(content("php", "echo 1;"), "<?php\necho 1;");
+        assert_eq!(content("php", "<?php echo 1;"), "<?php echo 1;");
+        assert_eq!(content("php", "<b>a</b>"), "<b>a</b>");
+        assert_eq!(content("js", ""), "");
     }
 
     #[test]

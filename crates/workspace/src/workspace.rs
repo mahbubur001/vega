@@ -32,6 +32,7 @@ pub mod vega_open_project;
 mod vega_panel_strip;
 pub mod vega_reload;
 pub mod vega_trust;
+mod vega_zoomed_bottom;
 pub mod welcome;
 pub mod workspace_error;
 mod workspace_settings;
@@ -1770,6 +1771,9 @@ pub struct Workspace {
     zoomed: Option<AnyWeakView>,
     previous_dock_drag_coordinates: Option<Point<Pixels>>,
     zoomed_position: Option<DockPosition>,
+    /// VEGA: the zoomed bottom panel was closed to show a file, and comes back
+    /// when the last file is closed.
+    pub(crate) zoomed_bottom_waits: bool,
     maximized_pane: Option<WeakEntity<Pane>>,
     center: PaneGroup,
     left_dock: Entity<Dock>,
@@ -2293,6 +2297,7 @@ impl Workspace {
             weak_self: weak_handle.clone(),
             zoomed: None,
             zoomed_position: None,
+            zoomed_bottom_waits: false,
             maximized_pane: None,
             previous_dock_drag_coordinates: None,
             center,
@@ -4875,7 +4880,10 @@ impl Workspace {
         let mut focus_center = false;
         let mut reveal_dock = false;
 
-        let other_is_zoomed = self.zoomed.is_some() && self.zoomed_position != Some(dock_side);
+        // VEGA: side panels are visible next to a zoomed bottom panel.
+        let other_is_zoomed = self.zoomed.is_some()
+            && self.zoomed_position != Some(dock_side)
+            && self.zoomed_position != Some(DockPosition::Bottom);
         let was_visible = self.is_dock_at_position_open(dock_side, cx) && !other_is_zoomed;
 
         if let Some(panel) = self.dock_at_position(dock_side).read(cx).active_panel() {
@@ -4924,8 +4932,7 @@ impl Workspace {
         }
 
         if focus_center {
-            self.active_pane
-                .update(cx, |pane, cx| window.focus(&pane.focus_handle(cx), cx))
+            self.focus_center_or_zoomed_bottom(dock_side, window, cx);
         }
 
         cx.notify();
@@ -5123,8 +5130,8 @@ impl Workspace {
                 });
 
                 if focus_center {
-                    self.active_pane
-                        .update(cx, |pane, cx| window.focus(&pane.focus_handle(cx), cx))
+                    let position = dock.read(cx).position();
+                    self.focus_center_or_zoomed_bottom(position, window, cx);
                 }
 
                 result_panel = panel;
@@ -5214,9 +5221,17 @@ impl Workspace {
             }
         }
 
+        let keep_bottom = self.keeps_zoomed_bottom(dock_to_reveal, window, cx);
+
         // If another dock is zoomed, hide it.
         let mut focus_center = false;
+        if dock_to_reveal.is_none() && self.zoomed_bottom_panel(window, cx).is_some() {
+            self.zoomed_bottom_waits = true;
+        }
         for dock in self.all_docks() {
+            if keep_bottom && dock == &self.bottom_dock {
+                continue;
+            }
             dock.update(cx, |dock, cx| {
                 if Some(dock.position()) != dock_to_reveal
                     && let Some(panel) = dock.active_panel()
@@ -5233,7 +5248,9 @@ impl Workspace {
                 .update(cx, |pane, cx| window.focus(&pane.focus_handle(cx), cx))
         }
 
-        if self.zoomed_position != dock_to_reveal {
+        if keep_bottom {
+            self.show_zoomed_bottom(window, cx);
+        } else if self.zoomed_position != dock_to_reveal {
             self.zoomed = None;
             self.zoomed_position = None;
             cx.emit(Event::ZoomChanged);
@@ -5443,7 +5460,7 @@ impl Workspace {
                 requested_pane
             };
 
-            pane.update_in(cx, |pane, window, cx| {
+            let item = pane.update_in(cx, |pane, window, cx| {
                 pane.open_item(
                     project_entry_id,
                     project_path,
@@ -5455,7 +5472,15 @@ impl Workspace {
                     cx,
                     build_item,
                 )
-            })
+            })?;
+            if activate && !focus_item {
+                workspace
+                    .update_in(cx, |workspace, window, cx| {
+                        workspace.hide_zoomed_bottom_for_item(window, cx);
+                    })
+                    .ok();
+            }
+            Ok(item)
         })
     }
 
@@ -6506,6 +6531,9 @@ impl Workspace {
             self.zoomed = None;
         }
         self.zoomed_position = None;
+        if self.keeps_zoomed_bottom(dock_to_preserve, window, cx) {
+            self.show_zoomed_bottom(window, cx);
+        }
         cx.emit(Event::ZoomChanged);
         self.update_active_view_for_followers(window, cx);
         pane.update(cx, |pane, _| {
@@ -6642,6 +6670,7 @@ impl Workspace {
                 cx.emit(Event::ItemRemoved {
                     item_id: item.item_id(),
                 });
+                self.bring_zoomed_bottom_back(window, cx);
             }
             pane::Event::Focus => {
                 window.invalidate_character_coordinates();
@@ -10487,6 +10516,60 @@ impl Render for Workspace {
         };
         let centered_paddings = render_centered_paddings(pad_center_pane);
         let zoomed_paddings = render_centered_paddings(pad_zoomed_pane);
+        let mut zoomed_overlay =
+            self.zoomed.as_ref().and_then(|view| {
+                let zoomed_view = view.upgrade()?;
+                let zoomed_element =
+                    match zoomed_paddings {
+                        (None, None) => zoomed_view.into_any_element(),
+                        (left, right) => h_flex()
+                            .size_full()
+                            .when_some(left, |this, padding| {
+                                this.child(padding.border_r_1().debug_selector(|| {
+                                    "zoomed_centered_layout_left_padding".into()
+                                }))
+                            })
+                            .child(
+                                div()
+                                    .size_full()
+                                    .debug_selector(|| "zoomed_centered_layout_content".into())
+                                    .child(zoomed_view),
+                            )
+                            .when_some(right, |this, padding| {
+                                this.child(padding.border_l_1().debug_selector(|| {
+                                    "zoomed_centered_layout_right_padding".into()
+                                }))
+                            })
+                            .into_any_element(),
+                    };
+                let overlay = div()
+                    .occlude()
+                    .absolute()
+                    .overflow_hidden()
+                    .border_color(cx.theme().colors().border)
+                    .bg(cx.theme().colors().background)
+                    .debug_selector(|| "zoomed-item".into())
+                    .child(zoomed_element)
+                    .inset_0()
+                    .shadow_lg();
+
+                if !WorkspaceSettings::get_global(cx).zoomed_padding {
+                    return Some(overlay);
+                }
+
+                Some(match self.zoomed_position {
+                    Some(DockPosition::Left) => overlay.right_2().border_r_1(),
+                    Some(DockPosition::Right) => overlay.left_2().border_l_1(),
+                    Some(DockPosition::Bottom) => overlay.top_2().border_t_1(),
+                    None => overlay.top_2().bottom_2().left_2().right_2().border_1(),
+                })
+            });
+        // VEGA: a zoomed bottom panel leaves the side panels visible.
+        let mut zoomed_bottom = if self.zoomed_position == Some(DockPosition::Bottom) {
+            zoomed_overlay.take()
+        } else {
+            None
+        };
         let ui_font = theme_settings::setup_ui_font(window, cx);
 
         let theme = cx.theme().clone();
@@ -10620,7 +10703,7 @@ impl Render for Workspace {
                                 .absolute()
                                 .size_full()
                             })
-                            .when(self.zoomed.is_none(), |this| {
+                            .when(self.can_resize_docks(), |this| {
                                 this.on_drag_move(cx.listener(
                                     move |workspace, e: &DragMoveEvent<DraggedDock>, window, cx| {
                                         if workspace.previous_dock_drag_coordinates
@@ -10704,7 +10787,8 @@ impl Render for Workspace {
                                                                         this.child(p.border_l_1())
                                                                     },
                                                                 ),
-                                                        ),
+                                                        )
+                                                        .children(zoomed_bottom.take()),
                                                 )
                                                 .children(self.render_dock(
                                                     DockPosition::Right,
@@ -10771,7 +10855,8 @@ impl Render for Workspace {
                                                                                 )
                                                                             },
                                                                         ),
-                                                                ),
+                                                                )
+                                                                .children(zoomed_bottom.take()),
                                                         ),
                                                 )
                                                 .child(div().w_full().children(self.render_dock(
@@ -10838,7 +10923,8 @@ impl Render for Workspace {
                                                                                 )
                                                                             },
                                                                         ),
-                                                                ),
+                                                                )
+                                                                .children(zoomed_bottom.take()),
                                                         )
                                                         .children(self.render_dock(
                                                             DockPosition::Right,
@@ -10887,6 +10973,7 @@ impl Render for Workspace {
                                                             |this, p| this.child(p.border_l_1()),
                                                         ),
                                                 )
+                                                .children(zoomed_bottom.take())
                                                 .children(self.render_dock(
                                                     DockPosition::Bottom,
                                                     &self.bottom_dock,
@@ -10902,55 +10989,7 @@ impl Render for Workspace {
                                         )),
                                 }
                             })
-                            .children(self.zoomed.as_ref().and_then(|view| {
-                                let zoomed_view = view.upgrade()?;
-                                let zoomed_element = match zoomed_paddings {
-                                    (None, None) => zoomed_view.into_any_element(),
-                                    (left, right) => h_flex()
-                                        .size_full()
-                                        .when_some(left, |this, padding| {
-                                            this.child(padding.border_r_1().debug_selector(|| {
-                                                "zoomed_centered_layout_left_padding".into()
-                                            }))
-                                        })
-                                        .child(
-                                            div()
-                                                .size_full()
-                                                .debug_selector(|| {
-                                                    "zoomed_centered_layout_content".into()
-                                                })
-                                                .child(zoomed_view),
-                                        )
-                                        .when_some(right, |this, padding| {
-                                            this.child(padding.border_l_1().debug_selector(|| {
-                                                "zoomed_centered_layout_right_padding".into()
-                                            }))
-                                        })
-                                        .into_any_element(),
-                                };
-                                let overlay = div()
-                                    .occlude()
-                                    .absolute()
-                                    .overflow_hidden()
-                                    .border_color(colors.border)
-                                    .bg(colors.background)
-                                    .child(zoomed_element)
-                                    .inset_0()
-                                    .shadow_lg();
-
-                                if !WorkspaceSettings::get_global(cx).zoomed_padding {
-                                    return Some(overlay);
-                                }
-
-                                Some(match self.zoomed_position {
-                                    Some(DockPosition::Left) => overlay.right_2().border_r_1(),
-                                    Some(DockPosition::Right) => overlay.left_2().border_l_1(),
-                                    Some(DockPosition::Bottom) => overlay.top_2().border_t_1(),
-                                    None => {
-                                        overlay.top_2().bottom_2().left_2().right_2().border_1()
-                                    }
-                                })
-                            }))
+                            .children(zoomed_overlay)
                             .children(self.render_notifications(window, cx))
                             .map(|this| vega_panel_strip::beside(this, &self.panel_strip)),
                     )

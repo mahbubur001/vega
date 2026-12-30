@@ -217,7 +217,7 @@ impl ScratchesSection {
         let workspace = self.workspace.clone();
         window
             .spawn(cx, async move |cx| {
-                open_scratch(&workspace, path, focus, cx).await
+                open_scratch(&workspace, path, focus, cx).await;
             })
             .detach();
     }
@@ -452,7 +452,9 @@ impl ScratchesSection {
                 let workspace = this.workspace.clone();
                 window
                     .spawn(cx, async move |cx| match task.await {
-                        Ok(_) => open_scratch(&workspace, target, false, cx).await,
+                        Ok(_) => {
+                            open_scratch(&workspace, target, false, cx).await;
+                        }
                         Err(error) => {
                             crate::report(&workspace, format!("Couldn't copy: {error}"), cx)
                         }
@@ -727,7 +729,7 @@ impl ScratchesSection {
         let workspace = self.workspace.clone();
         window
             .spawn(cx, async move |cx| {
-                open_scratch(&workspace, path, true, cx).await
+                open_scratch(&workspace, path, true, cx).await;
             })
             .detach();
     }
