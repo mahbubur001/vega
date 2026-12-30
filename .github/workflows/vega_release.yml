@@ -58,7 +58,9 @@ jobs:
   macos:
     name: macOS app
     needs: version
-    runs-on: macos-15
+    # macOS draws an app's windows as they were in the SDK it was built with:
+    # with one before 26, the close, minimize and zoom buttons are small.
+    runs-on: macos-26
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +70,18 @@ jobs:
       # always compiled again. GitHub drops it after a week without a release.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-macos
+          shared-key: release-macos-26
+      - name: Check the macOS SDK and the Metal compiler
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          echo "macOS SDK $sdk"
+          if [ "${sdk%%.*}" -lt 26 ]; then
+            echo "::error::VEGA needs the macOS 26 SDK or later, this is $sdk"
+            exit 1
+          fi
+          # Not every image has it.
+          xcrun metal -v || xcodebuild -downloadComponent MetalToolchain
       - run: script/vega-release-app --channel "$CHANNEL" --build-only
       # After the build, so that no build script of a dependency can reach the key.
       - name: Load the signing certificate
