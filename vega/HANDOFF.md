@@ -10,8 +10,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **New in 1.36.4:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md`.
-- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phases 1 (spelling) and 2 (the menu, names in calls) are built; next is phase 3, batch A, the PHP actions. The folder tree has no vertical lines now.
-- **Next for the agent:** phase 3 of that plan, then the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
+- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phases 1 (spelling), 2 (the menu, names in calls) and 3A (first PHP actions) are built; next is phase 4, inspections. The folder tree has no vertical lines now.
+- **Next for the agent:** phase 4 of that plan, then the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
 
@@ -40,6 +40,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 **Needs a build of the current code** (`script/vega-release-app --quick --install`):
 - [ ] Spelling: the look of the green underline, light bulb and Alt+Enter on a typo, Rename of a `$variable` with phpactor, Save to dictionary and its Undo, Settings › Spelling and its two Open buttons.
 - [ ] Alt+Enter menu: lines between the groups, icons, light bulb (yellow, red on a line with an error), F1 preview beside the menu, Add to Agent Context.
+- [ ] PHP actions in the Alt+Enter menu: cursor on `||` or in a string.
 - [ ] PHP: names in calls (`constant_name:`), and their switch in Settings › PHP.
 - [ ] Project panel: no vertical lines in the folder tree.
 - [ ] Git window, right-clicks: on a commit and on the branch tree.

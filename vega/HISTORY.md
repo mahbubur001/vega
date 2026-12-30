@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**PHP actions, batch A of phase 3 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30):** for the version after 1.36.4.
+- **Crate `php_actions`:** `actions.rs` (syntax tree and cursor to new code), `literal.rs` (PHP's string rules), `php_actions.rs` (the `CodeActionProvider`). No language server needed.
+- **Actions:** flip `||`, `&&` and comparisons, replace `||` with `&&` and back, single and double quotes, concatenation to interpolation and back, split a string at the cursor, string to nowdoc or heredoc and back. An action isn't offered when the result couldn't be the same (`"\n"` in single quotes) or a comment would get lost. Those that can change what the code does say so.
+- **Checked with PHP itself:** `cargo test -p php_actions same_result -- --ignored` runs 278 changes before and after with `php` and compares the values. Add a line to `codes` there for each new action.
+- **Not built:** "add an argument name"; it needs the called function's parameters from the language server.
+
 **Alt+Enter menu and names in calls, phase 2 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30):** for the version after 1.36.4.
 - **Menu:** `crates/editor/src/vega_code_action_menu.rs`, with small seams in `code_context_menus.rs` and `code_actions.rs`. Groups with a line between them: run, typo, quick fixes, other changes, debug, "Add to Agent Context" (only below code actions, and not with AI switched off). Icons by group, or from the provider (`CodeActionProvider::icon`).
 - **Light bulb** (`light_bulb.svg`) in place of the bolt: yellow, red with an error on the cursor's line.

@@ -231,6 +231,7 @@ members = [
     "crates/util_macros",
     "crates/vega_branch_popup",
     "crates/vega_project_popup",
+    "crates/php_actions",
     "crates/spelling",
     "crates/vega_todo",
     "crates/vega_dialog",
@@ -506,6 +507,7 @@ util = { path = "crates/util" }
 util_macros = { path = "crates/util_macros" }
 vega_branch_popup = { path = "crates/vega_branch_popup" }
 vega_project_popup = { path = "crates/vega_project_popup" }
+php_actions = { path = "crates/php_actions" }
 spelling = { path = "crates/spelling" }
 vega_todo = { path = "crates/vega_todo" }
 vega_dialog = { path = "crates/vega_dialog" }

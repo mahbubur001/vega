@@ -14606,6 +14606,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "php_actions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "editor",
+ "fs",
+ "gpui",
+ "language",
+ "lsp",
+ "project",
+ "serde_json",
+ "settings",
+ "text",
+ "theme",
+ "theme_settings",
+ "tree-sitter",
+ "tree-sitter-php",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "php_settings"
 version = "0.1.0"
 dependencies = [
@@ -24443,6 +24465,7 @@ dependencies = [
  "outline_panel",
  "parking_lot",
  "paths",
+ "php_actions",
  "php_settings",
  "picker",
  "pkg-config",
