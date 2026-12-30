@@ -49,6 +49,7 @@ pub mod semantic_tokens;
 mod split;
 pub mod split_editor_view;
 mod vega_code_action_menu;
+mod vega_hover;
 
 mod bookmarks;
 #[cfg(test)]
@@ -136,6 +137,7 @@ pub use multi_buffer::{
 pub use split::{DiffStyleControls, SplittableEditor, ToggleSplitDiff};
 pub use split_editor_view::SplitEditorView;
 pub use text::Bias;
+pub use vega_hover::{HoverDocumentation, set_hover_documentation};
 
 use ::git::{Blame, status::FileStatus};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, BuildError};

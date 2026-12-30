@@ -275,3 +275,70 @@ async fn previews_a_correction(cx: &mut TestAppContext) {
         settle(cx);
     }
 }
+
+#[gpui::test]
+async fn hovering_shows_the_typo_and_fixes_it(cx: &mut TestAppContext) {
+    let (_, editor, mut cx) = open("<?php\n// one recieve two\n$b = 1;\n", cx).await;
+    let cx = &mut cx;
+    cx.update(|_, cx| {
+        cx.bind_keys([
+            gpui::KeyBinding::new("alt-shift-enter", editor::actions::ApplyHoverFix, None),
+            gpui::KeyBinding::new(
+                "alt-enter",
+                editor::actions::ToggleCodeActions {
+                    deployed_from: None,
+                    quick_launch: false,
+                },
+                None,
+            ),
+        ])
+    });
+    let hover = |word: &str, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            window.focus(&gpui::Focusable::focus_handle(editor, cx), cx);
+            let at = MultiBufferOffset(editor.text(cx).find(word).unwrap() + 1);
+            editor.change_selections(Default::default(), window, cx, |selections| {
+                selections.select_ranges([at..at])
+            });
+            editor::hover_popover::hover(editor, &editor::actions::Hover, window, cx);
+        });
+        settle(cx);
+        cx.debug_bounds("hover-fix").is_some()
+    };
+    assert!(!hover("two", cx));
+    assert!(hover("recieve", cx));
+
+    cx.simulate_keystrokes("alt-enter");
+    settle(cx);
+    assert!(cx.debug_bounds("hover-fix").is_none());
+    editor.update_in(cx, |editor, window, cx| {
+        assert!(editor.context_menu().borrow().is_some());
+        editor.cancel(&Default::default(), window, cx);
+    });
+
+    assert!(hover("recieve", cx));
+    cx.simulate_keystrokes("alt-shift-enter");
+    settle(cx);
+    assert_eq!(
+        editor.read_with(cx, |editor, cx| editor.text(cx)),
+        "<?php\n// one receive two\n$b = 1;\n"
+    );
+    assert!(cx.debug_bounds("hover-fix").is_none());
+
+    // Away from the box, the key fixes what the cursor is on.
+    editor.update_in(cx, |editor, window, cx| {
+        editor.undo(&Default::default(), window, cx)
+    });
+    settle(cx);
+    menu(&editor, "recieve", cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.cancel(&Default::default(), window, cx)
+    });
+    cx.simulate_keystrokes("alt-shift-enter");
+    settle(cx);
+    assert!(
+        editor
+            .read_with(cx, |editor, cx| editor.text(cx))
+            .contains("receive")
+    );
+}

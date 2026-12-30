@@ -14615,6 +14615,7 @@ dependencies = [
  "gpui",
  "language",
  "lsp",
+ "php_settings",
  "project",
  "serde_json",
  "settings",

@@ -13,8 +13,8 @@ use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Dur
 use anyhow::Result;
 use editor::{CodeActionPreview, CodeActionProvider, Editor, EditorEvent, HighlightKey};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, HighlightStyle, Task, TaskExt as _,
-    UnderlineStyle, WeakEntity, Window, actions, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, HighlightStyle, SharedString, Task,
+    TaskExt as _, UnderlineStyle, WeakEntity, Window, actions, px,
 };
 use language::{Anchor, Buffer, OffsetRangeExt as _, ToOffset as _};
 use lsp::LanguageServerId;
@@ -372,6 +372,24 @@ impl CodeActionProvider for Fixes {
 
     fn comes_first(&self) -> bool {
         true
+    }
+
+    fn problem_at(
+        &self,
+        buffer: &Entity<Buffer>,
+        position: text::Anchor,
+        cx: &App,
+    ) -> Option<(SharedString, Range<text::Anchor>)> {
+        let snapshot = buffer.read(cx).snapshot();
+        let offset = position.to_offset(&snapshot);
+        let typos = self.typos.borrow();
+        let typo = typos.iter().find(|typo| {
+            let range = typo.range.to_offset(&snapshot);
+            range.contains(&offset)
+                && snapshot.text_for_range(range).collect::<String>() == typo.word
+        })?;
+        let title = format!("Typo: In word '{}'", typo.word);
+        Some((title.into(), typo.range.clone()))
     }
 
     fn icon(&self, action: &CodeAction) -> Option<IconName> {

@@ -158,6 +158,11 @@ pub fn init(
             ..Default::default()
         },
         LanguageInfo {
+            name: "php-snippet",
+            adapters: vec![],
+            ..Default::default()
+        },
+        LanguageInfo {
             name: "python",
             adapters: vec![
                 basedpyright_lsp_adapter,

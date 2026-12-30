@@ -459,6 +459,8 @@ actions!(
         ContextMenuFirst,
         /// Navigates to the last item in the context menu.
         ContextMenuLast,
+        /// VEGA: applies the fix in the hover box, or the first one at the cursor.
+        ApplyHoverFix,
         /// VEGA: shows or hides the preview of the chosen code action's change.
         ToggleCodeActionPreview,
         /// Navigates to the next item in the context menu.

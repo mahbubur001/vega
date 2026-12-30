@@ -6,6 +6,13 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Hover box like PhpStorm's (2026-12-30, asked for by the owner with screenshots):** for the version after 1.36.4.
+- **Typo or problem on top:** `crates/editor/src/vega_hover.rs`. "Typo: In word '…'", the first fix (⌥⇧Enter, `editor::ApplyHoverFix`) and "More actions…" (⌥Enter). A provider names its problems with `CodeActionProvider::problem_at`; for a diagnostic the box adds the first quick fix once the language server has answered.
+- **Function help on arguments:** on a plain value (`'ABSPATH'`, a number) VEGA asks for the function that is called. On a variable it still shows the variable.
+- **Layout:** `crates/php_actions/src/hover.rs` takes phpactor's Markdown apart: signature with a line per parameter, description, Parameters, Returns, and for PHP's own functions Links and Source, read from the downloaded stubs. What it doesn't recognize stays as it is. Intelephense's text isn't rearranged.
+- **`php-snippet`:** a hidden language, PHP without `<?php`, for the signature's colors. Its `highlights.scm` is a copy of PHP's without the two tag lines; change both.
+- **`ABSPATH` stays accepted** (owner, 2026-12-30): most plugin files have it.
+
 **PHP actions, batch A of phase 3 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30):** for the version after 1.36.4.
 - **Crate `php_actions`:** `actions.rs` (syntax tree and cursor to new code), `literal.rs` (PHP's string rules), `php_actions.rs` (the `CodeActionProvider`). No language server needed.
 - **Actions:** flip `||`, `&&` and comparisons, replace `||` with `&&` and back, single and double quotes, concatenation to interpolation and back, split a string at the cursor, string to nowdoc or heredoc and back. An action isn't offered when the result couldn't be the same (`"\n"` in single quotes) or a comment would get lost. Those that can change what the code does say so.

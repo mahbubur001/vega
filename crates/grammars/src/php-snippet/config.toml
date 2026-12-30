@@ -1,0 +1,4 @@
+# VEGA: PHP without `<?php` in front, for signatures in the hover box.
+name = "php-snippet"
+grammar = "php-snippet"
+hidden = true

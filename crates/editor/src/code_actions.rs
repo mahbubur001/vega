@@ -11,6 +11,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // VEGA: with the hover box open, the menu is for what it is about.
+        if action.deployed_from.is_none() && self.hover_state.fix.is_some() {
+            self.show_hovered_actions(window, cx);
+            return;
+        }
         let quick_launch = action.quick_launch;
         let mut context_menu = self.context_menu.borrow_mut();
         if let Some(CodeContextMenu::CodeActions(code_actions)) = context_menu.as_ref() {
@@ -333,6 +338,18 @@ impl Editor {
         }
     }
 
+    /// VEGA
+    pub(crate) fn first_fix_at_cursor(&self) -> Option<(Entity<Buffer>, AvailableCodeAction)> {
+        let CodeActionsForSelection::Ready(ready) = &self.code_actions_for_selection else {
+            return None;
+        };
+        let fix = ready
+            .actions
+            .iter()
+            .find(|action| crate::vega_code_action_menu::fixes_something(action))?;
+        Some((ready.location.buffer.clone(), fix.clone()))
+    }
+
     pub fn context_menu(&self) -> &RefCell<Option<CodeContextMenu>> {
         &self.context_menu
     }
@@ -524,6 +541,16 @@ pub trait CodeActionProvider {
 
     /// VEGA: the icon in the menu, if not the one for the action's kind.
     fn icon(&self, _action: &CodeAction) -> Option<ui::IconName> {
+        None
+    }
+
+    /// VEGA: what is wrong at `position`, if it isn't a diagnostic.
+    fn problem_at(
+        &self,
+        _buffer: &Entity<Buffer>,
+        _position: text::Anchor,
+        _cx: &App,
+    ) -> Option<(SharedString, Range<text::Anchor>)> {
         None
     }
 

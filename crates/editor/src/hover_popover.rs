@@ -1,3 +1,4 @@
+use crate::vega_hover::{self, HoverFix, render_fix};
 use crate::{
     Anchor, AnchorRangeExt, DisplayPoint, DisplayRow, Editor, EditorSettings, EditorSnapshot,
     GlobalDiagnosticRenderer, HighlightKey, Hover,
@@ -266,6 +267,7 @@ fn show_hover(
     if !ignore_timeout {
         if same_info_hover(editor, &snapshot, anchor)
             || same_diagnostic_hover(editor, &snapshot, anchor)
+            || same_fix_hover(editor, &snapshot, anchor)
             || editor.hover_state.diagnostic_popover.is_some()
         {
             // Hover triggered from same location as last time. Don't show again.
@@ -301,8 +303,12 @@ fn show_hover(
                 total_delay
             };
 
-            let mut hover_request =
-                cx.update(|_, cx| provider.hover(&buffer, buffer_position, cx))?;
+            // VEGA: for an argument, the documentation of the function.
+            let documented_at =
+                cx.update(|_, cx| vega_hover::documented_at(&buffer, buffer_position, cx))?;
+            let mut hover_request = cx.update(|_, cx| {
+                provider.hover(&buffer, documented_at.unwrap_or(buffer_position), cx)
+            })?;
             let debugger_request =
                 cx.update(|_, cx| provider.debugger_hover(&buffer, buffer_position, cx))?;
 
@@ -445,6 +451,20 @@ fn show_hover(
                     Some(request) => request.await.unwrap_or_default(),
                     None => Vec::new(),
                 }
+            };
+            let mut hovers_response = cx
+                .update(|_, cx| vega_hover::arranged(&buffer, hovers_response, cx))?
+                .await;
+            if documented_at.is_some() {
+                // The box belongs to the argument, not to the function.
+                for hover in &mut hovers_response {
+                    hover.range = None;
+                }
+            }
+            let typo = if show_debugger_hover_only {
+                None
+            } else {
+                vega_hover::find_typo(&this, &buffer, buffer_position, cx).await
             };
             let snapshot = this.update_in(cx, |this, window, cx| this.snapshot(window, cx))?;
             let mut hover_highlights = Vec::with_capacity(hovers_response.len());
@@ -631,9 +651,30 @@ fn show_hover(
                 }
                 editor.hover_state.stable_debugger_hover_origin = None;
                 editor.hover_state.info_popovers = info_popovers;
+                editor.hover_state.fix = typo;
                 cx.notify();
                 window.refresh();
             })?;
+
+            // VEGA: the fix for a diagnostic comes from the language server,
+            // so the box doesn't wait for it.
+            let problem = this.update(cx, |editor, _| {
+                let state = &editor.hover_state;
+                let diagnostic = state.diagnostic_popover.as_ref()?;
+                state
+                    .fix
+                    .is_none()
+                    .then(|| diagnostic.local_diagnostic.range.clone())
+            })?;
+            if let Some(range) = problem
+                && let Some(fix) =
+                    vega_hover::find_fix(&this, &buffer, buffer_position, range, cx).await
+            {
+                this.update(cx, |editor, cx| {
+                    editor.hover_state.fix = Some(fix);
+                    cx.notify();
+                })?;
+            }
 
             if let (Some(view_id), Some(request)) = (debugger_view, hover_request) {
                 let lsp_hovers = request.await.unwrap_or_default();
@@ -763,6 +804,14 @@ fn same_info_hover(editor: &mut Editor, snapshot: &EditorSnapshot, anchor: Ancho
                 .unwrap_or(false)
         },
     )
+}
+
+fn same_fix_hover(editor: &Editor, snapshot: &EditorSnapshot, anchor: Anchor) -> bool {
+    editor.hover_state.fix.as_ref().is_some_and(|fix| {
+        let range = fix.range.to_offset(snapshot.buffer_snapshot());
+        let offset = anchor.to_offset(snapshot.buffer_snapshot());
+        (range.start..=range.end).contains(&offset)
+    })
 }
 
 fn same_diagnostic_hover(editor: &Editor, snapshot: &EditorSnapshot, anchor: Anchor) -> bool {
@@ -1223,6 +1272,8 @@ pub struct HoverState {
     pub hiding_delay_task: Option<Task<()>>,
     pub stable_debugger_hover_origin: Option<gpui::Point<Pixels>>,
     pub(crate) hint_hover_task: Option<Task<()>>,
+    /// VEGA: the typo or problem under the mouse, with its fix.
+    pub(crate) fix: Option<HoverFix>,
 }
 
 impl HoverState {
@@ -1235,7 +1286,7 @@ impl HoverState {
         })
     }
     pub fn visible(&self) -> bool {
-        !self.info_popovers.is_empty() || self.diagnostic_popover.is_some()
+        !self.info_popovers.is_empty() || self.diagnostic_popover.is_some() || self.fix.is_some()
     }
 
     pub fn is_single_debugger_hover(&self) -> bool {
@@ -1280,6 +1331,8 @@ impl HoverState {
                 popover_bounds.push(bounds);
             }
         }
+
+        popover_bounds.extend(self.fix.as_ref().and_then(|fix| fix.last_bounds.get()));
 
         if popover_bounds.is_empty() {
             return false;
@@ -1351,7 +1404,8 @@ impl HoverState {
                         RangeInEditor::Inlay(range) => Some(&range.inlay_position),
                     }
                 })
-            })?;
+            })
+            .or_else(|| self.fix.as_ref().map(|fix| &fix.range.start))?;
         let mut point = anchor.to_display_point(&snapshot.display_snapshot);
         // Clamp the point within the visible rows in case the popup source spans multiple lines
         if visible_rows.end <= point.row() {
@@ -1386,8 +1440,21 @@ impl HoverState {
         if let Some(diagnostic_popover) = self.diagnostic_popover.as_ref() {
             elements.push(diagnostic_popover.render(max_size, window, cx));
         }
+        // VEGA: a typo goes on top of the documentation, in the same box.
+        let has_documentation = self
+            .info_popovers
+            .first()
+            .is_some_and(|popover| popover.debugger_hover.is_none());
+        let is_header = has_documentation && self.fix.as_ref().is_some_and(HoverFix::is_typo);
+        let mut fix = self
+            .fix
+            .as_ref()
+            .map(|fix| render_fix(fix, !is_header, window, cx));
+        if !is_header {
+            elements.extend(fix.take());
+        }
         for info_popover in &mut self.info_popovers {
-            elements.push(info_popover.render(max_size, window, cx));
+            elements.push(info_popover.render(fix.take(), max_size, window, cx));
         }
 
         Some((point, elements))
@@ -1543,6 +1610,7 @@ impl FallbackHoverState {
 impl InfoPopover {
     pub(crate) fn render(
         &mut self,
+        header: Option<AnyElement>,
         max_size: Size<Pixels>,
         window: &mut Window,
         cx: &mut Context<Editor>,
@@ -1604,6 +1672,7 @@ impl InfoPopover {
                 *keyboard_grace = false;
                 cx.stop_propagation();
             })
+            .children(header)
             .when_some(debugger_hover.as_ref(), |this, view| {
                 this.child(view.update(cx, |view, cx| view.render_header(cx).into_any_element()))
             })
@@ -1819,7 +1888,8 @@ impl DiagnosticPopover {
 fn hide_popovers(editor: &mut Editor, cx: &mut Context<Editor>) -> bool {
     let info_popovers = editor.hover_state.info_popovers.drain(..);
     let diagnostics_popover = editor.hover_state.diagnostic_popover.take();
-    let did_hide = info_popovers.count() > 0 || diagnostics_popover.is_some();
+    let fix = editor.hover_state.fix.take();
+    let did_hide = info_popovers.count() > 0 || diagnostics_popover.is_some() || fix.is_some();
 
     editor.hover_state.info_task = None;
     editor.hover_state.hiding_delay_task = None;

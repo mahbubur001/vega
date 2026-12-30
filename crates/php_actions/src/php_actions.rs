@@ -2,6 +2,7 @@
 //! entries of the code action menu like PhpStorm's intentions.
 
 mod actions;
+mod hover;
 mod literal;
 
 use std::{ops::Range, rc::Rc, sync::Arc};
@@ -19,6 +20,7 @@ const PHP_ACTIONS: LanguageServerId = LanguageServerId(usize::MAX - 3);
 const MAX_FILE_LEN: usize = 4 * 1024 * 1024;
 
 pub fn init(cx: &mut App) {
+    editor::set_hover_documentation(Rc::new(hover::PhpDocumentation), cx);
     cx.observe_new(|editor: &mut Editor, window, _| {
         if window.is_some() && editor.mode().is_full() {
             editor.add_code_action_provider(Rc::new(PhpActions));

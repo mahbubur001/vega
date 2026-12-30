@@ -64,6 +64,10 @@ fn is_quick_fix(kind: Option<&CodeActionKind>) -> bool {
     })
 }
 
+pub(crate) fn fixes_something(available: &AvailableCodeAction) -> bool {
+    matches!(action_group(available), Group::Typo | Group::Fix)
+}
+
 /// Puts the actions of a group next to each other.
 pub(crate) fn sort_into_groups(actions: &mut [AvailableCodeAction]) {
     actions.sort_by_key(action_group);

@@ -436,6 +436,8 @@ mod tests {
 
     #[gpui::test]
     async fn the_php_queries_load_and_highlight(cx: &mut TestAppContext) {
+        // For signatures in the hover box; panics if its queries don't fit.
+        crate::language("php-snippet", tree_sitter_php::LANGUAGE_PHP_ONLY.into());
         let language = crate::language("php", tree_sitter_php::LANGUAGE_PHP.into());
         let text = "<?php\nfunction greet(string $name): string {\n    return \"Hi $name\";\n}\n";
         let buffer = cx.new(|cx| Buffer::local(text, cx).with_language(language.clone(), cx));
