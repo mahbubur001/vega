@@ -617,4 +617,32 @@ fn change_itself(
 }
 
 #[cfg(test)]
+pub(crate) fn read_project(root: &std::path::Path) -> Vec<SourceFile> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                if !["vendor", "node_modules", ".git"]
+                    .iter()
+                    .any(|skip| name == *skip)
+                {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "php")
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                let path = path.strip_prefix(root).unwrap().to_string_lossy();
+                found.push(SourceFile {
+                    path: path.into_owned(),
+                    text,
+                });
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
 mod tests;

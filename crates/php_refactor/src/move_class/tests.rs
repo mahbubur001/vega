@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::apply;
@@ -164,33 +164,6 @@ fn refuses_what_it_cannot_do() {
     let plan = plan(&files, "src/Foo.php", "Else\\Foo", &app()).unwrap();
     assert_eq!(plan.moved_file, None);
     assert_eq!(plan.warnings.len(), 1);
-}
-
-fn read_project(root: &Path) -> Vec<SourceFile> {
-    let mut found = Vec::new();
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap().flatten() {
-            let (path, name) = (entry.path(), entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                if !["vendor", "node_modules", ".git"]
-                    .iter()
-                    .any(|skip| name == *skip)
-                {
-                    folders.push(path);
-                }
-            } else if path.extension().is_some_and(|extension| extension == "php")
-                && let Ok(text) = std::fs::read_to_string(&path)
-            {
-                let path = path.strip_prefix(root).unwrap().to_string_lossy();
-                found.push(SourceFile {
-                    path: path.into_owned(),
-                    text,
-                });
-            }
-        }
-    }
-    found
 }
 
 /// All classes a file names, in order; the moved one under its new name.

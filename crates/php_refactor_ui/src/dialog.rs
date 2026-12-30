@@ -28,6 +28,8 @@ pub(crate) enum Row {
     File(SharedString, usize),
     Old(SharedString),
     New(SharedString),
+    /// A place that stands in the way.
+    Blocker(SharedString),
 }
 
 pub(crate) enum State {
@@ -163,6 +165,9 @@ impl RefactorDialog {
         let State::Ready(plan) = &self.state else {
             return;
         };
+        if !plan.blockers.is_empty() {
+            return;
+        }
         let (plan, Some(files)) = (plan.clone(), self.files.clone()) else {
             return;
         };
@@ -212,6 +217,18 @@ impl RefactorDialog {
             State::Working => ("Looking for uses…".into(), Color::Muted),
             State::Applying => ("Changing files…".into(), Color::Muted),
             State::Problem(problem) => (problem.clone(), Color::Error),
+            State::Ready(plan) if !plan.blockers.is_empty() => {
+                let text = match plan.blockers.len() {
+                    1 => "This place stands in the way, so nothing can change yet:".to_string(),
+                    count => {
+                        format!("These {count} places stand in the way, so nothing can change yet:")
+                    }
+                };
+                (text.into(), Color::Error)
+            }
+            State::Ready(plan) if plan.changes.is_empty() && plan.deleted_file.is_some() => {
+                ("The file goes to the Trash".into(), Color::Muted)
+            }
             State::Ready(plan) => {
                 let places: usize = plan.changes.iter().map(|change| change.edits.len()).sum();
                 let files = plan.changes.len();
@@ -239,6 +256,7 @@ impl RefactorDialog {
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
+                    Row::Blocker(text) => line.child(code(text.to_string(), cx)),
                     Row::Old(text) => line
                         .bg(cx.theme().status().deleted_background)
                         .child(code(format!("- {text}"), cx)),
@@ -262,6 +280,20 @@ fn code(text: String, cx: &App) -> Label {
 /// Each file with its changed lines, before and after.
 fn rows(project: &ProjectFiles, plan: &Plan) -> Vec<Row> {
     let mut rows = Vec::new();
+    if !plan.blockers.is_empty() {
+        return plan
+            .blockers
+            .iter()
+            .map(|spot| {
+                let text: String = spot.text.chars().take(LINE_LEN).collect();
+                Row::Blocker(format!("{}:{}  {text}", spot.path, spot.line).into())
+            })
+            .collect();
+    }
+    if let Some(path) = &plan.deleted_file {
+        rows.push(Row::File("File".into(), 1));
+        rows.push(Row::Old(path.clone().into()));
+    }
     if let Some((from, to)) = &plan.moved_file {
         rows.push(Row::File("File".into(), 1));
         rows.push(Row::Old(from.clone().into()));

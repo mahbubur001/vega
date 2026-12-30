@@ -1403,6 +1403,7 @@ mod tests {
                         path_up.push(parent);
                     }
                     super::statement_rewrites(&path_up, &text, &mut found);
+                    crate::members::member_rewrites(&path_up, &text, &mut found);
                     slowest = slowest.max(start.elapsed());
                     for rewrite in found {
                         let count = titles.entry(rewrite.title.clone()).or_default();

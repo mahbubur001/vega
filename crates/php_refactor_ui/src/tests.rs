@@ -218,3 +218,119 @@ async fn does_nothing_when_a_file_changed_meanwhile(cx: &mut TestAppContext) {
     let text = opened.fs.load(file.as_ref()).await.unwrap();
     assert_eq!(text, "<?php\nclass Item {}\n");
 }
+
+const SHOP: &str = "<?php
+class Shop {
+	const TAX = 5;
+
+	public function total( $sum ) {
+		$rate = self::TAX;
+		return $sum + $rate;
+	}
+
+	public static function unused() {}
+}
+";
+
+#[gpui::test]
+async fn changes_a_signature(cx: &mut TestAppContext) {
+    let (opened, mut cx) = open(
+        json!({ "Shop.php": SHOP, "use.php": "<?php\n( new Shop )->total( 1 );\n" }),
+        cx,
+    )
+    .await;
+    let cx = &mut cx;
+    let file = path!("/shop/Shop.php");
+    let dialog = choose(&opened, file, "total(", "Change signature…", cx).await;
+    dialog.read_with(cx, |dialog, cx| {
+        assert_eq!(dialog.inputs[0].read(cx).text(cx), "$sum");
+    });
+    type_value(&dialog, "$items, $sum", cx);
+    cx.dispatch_action(menu::Confirm);
+    settle(cx);
+    let text = opened.fs.load(file.as_ref()).await.unwrap();
+    assert!(text.contains("total( $items, $sum )"), "{text}");
+    let text = opened
+        .fs
+        .load(path!("/shop/use.php").as_ref())
+        .await
+        .unwrap();
+    assert_eq!(text, "<?php\n( new Shop )->total( null, 1 );\n");
+}
+
+#[gpui::test]
+async fn deletes_only_what_is_unused(cx: &mut TestAppContext) {
+    let (opened, mut cx) = open(
+        json!({
+            "Shop.php": SHOP,
+            "Old.php": "<?php\nclass Old {}\n",
+            "use.php": "<?php\n( new Shop )->total( 1 );\n",
+        }),
+        cx,
+    )
+    .await;
+    let cx = &mut cx;
+    let file = path!("/shop/Shop.php");
+    let dialog = choose(&opened, file, "total(", "Safe delete…", cx).await;
+    dialog.read_with(cx, |dialog, _| {
+        assert_eq!(
+            dialog.rows,
+            [Row::Blocker("use.php:2  ( new Shop )->total( 1 );".into())]
+        );
+    });
+    cx.dispatch_action(menu::Confirm);
+    settle(cx);
+    assert_eq!(opened.fs.load(file.as_ref()).await.unwrap(), SHOP);
+    cx.dispatch_action(menu::Cancel);
+    settle(cx);
+
+    choose(&opened, file, "unused(", "Safe delete…", cx).await;
+    cx.dispatch_action(menu::Confirm);
+    settle(cx);
+    let text = opened.fs.load(file.as_ref()).await.unwrap();
+    assert!(!text.contains("unused") && text.contains("total"), "{text}");
+
+    let old = path!("/shop/Old.php");
+    choose(&opened, old, "Old {", "Safe delete…", cx).await;
+    cx.dispatch_action(menu::Confirm);
+    settle(cx);
+    assert!(!opened.fs.is_file(old.as_ref()).await);
+}
+
+#[gpui::test]
+async fn inlines_a_variable(cx: &mut TestAppContext) {
+    let (opened, mut cx) = open(json!({ "Shop.php": SHOP }), cx).await;
+    let cx = &mut cx;
+    let file = path!("/shop/Shop.php");
+    choose(&opened, file, "$rate =", "Inline $rate…", cx).await;
+    cx.dispatch_action(menu::Confirm);
+    settle(cx);
+    let text = opened.fs.load(file.as_ref()).await.unwrap();
+    assert!(text.contains("\t\treturn $sum + self::TAX;"), "{text}");
+    assert!(!text.contains("$rate"));
+}
+
+#[test]
+fn offers_what_fits() {
+    let titles = |at: &str| -> Vec<String> {
+        crate::kinds::offers(SHOP, SHOP.find(at).unwrap())
+            .into_iter()
+            .map(|(_, title)| title)
+            .collect()
+    };
+    assert_eq!(titles("Shop {"), ["Move or rename class…", "Safe delete…"]);
+    assert_eq!(
+        titles("TAX ="),
+        ["Inline constant…", "Move to another class…", "Safe delete…"]
+    );
+    assert_eq!(
+        titles("unused"),
+        [
+            "Change signature…",
+            "Inline method…",
+            "Move to another class…",
+            "Safe delete…"
+        ]
+    );
+    assert!(titles("$sum +").is_empty());
+}

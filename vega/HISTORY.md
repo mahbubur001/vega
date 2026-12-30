@@ -6,6 +6,20 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Getters, setters and checks around an expression (2026-12-30, phase 3C):** `crates/php_actions/src/members.rs`.
+- **On a property name:** add getter, setter or both (named like the methods the class has, `get_name` or `getName`), add a constructor parameter.
+- **On a condition:** `isset()` (the label says that the result changes), `empty()` / `!empty()`; `isset( $a ) ? $a : b` to `??`.
+- **Checks:** 7,160 changes of all statement and expression actions give the same result in real PHP.
+- **Not done:** "add an argument name", extra Hunspell dictionaries.
+
+**Refactorings of many PHP files (2026-12-30, phase 5):** in the Alt+Enter menu (also ⌃T, ⌘F6 and ⌥⌘N in the JetBrains keymap) on the name in a declaration. A dialog lists every changed line first; places that stand in the way are listed instead and nothing changes.
+- **Engine:** `crates/php_refactor` (no editor code: text in, edits out). `names.rs` says which class a name means, `index.rs` lists classes, members and their uses, and the class each is used on (`$this`, typed parameters and properties, `new`).
+- **Dialog:** `crates/php_refactor_ui`. Reads all PHP files of the project folder except `vendor` and `node_modules`, checks that no file changed meanwhile, edits, saves, then moves the file or puts it in the Trash. phpactor isn't used: its file move failed in our test.
+- **Kinds:** move or rename class (PSR-4 folders from `composer.json`), safe delete, change signature, inline (variable, constant, one-line function or method), move a static method or constant.
+- **When the class of `$x->name()` isn't known:** it counts only if one family of classes has a method of that name; otherwise the dialog warns and leaves the call alone.
+- **Checks:** real PHP before and after for moves, 50 signature changes, 567 inlined variables and moved members (`cargo test -p php_refactor -- --include-ignored`, with `PHP_REPORT=~/dev/classified-listing` for the two tests on a real project).
+- **Limits:** only from the declaration, not from a call; templates and JavaScript aren't searched; no undo over all files at once (Git does that); a class file with functions or a second class can't move.
+
 **More PHP actions in the Alt+Enter menu (2026-12-30, phase 3B):** `crates/php_actions/src/statements.rs`, syntax tree only.
 - **Conditions:** invert `if`, merge/split nested `if`, merge/split `elseif`, `if` ↔ `?:`, `if` ↔ `switch`. From `===` the label says that `switch` compares with `==`.
 - **Others:** `array()` ↔ `[]`, arrow function ↔ closure (with the right `use`), change visibility, add a doc comment.

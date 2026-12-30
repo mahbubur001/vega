@@ -8,7 +8,7 @@ use gpui::{App, AsyncApp, Entity};
 use language::Buffer;
 use php_refactor::{Plan, SourceFile};
 use project::{Project, ProjectPath, WorktreeId};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use util::{ResultExt as _, rel_path::RelPath};
 
 use crate::kinds::ProjectFiles;
@@ -94,6 +94,7 @@ pub async fn read_files(
     Ok(ProjectFiles {
         files,
         composer_json,
+        index: OnceLock::new(),
     })
 }
 
@@ -172,6 +173,13 @@ pub async fn make_changes(
             .update(cx, |project, cx| project.rename_entry(entry, path, cx))
             .await
             .context("The code has changed, but the file could not be moved")?;
+    }
+    if let Some(path) = &plan.deleted_file {
+        let path = project_path(path)?;
+        project
+            .update(cx, |project, cx| project.trash_file(path, cx))
+            .context("The file is gone already")?
+            .await?;
     }
     Ok(())
 }

@@ -33,6 +33,7 @@ pub fn rewrites(root: Node, text: &str, offset: usize) -> Vec<Rewrite> {
         operator_rewrites(&path, text, offset, &mut found);
         string_rewrites(&path, text, offset, &mut found);
         crate::statements::statement_rewrites(&path, text, &mut found);
+        crate::members::member_rewrites(&path, text, &mut found);
     }
     let mut titles = Vec::new();
     found.retain(|rewrite: &Rewrite| {

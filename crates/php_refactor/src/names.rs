@@ -409,7 +409,7 @@ fn words(line: &str) -> Vec<(usize, &str)> {
     found
 }
 
-fn is_reserved(written: &str) -> bool {
+pub fn is_reserved(written: &str) -> bool {
     [
         "self", "static", "parent", "int", "integer", "float", "double", "string", "bool",
         "boolean", "array", "callable", "iterable", "object", "mixed", "void", "never", "null",
