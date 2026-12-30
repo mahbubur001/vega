@@ -11,7 +11,7 @@ mod words;
 use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use anyhow::Result;
-use editor::{CodeActionProvider, Editor, EditorEvent, HighlightKey};
+use editor::{CodeActionPreview, CodeActionProvider, Editor, EditorEvent, HighlightKey};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, HighlightStyle, Task, TaskExt as _,
     UnderlineStyle, WeakEntity, Window, actions, px,
@@ -21,6 +21,7 @@ use lsp::LanguageServerId;
 use project::{CodeAction, LspAction, Project, ProjectTransaction};
 use settings::{RegisterSetting, Settings, SettingsStore, SpellingDictionary};
 use theme::ActiveTheme as _;
+use ui::IconName;
 use util::ResultExt as _;
 use workspace::{OpenOptions, Toast, Workspace, notifications::NotificationId};
 
@@ -354,6 +355,16 @@ fn action(range: &Range<Anchor>, title: String, does: &str, word: &str, new: &st
     }
 }
 
+/// What the action does, the misspelled word, and what comes instead.
+fn action_data(action: &CodeAction) -> (String, String, String) {
+    let data = match &action.lsp_action {
+        LspAction::Action(action) => action.data.clone().unwrap_or_default(),
+        _ => serde_json::Value::Null,
+    };
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
+    (text("does"), text("word"), text("new"))
+}
+
 impl CodeActionProvider for Fixes {
     fn id(&self) -> Arc<str> {
         "spelling".into()
@@ -361,6 +372,39 @@ impl CodeActionProvider for Fixes {
 
     fn comes_first(&self) -> bool {
         true
+    }
+
+    fn icon(&self, action: &CodeAction) -> Option<IconName> {
+        let (does, _, _) = action_data(action);
+        (does == SAVE_TO_PROJECT || does == SAVE_TO_PERSONAL).then_some(IconName::Book)
+    }
+
+    fn preview(
+        &self,
+        buffer: &Entity<Buffer>,
+        action: &CodeAction,
+        cx: &App,
+    ) -> Option<CodeActionPreview> {
+        let (does, _, new) = action_data(action);
+        match does.as_str() {
+            REPLACE => Some(CodeActionPreview {
+                edits: vec![(action.range.clone(), new)],
+                note: None,
+            }),
+            RENAME => {
+                let snapshot = buffer.read(cx).snapshot();
+                let typo = action.range.start.to_offset(&snapshot);
+                let typos = self.typos.borrow();
+                let found = typos
+                    .iter()
+                    .find(|found| found.range.start.to_offset(&snapshot) == typo)?;
+                Some(CodeActionPreview {
+                    edits: vec![(found.name.clone(), new)],
+                    note: Some("Also renamed wherever it is used.".into()),
+                })
+            }
+            _ => None,
+        }
     }
 
     fn code_actions(
@@ -447,12 +491,7 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<ProjectTransaction>> {
-        let LspAction::Action(chosen) = &action.lsp_action else {
-            return Task::ready(Ok(ProjectTransaction::default()));
-        };
-        let data = chosen.data.clone().unwrap_or_default();
-        let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
-        let (does, word, new) = (text("does"), text("word"), text("new"));
+        let (does, word, new) = action_data(&action);
         let editor = self.editor.clone();
         // The editor is being updated right now, so it can only be read later.
         window.spawn(cx, async move |cx| {

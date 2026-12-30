@@ -10,6 +10,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla, PromptLevel, Render, Size,
     Task, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, point, px,
 };
+use language::{LanguageName, language_settings::AllLanguageSettings};
 use platform_title_bar::PlatformTitleBar;
 use release_channel::ReleaseChannel;
 use settings::Settings as _;
@@ -46,6 +47,8 @@ pub struct PhpSettingsWindow {
     store: Entity<PhpSettingsStore>,
     draft: PhpConfig,
     saved: PhpConfig,
+    /// Names in calls (`inlay_hints` of PHP in the user settings): chosen, saved.
+    call_names: (bool, bool),
     /// Interpreters found on this computer, with their versions.
     interpreters: Vec<(PathBuf, String)>,
     /// The chosen interpreter's version and extensions.
@@ -126,6 +129,10 @@ pub fn open(root: PathBuf, fs: Arc<dyn Fs>, cx: &mut App) {
 
 impl PhpSettingsWindow {
     fn new(root: PathBuf, fs: Arc<dyn Fs>, cx: &mut Context<Self>) -> Self {
+        let call_names = AllLanguageSettings::get_global(cx)
+            .language(None, Some(&LanguageName::new_static("PHP")), cx)
+            .inlay_hints
+            .enabled;
         let store = PhpSettingsStore::global(cx);
         let saved = store.update(cx, |store, cx| store.config(&root, fs.clone(), cx));
         let project_name = root
@@ -139,6 +146,7 @@ impl PhpSettingsWindow {
             store: store.clone(),
             draft: saved.clone(),
             saved,
+            call_names: (call_names, call_names),
             interpreters: Vec::new(),
             info: None,
             composer_level: None,
@@ -342,6 +350,22 @@ impl PhpSettingsWindow {
             store.save(self.root.clone(), self.draft.clone(), self.fs.clone(), cx)
         });
         self.saved = self.draft.clone();
+        let (call_names, saved_call_names) = self.call_names;
+        if call_names != saved_call_names {
+            self.call_names.1 = call_names;
+            settings::update_settings_file(self.fs.clone(), cx, move |settings, _| {
+                settings
+                    .project
+                    .all_languages
+                    .languages
+                    .0
+                    .entry("PHP".into())
+                    .or_default()
+                    .inlay_hints
+                    .get_or_insert_default()
+                    .enabled = Some(call_names);
+            });
+        }
         self.error = None;
         cx.notify();
         self._tasks
@@ -362,7 +386,7 @@ impl PhpSettingsWindow {
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.draft == self.saved {
+        if self.draft == self.saved && self.call_names.0 == self.call_names.1 {
             window.remove_window();
             return;
         }
@@ -490,6 +514,16 @@ impl PhpSettingsWindow {
                     )
                     .size(LabelSize::Small)
                     .color(Color::Muted),
+                ),
+            )
+            .child(
+                div().pl(rems(LABEL_WIDTH + 0.75)).child(
+                    Checkbox::new("php-call-names", ToggleState::from(self.call_names.0))
+                        .label("Show parameter names in calls (all projects)")
+                        .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                            this.call_names.0 = state.selected();
+                            cx.notify();
+                        })),
                 ),
             )
     }

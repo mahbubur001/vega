@@ -63,7 +63,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [x] In-app `zed.dev/docs` links open VEGA's own docs: `VegaPlatform` in `crates/zed/src/zed/vega_platform.rs` wraps GPUI's platform and rewrites `open_url` (GPUI is an external crate since 2026-12-09), mapping in `crates/release_channel/src/vega_docs.rs` (pages from `docs/src/SUMMARY.md` + `book.toml` redirects; base URL is one constant, currently the GitHub repo, so links work for others once the repo or docs are public)
   - [x] Every other zed.dev link VEGA opens goes to VEGA's repo (`/releases` → VEGA releases): `rewrite_zed_url` in the same hook. Help menu: feedback and bug reports go to VEGA's GitHub issues; Zed's email, Twitter and jobs items removed
   - [ ] Branding sweep of user-facing "Zed" strings (e.g. "Update Zed" error actions)
-- [~] PhpStorm's spelling, Alt+Enter menu and PHP inspections (`PHP_FIXES_SPELLING_PLAN.md`): phase 1, spelling, built 2026-12-30
+- [~] PhpStorm's spelling, Alt+Enter menu and PHP inspections (`PHP_FIXES_SPELLING_PLAN.md`): phases 1 (spelling) and 2 (menu, names in calls) built 2026-12-30
 - [ ] Extension catalogue without zed.dev — built 2026-12-24 (`extension_host::vega_catalogue`, `script/vega-extensions-catalogue`, "VEGA extensions" workflow); not published: the owner said no need (2026-12-25)
 
 ## Changed defaults
@@ -80,6 +80,7 @@ Every default VEGA changes from Zed (`assets/settings/default.json` unless noted
 | `agent.enable_feedback` | `true` | `false` | Feedback went to zed.dev | P05 |
 | `edit_predictions.provider` | `zed` | `none` | Zed's predictions need a zed.dev account; pick a BYOK provider (or Copilot) in the status bar | P05, P08 |
 | `auto_install_extensions` | `{ "html": true }` | `{}` | No registry calls on startup | P05 |
+| `languages.PHP.inlay_hints.enabled` | `false` | `true` | Names in calls, like PhpStorm | — |
 | `project_panel.indent_guides.show` | `always` | `never` | Owner's wish: no vertical lines in the folder tree | — |
 | `theme.dark` | `One Dark` | `VEGA Dark` | Brand default (also `settings_content::DEFAULT_DARK_THEME`) | P06 |
 

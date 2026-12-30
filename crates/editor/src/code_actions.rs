@@ -1,4 +1,5 @@
 use super::*;
+pub use crate::vega_code_action_menu::CodeActionPreview;
 
 impl Editor {
     /// Toggles an action selection menu for the latest selection.
@@ -145,7 +146,8 @@ impl Editor {
                     code_actions,
                     debug_scenarios,
                     task_context.unwrap_or_default(),
-                );
+                )
+                .with_agent_item(cx);
 
                 // Don't show the menu if there are no actions available
                 if actions.is_empty() {
@@ -276,6 +278,10 @@ impl Editor {
                     .await
                 }))
             }
+            CodeActionsItem::AddToAgent => {
+                window.dispatch_action(Box::new(zed_actions::agent::AddSelectionToThread), cx);
+                None
+            }
             CodeActionsItem::DebugScenario(scenario) => {
                 let context = actions_menu.actions.context.into();
 
@@ -339,10 +345,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let show_tooltip = !self.context_menu_visible();
-        IconButton::new("inline_code_actions", ui::IconName::BoltFilled)
+        IconButton::new("inline_code_actions", ui::IconName::LightBulb)
             .icon_size(icon_size)
             .shape(ui::IconButtonShape::Square)
-            .icon_color(ui::Color::Hidden)
+            .icon_color(self.light_bulb_color(cx))
             .toggle_state(is_active)
             .when(show_tooltip, |this| {
                 this.tooltip({
@@ -437,7 +443,7 @@ impl Editor {
                     }
                 }
 
-                actions.sort_by_key(|available| !available.provider.comes_first());
+                crate::vega_code_action_menu::sort_into_groups(&mut actions);
 
                 editor
                     .update(cx, |editor, cx| {
@@ -514,6 +520,21 @@ pub trait CodeActionProvider {
     /// VEGA: whether these actions go above those of the language servers.
     fn comes_first(&self) -> bool {
         false
+    }
+
+    /// VEGA: the icon in the menu, if not the one for the action's kind.
+    fn icon(&self, _action: &CodeAction) -> Option<ui::IconName> {
+        None
+    }
+
+    /// VEGA: what the action changes, if that is known before it runs.
+    fn preview(
+        &self,
+        buffer: &Entity<Buffer>,
+        action: &CodeAction,
+        cx: &App,
+    ) -> Option<CodeActionPreview> {
+        crate::vega_code_action_menu::language_server_preview(buffer, action, cx)
     }
 
     fn code_actions(

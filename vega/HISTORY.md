@@ -6,6 +6,12 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Alt+Enter menu and names in calls, phase 2 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30):** for the version after 1.36.4.
+- **Menu:** `crates/editor/src/vega_code_action_menu.rs`, with small seams in `code_context_menus.rs` and `code_actions.rs`. Groups with a line between them: run, typo, quick fixes, other changes, debug, "Add to Agent Context" (only below code actions, and not with AI switched off). Icons by group, or from the provider (`CodeActionProvider::icon`).
+- **Light bulb** (`light_bulb.svg`) in place of the bolt: yellow, red with an error on the cursor's line.
+- **Preview:** `editor::ToggleCodeActionPreview`, F1 while the menu is open, remembered until VEGA quits. `CodeActionProvider::preview` gives the edits; for language servers only if the action carries its edit. phpactor sends commands for many actions, so those say "No preview for this action."
+- **Names in calls:** VEGA starts phpactor with its parameter hints on and type hints off, and `languages.PHP.inlay_hints.enabled` is on by default. The switch is in Settings › PHP and writes the user settings. phpactor needs a restart after an update.
+
 **Spelling, phase 1 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30; preview `vega/mockups/php-fixes-spelling.html`):** for the version after 1.36.4.
 - **Crate `spelling`:** `words.rs` splits text and names, `scan.rs` walks the syntax tree (comments, strings, declared names), `dictionary.rs` is `spellbook` with SCOWL's en_US plus our own `dictionaries/technical.txt`, `store.rs` keeps the accepted words, `spelling.rs` has the underline, the fixes and the actions.
 - **Not diagnostics:** the green underline is a text highlight (`HighlightKey::VegaTypo`), so typos never count as problems.

@@ -14618,6 +14618,7 @@ dependencies = [
  "futures 0.3.34",
  "gpui",
  "gpui_http_client",
+ "language",
  "log",
  "lsp",
  "menu",
@@ -18621,6 +18622,7 @@ dependencies = [
  "theme",
  "theme_settings",
  "tree-sitter-php",
+ "ui",
  "util",
  "workspace",
 ]

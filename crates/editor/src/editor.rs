@@ -48,6 +48,7 @@ mod selections_collection;
 pub mod semantic_tokens;
 mod split;
 pub mod split_editor_view;
+mod vega_code_action_menu;
 
 mod bookmarks;
 #[cfg(test)]
@@ -78,7 +79,7 @@ mod selection;
 
 pub(crate) use actions::*;
 pub use clipboard::ClipboardSelection;
-pub use code_actions::CodeActionProvider;
+pub use code_actions::{CodeActionPreview, CodeActionProvider};
 use collections::TypeIdHashMap;
 pub use completions::CompletionProvider;
 #[cfg(test)]

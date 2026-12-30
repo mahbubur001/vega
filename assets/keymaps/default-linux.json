@@ -897,6 +897,7 @@
     "context": "Editor && showing_code_actions",
     "bindings": {
       "enter": "editor::ConfirmCodeAction",
+      "f1": "editor::ToggleCodeActionPreview",
     },
   },
   {

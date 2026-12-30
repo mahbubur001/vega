@@ -35,6 +35,7 @@ use ui::{
 use util::ResultExt;
 
 use crate::hover_popover::{hover_markdown_style, open_markdown_url};
+use crate::vega_code_action_menu::{item_icon, starts_group};
 use crate::{
     CodeActionProvider, CompletionId, CompletionProvider, DisplayRow, Editor, EditorStyle,
     ResolvedTasks,
@@ -2015,6 +2016,8 @@ pub struct CodeActionContents {
     actions: Option<Rc<[AvailableCodeAction]>>,
     debug_scenarios: Vec<DebugScenario>,
     pub(crate) context: TaskContext,
+    /// VEGA: whether "Add to Agent Context" is the last item.
+    agent_item: bool,
 }
 
 impl CodeActionContents {
@@ -2029,7 +2032,18 @@ impl CodeActionContents {
             actions,
             debug_scenarios,
             context,
+            agent_item: false,
         }
+    }
+
+    /// VEGA: adds "Add to Agent Context" to a menu that has code actions.
+    pub(crate) fn with_agent_item(mut self, cx: &App) -> Self {
+        self.agent_item = self
+            .actions
+            .as_ref()
+            .is_some_and(|actions| !actions.is_empty())
+            && !project::DisableAiSettings::get_global(cx).disable_ai;
+        self
     }
 
     pub fn tasks(&self) -> Option<&ResolvedTasks> {
@@ -2039,7 +2053,7 @@ impl CodeActionContents {
     fn len(&self) -> usize {
         let tasks_len = self.tasks.as_ref().map_or(0, |tasks| tasks.templates.len());
         let code_actions_len = self.actions.as_ref().map_or(0, |actions| actions.len());
-        tasks_len + code_actions_len + self.debug_scenarios.len()
+        tasks_len + code_actions_len + self.debug_scenarios.len() + self.agent_item as usize
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2067,6 +2081,7 @@ impl CodeActionContents {
                     .cloned()
                     .map(CodeActionsItem::DebugScenario),
             )
+            .chain(self.agent_item.then_some(CodeActionsItem::AddToAgent))
     }
 
     pub fn get(&self, mut index: usize) -> Option<CodeActionsItem> {
@@ -2092,6 +2107,10 @@ impl CodeActionContents {
             .get(index)
             .cloned()
             .map(CodeActionsItem::DebugScenario)
+            .or_else(|| {
+                (self.agent_item && index == self.debug_scenarios.len())
+                    .then_some(CodeActionsItem::AddToAgent)
+            })
     }
 }
 
@@ -2103,6 +2122,8 @@ pub enum CodeActionsItem {
         provider: Rc<dyn CodeActionProvider>,
     },
     DebugScenario(DebugScenario),
+    /// VEGA
+    AddToAgent,
 }
 
 impl CodeActionsItem {
@@ -2111,6 +2132,7 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().to_owned(),
             Self::Task(_, task) => task.resolved_label.clone(),
             Self::DebugScenario(scenario) => scenario.label.to_string(),
+            Self::AddToAgent => "Add to Agent Context".to_string(),
         }
     }
 
@@ -2119,6 +2141,7 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().replace("\n", ""),
             Self::Task(_, task) => task.resolved_label.replace("\n", ""),
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
+            Self::AddToAgent => self.label(),
         }
     }
 }
@@ -2230,11 +2253,16 @@ impl CodeActionsMenu {
                         let item_ix = range.start + ix;
                         let selected = item_ix == selected_item;
                         let colors = cx.theme().colors();
+                        // VEGA: a line between groups, and icons.
+                        let previous = item_ix.checked_sub(1).and_then(|ix| actions.get(ix));
+                        let starts_group = starts_group(previous.as_ref(), &action);
+                        let (icon, icon_color) = item_icon(&action);
 
-                        ListItem::new(item_ix)
+                        let item = ListItem::new(item_ix)
                             .inset(true)
                             .toggle_state(selected)
                             .overflow_x()
+                            .start_slot(Icon::new(icon).size(IconSize::Small).color(icon_color))
                             .child(
                                 div()
                                     .min_w(CODE_ACTION_MENU_MIN_WIDTH)
@@ -2256,7 +2284,15 @@ impl CodeActionsMenu {
                                 ) {
                                     task.detach_and_log_err(cx)
                                 }
-                            }))
+                            }));
+                        div()
+                            .border_t_1()
+                            .border_color(if starts_group {
+                                colors.border_variant
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .child(item)
                     })
                     .collect()
             }),
@@ -2276,20 +2312,27 @@ impl CodeActionsMenu {
                     CodeActionsItem::DebugScenario(scenario) => {
                         format!("debug: {}", scenario.label).chars().count()
                     }
+                    CodeActionsItem::AddToAgent => action.label().chars().count(),
                 })
                 .map(|(ix, _)| ix),
         )
         .with_sizing_behavior(ListSizingBehavior::Infer);
 
-        Popover::new().child(list).into_any_element()
+        Popover::new()
+            .child(list)
+            .children(self.render_preview_hint(window, cx))
+            .into_any_element()
     }
 
     fn render_aside(
         &mut self,
         max_size: Size<Pixels>,
         window: &mut Window,
-        _cx: &mut Context<Editor>,
+        cx: &mut Context<Editor>,
     ) -> Option<AnyElement> {
+        if let Some(preview) = self.render_preview(max_size, cx) {
+            return Some(preview);
+        }
         let Some(action) = self.actions.get(self.selected_item) else {
             return None;
         };

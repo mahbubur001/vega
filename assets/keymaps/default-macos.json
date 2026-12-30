@@ -953,6 +953,7 @@
     "use_key_equivalents": true,
     "bindings": {
       "enter": "editor::ConfirmCodeAction",
+      "f1": "editor::ToggleCodeActionPreview",
     },
   },
   {

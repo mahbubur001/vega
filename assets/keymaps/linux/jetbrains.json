@@ -231,4 +231,11 @@
       "ctrl-k": null,
     },
   },
+  {
+    // After "Editor && mode == full", where F1 is Quick Documentation.
+    "context": "Editor && showing_code_actions",
+    "bindings": {
+      "f1": "editor::ToggleCodeActionPreview",
+    },
+  },
 ]

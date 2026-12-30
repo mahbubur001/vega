@@ -121,7 +121,10 @@ async fn corrects_a_word(cx: &mut TestAppContext) {
     assert_eq!(underlined(&editor, cx), ["recieve"]);
     let entries = menu(&editor, "recieve", cx);
     assert_eq!(entries[0], "Change to 'receive'");
-    assert_eq!(entries.last().unwrap(), "Save 'recieve' to dictionary");
+    assert_eq!(
+        entries[entries.len() - 2..],
+        ["Save 'recieve' to dictionary", "Add to Agent Context"]
+    );
     choose(&editor, 0, cx);
     assert_eq!(
         editor.read_with(cx, |editor, cx| editor.text(cx)),
@@ -144,7 +147,7 @@ async fn saves_a_word_for_the_project(cx: &mut TestAppContext) {
     let cx = &mut cx;
     assert_eq!(underlined(&editor, cx), ["zorbl", "wibblo"]);
     let entries = menu(&editor, "zorbl", cx);
-    choose(&editor, entries.len() - 1, cx);
+    choose(&editor, entries.len() - 2, cx);
     assert_eq!(underlined(&editor, cx), ["wibblo"]);
     let file = path!("/shop/.vega/dictionary.txt").as_ref();
     assert_eq!(fs.load(file).await.unwrap(), "zorbl\n");
@@ -221,5 +224,54 @@ fn report(cx: &mut TestAppContext) {
             .map(|((_, word), count)| format!("{word} {count}"))
             .collect();
         println!("{place}: {} words: {}", words.len(), words.join(", "));
+    }
+}
+
+#[gpui::test]
+async fn previews_a_correction(cx: &mut TestAppContext) {
+    let (_, editor, mut cx) = open("<?php\n$seperator = 'recieve';\n", cx).await;
+    let cx = &mut cx;
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "f1",
+            editor::actions::ToggleCodeActionPreview,
+            Some("Editor && showing_code_actions"),
+        )])
+    });
+    for (word, title, new) in [
+        ("recieve", "Change to 'receive'", "receive"),
+        ("seperator", "Rename to '$separator'", "$separator"),
+    ] {
+        editor.update_in(cx, |editor, window, cx| {
+            window.focus(&gpui::Focusable::focus_handle(editor, cx), cx)
+        });
+        let entries = menu(&editor, word, cx);
+        assert_eq!(entries[0], title);
+        // Draws the menu with the preview, then without it.
+        cx.simulate_keystrokes("f1");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-action-preview").is_some());
+        editor.update(cx, |editor, cx| {
+            let menu = editor.context_menu().borrow();
+            let Some(editor::code_context_menus::CodeContextMenu::CodeActions(menu)) =
+                menu.as_ref()
+            else {
+                panic!("F1 closed the menu");
+            };
+            let Some(editor::code_context_menus::CodeActionsItem::CodeAction { action, provider }) =
+                menu.actions.get(0)
+            else {
+                panic!("no action");
+            };
+            let preview = provider.preview(&menu.buffer, &action, cx).unwrap();
+            assert_eq!(preview.edits[0].1, new);
+        });
+        cx.simulate_keystrokes("f1");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-action-preview").is_none());
+        editor.update_in(cx, |editor, window, cx| {
+            editor.cancel(&Default::default(), window, cx)
+        });
+        settle(cx);
     }
 }

@@ -1,6 +1,6 @@
 # Plan: spelling, Alt+Enter fixes and PHP inspections (PhpStorm parity)
 
-Status: **approved by the owner on 2026-12-30**, with these choices: `ABSPATH` isn't a typo, words are saved to the project by default, Intelephense stays off until its RAM is measured. Phase 1 is built (see `HISTORY.md`), except extra Hunspell dictionaries; phase 2 is next. Preview: `mockups/php-fixes-spelling.html`.
+Status: **approved by the owner on 2026-12-30**, with these choices: `ABSPATH` isn't a typo, words are saved to the project by default, Intelephense stays off until its RAM is measured. Phases 1 and 2 are built (see `HISTORY.md`), except extra Hunspell dictionaries; phase 3, batch A, is next. Preview: `mockups/php-fixes-spelling.html`.
 
 ## What was checked
 

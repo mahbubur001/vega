@@ -268,6 +268,20 @@ impl LspAdapter for PhpactorLspAdapter {
     fn name(&self) -> LanguageServerName {
         Self::SERVER_NAME
     }
+
+    /// Names in calls, which phpactor leaves out unless asked. They show if
+    /// inlay hints are on for PHP.
+    async fn initialization_options(
+        self: Arc<Self>,
+        _: &Arc<dyn LspAdapterDelegate>,
+        _: &mut AsyncApp,
+    ) -> Result<Option<serde_json::Value>> {
+        Ok(Some(serde_json::json!({
+            "language_server_worse_reflection.inlay_hints.enable": true,
+            "language_server_worse_reflection.inlay_hints.params": true,
+            "language_server_worse_reflection.inlay_hints.types": false,
+        })))
+    }
 }
 
 // ---- Intelephense --------------------------------------------------------------------------

@@ -459,6 +459,8 @@ actions!(
         ContextMenuFirst,
         /// Navigates to the last item in the context menu.
         ContextMenuLast,
+        /// VEGA: shows or hides the preview of the chosen code action's change.
+        ToggleCodeActionPreview,
         /// Navigates to the next item in the context menu.
         ContextMenuNext,
         /// Navigates to the previous item in the context menu.

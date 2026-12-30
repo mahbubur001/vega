@@ -2730,6 +2730,10 @@
     },
     "PHP": {
       "language_servers": ["phpactor", "!intelephense", "!phptools", "!phpantom", "..."],
+      // VEGA: names in calls, such as `constant_name:`.
+      "inlay_hints": {
+        "enabled": true,
+      },
       "prettier": {
         "allowed": true,
         "plugins": ["@prettier/plugin-php"],
