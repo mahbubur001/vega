@@ -6,6 +6,17 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**PHP suggestions, Live Templates and postfix templates (2026-12-30):** `crates/php_completion` (no editor code: text in, suggestions out) and `crates/vega_completions` (wraps the editor's normal suggestions).
+- **Suggestion list:** PHP keywords, and the functions of PHP (stubs), the include paths (WordPress) and the project, with parameters and return type. phpactor still does `$this->`, classes and variables; its own function and keyword entries are dropped where VEGA has the same. Functions are read once, when the first PHP file opens, and project files again when they change.
+- **Live Templates:** `src/templates/`. PhpStorm's abbreviations and syntax (`$NAME$`, `$END$`), 7 for WordPress (`wpaction`, `wpfilter`, `wpajax`, `wpnonce`, `wpcan`, `wpquery`, `wpexit`), offered only where they fit. VEGA's own follow the file's spacing (`if ( $a )` or `if ($a)`). Saved in `~/.config/vega/live_templates.json`: only what differs from the built-in ones. A broken file is reported and never overwritten.
+- **Window:** `src/window.rs`, from Tools › Live Templates… and Settings › Live Templates: on/off, add, remove, edit, "Import from PhpStorm" (the newest version's `templates/*.xml`), reset.
+- **Postfix:** `$a.isset`, `.if`, `.else`, `.empty`, `.null`, `.notnull`, `.foreach`, `.return`, `.echo`, `.throw`, `.var`, `.print_r`, `.var_dump`, `.not`, `.par`.
+- **Checks:** function reading compared with real PHP: WordPress (4,185 functions, 109 ms in a release build) and the stubs (5,303). Searching 4,773 functions takes 16 ms in a debug build.
+- **Limits:** functions nested in other functions aren't listed; PhpStorm's Symfony templates and `$SELECTION$` are left out; expressions VEGA doesn't know use the default value.
+- **Changed default:** `completion_menu_item_kind` is `symbol`.
+
+**Window buttons and the macOS SDK (2026-12-30):** macOS draws larger window buttons for apps built with a newer SDK. The published 1.36.4 was built with SDK 15.5, VEGA Dev with 27.3. `vega_release.yml` now uses `macos-26`; not proven until the next release runs.
+
 **Getters, setters and checks around an expression (2026-12-30, phase 3C):** `crates/php_actions/src/members.rs`.
 - **On a property name:** add getter, setter or both (named like the methods the class has, `get_name` or `getName`), add a constructor parameter.
 - **On a condition:** `isset()` (the label says that the result changes), `empty()` / `!empty()`; `isset( $a ) ? $a : b` to `??`.

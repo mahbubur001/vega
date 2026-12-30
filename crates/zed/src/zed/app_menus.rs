@@ -313,6 +313,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             items: vec![
                 MenuItem::action("Inspect Project", vega_inspections::InspectProject),
                 MenuItem::action("PHP Settings…", zed_actions::php::OpenPhpSettings),
+                MenuItem::action("Live Templates…", vega_completions::OpenLiveTemplates),
                 MenuItem::action(
                     "Show/Hide External Libraries",
                     zed_actions::php::ToggleExternalLibraries,

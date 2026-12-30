@@ -10,7 +10,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **New in 1.36.4:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md`.
-- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phases 1 (spelling), 2 (the menu, names in calls) 3A to 3C (PHP actions), 4 (inspections) and 5 (refactorings of many files) are built; the owner has not clicked through 3B, 3C, 4 and 5 yet. The folder tree has no vertical lines now.
+- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phases 1 (spelling), 2 (the menu, names in calls) 3A to 3C (PHP actions), 4 (inspections) and 5 (refactorings of many files) are built; the owner has not clicked through 3B, 3C, 4 and 5 yet. Also built: the PHP suggestion list, Live Templates and postfix templates. The folder tree has no vertical lines now.
 - **Next for the agent:** what the owner finds in the plan's new features, then the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
@@ -38,6 +38,10 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 Everything here is built, and most of it has tests, but nobody has clicked it. Tick it off or delete it once checked. Use a throw-away repository for Git.
 
 **Needs a build of the current code** (`script/vega-release-app --quick --install`):
+- [ ] PHP suggestions: type `for` or `ret`; parameters and return types on the right. Functions of WordPress and the project.
+- [ ] Live Templates: `fore`, `pubf`, `wpnonce` and one of the owner's own; Tools › Live Templates… (look, add, switch off, Import from PhpStorm).
+- [ ] Postfix: `$a.isset`, `$a.foreach`, then Tab.
+- [ ] After the next release: the window buttons are as large as in VEGA Dev (built with the macOS 26 SDK).
 - [ ] Spelling: the look of the green underline, light bulb and Alt+Enter on a typo, Rename of a `$variable` with phpactor, Save to dictionary and its Undo, Settings › Spelling and its two Open buttons.
 - [ ] Alt+Enter menu: lines between the groups, icons, light bulb (yellow, red on a line with an error), F1 preview beside the menu, Add to Agent Context.
 - [ ] PHP refactorings (Alt+Enter on a class, method, constant or variable name): the look of the dialog, and one real move of a class.

@@ -268,11 +268,11 @@ pub struct EditorSettingsContent {
     /// How to display the LSP item kind (function, method, variable, etc.)
     /// of each entry in the completions menu.
     ///
-    /// - "off": do not display item kinds (default).
+    /// - "off": do not display item kinds.
     /// - "symbol": display a single-letter badge, colorized based on the
-    ///   active syntax theme.
+    ///   active syntax theme (default).
     ///
-    /// Default: off
+    /// Default: symbol
     pub completion_menu_item_kind: Option<CompletionMenuItemKind>,
 
     /// How to display diffs in the editor.

@@ -816,7 +816,7 @@ These top-level settings control the completion menu.
 | ----------------------------- | --------- | ----------------------------------------------------------------------------------------- |
 | `completion_menu_scrollbar`   | `"never"` | Scrollbar visibility: `"auto"`, `"system"`, `"always"`, or `"never"`.                     |
 | `completion_detail_alignment` | `"left"`  | Alignment of completion details: `"left"` or `"right"`.                                   |
-| `completion_menu_item_kind`   | `"off"`   | Use `"symbol"` to show syntax-colored single-letter kind badges, or `"off"` to hide them. |
+| `completion_menu_item_kind`   | `"symbol"`   | Use `"symbol"` to show syntax-colored single-letter kind badges, or `"off"` to hide them. |
 
 See [Editor completion settings](../visual-customization.md#editor-lsp).
 

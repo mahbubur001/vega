@@ -71,6 +71,7 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         languages_and_tools_page(cx),
         markdown_page(),
         spelling_page(),
+        live_templates_page(),
         search_and_files_page(),
         window_and_layout_page(),
         panels_page(),
@@ -655,6 +656,22 @@ fn spelling_page() -> SettingsPage {
                 "The words accepted in every project, one per line.",
                 "Open",
                 "spelling::OpenPersonalDictionary",
+            ),
+        ]),
+    }
+}
+
+/// VEGA: PhpStorm's Settings › Editor › Live Templates.
+fn live_templates_page() -> SettingsPage {
+    SettingsPage {
+        title: "Live Templates",
+        items: Box::new([
+            SettingsPageItem::SectionHeader("Live Templates"),
+            vega_action_link(
+                "Templates",
+                "Abbreviations that become code: type fore in PHP and press Tab. Add your own, or import them from PhpStorm.",
+                "Open",
+                "live_templates::OpenLiveTemplates",
             ),
         ]),
     }

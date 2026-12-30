@@ -232,11 +232,13 @@ members = [
     "crates/vega_branch_popup",
     "crates/vega_project_popup",
     "crates/php_actions",
+    "crates/php_completion",
     "crates/php_refactor",
     "crates/php_refactor_ui",
     "crates/spelling",
     "crates/vega_inspections",
     "crates/vega_todo",
+    "crates/vega_completions",
     "crates/vega_dialog",
     "crates/vim",
     "crates/vim_mode_setting",
@@ -511,11 +513,13 @@ util_macros = { path = "crates/util_macros" }
 vega_branch_popup = { path = "crates/vega_branch_popup" }
 vega_project_popup = { path = "crates/vega_project_popup" }
 php_actions = { path = "crates/php_actions" }
+php_completion = { path = "crates/php_completion" }
 php_refactor = { path = "crates/php_refactor" }
 php_refactor_ui = { path = "crates/php_refactor_ui" }
 spelling = { path = "crates/spelling" }
 vega_inspections = { path = "crates/vega_inspections" }
 vega_todo = { path = "crates/vega_todo" }
+vega_completions = { path = "crates/vega_completions" }
 vega_dialog = { path = "crates/vega_dialog" }
 vim = { path = "crates/vim" }
 vim_mode_setting = { path = "crates/vim_mode_setting" }

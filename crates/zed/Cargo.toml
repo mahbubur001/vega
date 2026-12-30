@@ -136,6 +136,7 @@ scratches.workspace = true
 vega_project_popup.workspace = true
 php_actions.workspace = true
 php_refactor_ui.workspace = true
+vega_completions.workspace = true
 spelling.workspace = true
 vega_inspections.workspace = true
 vega_todo.workspace = true

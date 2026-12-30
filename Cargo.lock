@@ -14630,6 +14630,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "php_completion"
+version = "0.1.0"
+
+[[package]]
 name = "php_refactor"
 version = "0.1.0"
 dependencies = [
@@ -15853,6 +15857,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -21457,6 +21462,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega_completions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "collections",
+ "editor",
+ "fs",
+ "futures 0.3.34",
+ "fuzzy",
+ "gpui",
+ "language",
+ "lsp",
+ "menu",
+ "paths",
+ "php_completion",
+ "php_settings",
+ "platform_title_bar",
+ "project",
+ "quick-xml 0.41.0",
+ "release_channel",
+ "serde",
+ "serde_json",
+ "settings",
+ "snippet",
+ "text",
+ "theme",
+ "theme_settings",
+ "tree-sitter-php",
+ "ui",
+ "ui_input",
+ "util",
+ "vega_dialog",
+ "workspace",
+]
+
+[[package]]
 name = "vega_dialog"
 version = "0.1.0"
 dependencies = [
@@ -24597,6 +24639,7 @@ dependencies = [
  "urlencoding",
  "util",
  "uuid",
+ "vega_completions",
  "vega_inspections",
  "vega_project_popup",
  "vega_todo",

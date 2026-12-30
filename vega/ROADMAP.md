@@ -64,6 +64,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
   - [x] Every other zed.dev link VEGA opens goes to VEGA's repo (`/releases` → VEGA releases): `rewrite_zed_url` in the same hook. Help menu: feedback and bug reports go to VEGA's GitHub issues; Zed's email, Twitter and jobs items removed
   - [ ] Branding sweep of user-facing "Zed" strings (e.g. "Update Zed" error actions)
 - [~] PhpStorm's spelling, Alt+Enter menu and PHP inspections (`PHP_FIXES_SPELLING_PLAN.md`): phases 1 (spelling), 2 (menu, names in calls), 3A to 3C (PHP actions), 5 (refactorings of many files), the hover box, and phase 4 (own PHP checks, Intelephense for problems, PHPStan, PHP_CodeSniffer, Inspect Project) built 2026-12-30
+- [x] PHP suggestion list, Live Templates with import from PhpStorm, postfix templates (2026-12-30); grey inline suggestions were left for later
 - [ ] Extension catalogue without zed.dev — built 2026-12-24 (`extension_host::vega_catalogue`, `script/vega-extensions-catalogue`, "VEGA extensions" workflow); not published: the owner said no need (2026-12-25)
 
 ## Changed defaults
@@ -81,6 +82,7 @@ Every default VEGA changes from Zed (`assets/settings/default.json` unless noted
 | `edit_predictions.provider` | `zed` | `none` | Zed's predictions need a zed.dev account; pick a BYOK provider (or Copilot) in the status bar | P05, P08 |
 | `auto_install_extensions` | `{ "html": true }` | `{}` | No registry calls on startup | P05 |
 | `languages.PHP.inlay_hints.enabled` | `false` | `true` | Names in calls, like PhpStorm | — |
+| `completion_menu_item_kind` | `off` | `symbol` | A letter in front of each suggestion, like PhpStorm | — |
 | `project_panel.indent_guides.show` | `always` | `never` | Owner's wish: no vertical lines in the folder tree | — |
 | `theme.dark` | `One Dark` | `VEGA Dark` | Brand default (also `settings_content::DEFAULT_DARK_THEME`) | P06 |
 

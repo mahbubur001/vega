@@ -6595,6 +6595,7 @@ mod tests {
                 "keymap_editor",
                 "keystroke_input",
                 "language_selector",
+                "live_templates",
                 "spelling",
                 "inspections",
                 "welcome",

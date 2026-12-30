@@ -783,6 +783,8 @@ fn main() {
         markdown_preview::init(cx);
         markdown_layout::init(cx);
         markdown_editing::init(cx);
+        // Goes around the completion provider that Markdown sets.
+        vega_completions::init(cx);
         claude_code_ide::init(cx);
         tabular_data_preview::init(cx);
         svg_preview::init(cx);
