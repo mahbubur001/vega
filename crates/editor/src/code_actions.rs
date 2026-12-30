@@ -376,7 +376,7 @@ impl Editor {
             .into_any_element()
     }
 
-    pub(super) fn refresh_code_actions_for_selection(
+    pub fn refresh_code_actions_for_selection(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -436,6 +436,8 @@ impl Editor {
                         }));
                     }
                 }
+
+                actions.sort_by_key(|available| !available.provider.comes_first());
 
                 editor
                     .update(cx, |editor, cx| {
@@ -508,6 +510,11 @@ impl Editor {
 
 pub trait CodeActionProvider {
     fn id(&self) -> Arc<str>;
+
+    /// VEGA: whether these actions go above those of the language servers.
+    fn comes_first(&self) -> bool {
+        false
+    }
 
     fn code_actions(
         &self,

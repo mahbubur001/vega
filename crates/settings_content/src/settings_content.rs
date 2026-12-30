@@ -417,6 +417,9 @@ pub struct SettingsContent {
     /// The settings for the markdown preview.
     pub markdown_preview: Option<MarkdownPreviewSettingsContent>,
 
+    /// VEGA: spell checking in code.
+    pub spelling: Option<SpellingSettingsContent>,
+
     pub repl: Option<ReplSettingsContent>,
 
     /// Whether or not to enable Helix mode.
@@ -592,7 +595,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
         git,
-        global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
+        global_lsp_settings, image_viewer, markdown_preview, spelling, repl, helix_mode, hide_mouse,
         journal, log, line_indicator_format, language_models, copilot, outline_panel, project_panel,
         node, proxy, reduce_motion, server_url, credentials_url, session, telemetry, terminal,
         title_bar, settings_sync, todo, claude_code, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
@@ -1567,6 +1570,63 @@ pub enum LineIndicatorFormat {
     Short,
     #[default]
     Long,
+}
+
+/// VEGA: spell checking in code.
+#[with_fallible_options]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
+pub struct SpellingSettingsContent {
+    /// Whether to underline misspelled words.
+    ///
+    /// Default: true
+    pub enabled: Option<bool>,
+    /// Whether to check the names a file declares: variables, functions,
+    /// classes.
+    ///
+    /// Default: true
+    pub names: Option<bool>,
+    /// Whether to check text in strings.
+    ///
+    /// Default: true
+    pub strings: Option<bool>,
+    /// Whether to check comments.
+    ///
+    /// Default: true
+    pub comments: Option<bool>,
+    /// Whether to know the words of PHP, WordPress and the web.
+    ///
+    /// Default: true
+    pub technical_words: Option<bool>,
+    /// Where "Save to dictionary" saves a word.
+    ///
+    /// Default: project
+    pub save_words_to: Option<SpellingDictionary>,
+}
+
+/// Where "Save to dictionary" saves a word.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    MergeFrom,
+    strum::VariantArray,
+    strum::VariantNames,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpellingDictionary {
+    /// In the project (`.vega/dictionary.txt`), to share with a team.
+    #[default]
+    Project,
+    /// In your own dictionary, for every project.
+    Personal,
+    /// Offer both.
+    Ask,
 }
 
 /// The settings for the markdown preview.

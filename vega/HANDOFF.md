@@ -2,7 +2,7 @@
 
 Where work stopped, what is open, and how to set up a computer. Keep it at about 100 lines: rewrite entries instead of adding dated ones, and move finished work to the top of `HISTORY.md`, which has the details of every feature (code paths, limits, what was checked).
 
-## Current state (2026-12-29)
+## Current state (2026-12-30)
 
 - **Published:** VEGA Preview 1.36.4 (2026-12-29), https://github.com/mahbubur001/vega/releases/tag/v1.36.4-pre (tag on `74762daed8`). Mac only, so no projects on Linux servers over SSH. Checksum, signature and public download were checked, and the app starts and opens a project. It's the only release: older ones are deleted after each new Preview (their tags stay).
 - **New in 1.36.3:** File › Recent Projects, the "Open Project" question, the project popup in a window without a project, the sidebar in PhpStorm's sizes with colored icons and a "…" menu, and Scratches in the sidebar (notes: `vega/release-notes/1.36.3-pre.md`; preview `vega/mockups/welcome-picker-sidebar.html`, approved by the owner).
@@ -10,7 +10,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **New in 1.36.4:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md`.
-- **Next for the agent:** the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
+- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phase 1, spelling, is built; next is phase 2, the menu and the names in calls. The folder tree has no vertical lines now.
+- **Next for the agent:** phase 2 of that plan, then the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
 
@@ -37,6 +38,8 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 Everything here is built, and most of it has tests, but nobody has clicked it. Tick it off or delete it once checked. Use a throw-away repository for Git.
 
 **Needs a build of the current code** (`script/vega-release-app --quick --install`):
+- [ ] Spelling: the look of the green underline, light bulb and Alt+Enter on a typo, Rename of a `$variable` with phpactor, Save to dictionary and its Undo, Settings › Spelling and its two Open buttons.
+- [ ] Project panel: no vertical lines in the folder tree.
 - [ ] Git window, right-clicks: on a commit and on the branch tree.
 - [ ] Git window, commit menu: Undo Commit, Squash Into, Drop Commit(s), Push All up to Here (no automated test), Create Patch, Open on GitHub.
 - [ ] Git window, branches: Update Selected, delete tag, merge, rebase, favorites, Fetch.

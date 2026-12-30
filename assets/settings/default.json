@@ -120,6 +120,24 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
+  // VEGA: spell checking in code.
+  "spelling": {
+    // Whether to underline misspelled words.
+    "enabled": true,
+    // Whether to check the names a file declares: variables, functions, classes.
+    "names": true,
+    // Whether to check text in strings.
+    "strings": true,
+    // Whether to check comments.
+    "comments": true,
+    // Whether to know the words of PHP, WordPress and the web.
+    "technical_words": true,
+    // Where "Save to dictionary" saves a word:
+    // 1. In the project (`.vega/dictionary.txt`), to share with a team: "project"
+    // 2. In your own dictionary, for every project: "personal"
+    // 3. Offer both: "ask"
+    "save_words_to": "project",
+  },
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.
@@ -1015,7 +1033,7 @@
       //    "always"
       // 2. Never show indent guides:
       //    "never"
-      "show": "always",
+      "show": "never",
     },
     // Sort order for entries in the project panel.
     // This setting can take three values:

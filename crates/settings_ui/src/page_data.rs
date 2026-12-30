@@ -70,6 +70,7 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         editor_page(),
         languages_and_tools_page(cx),
         markdown_page(),
+        spelling_page(),
         search_and_files_page(),
         window_and_layout_page(),
         panels_page(),
@@ -593,6 +594,69 @@ fn general_page(cx: &App) -> SettingsPage {
             extensions_section(),
         )
         .into(),
+    }
+}
+
+/// VEGA: PhpStorm's Settings › Editor › Natural Languages › Spelling.
+fn spelling_page() -> SettingsPage {
+    macro_rules! item {
+        ($title:literal, $description:literal, $field:ident) => {
+            SettingsPageItem::SettingItem(SettingItem {
+                title: $title,
+                description: $description,
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some(concat!("spelling.", stringify!($field))),
+                    pick: |settings_content| settings_content.spelling.as_ref()?.$field.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.spelling.get_or_insert_default().$field = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            })
+        };
+    }
+    SettingsPage {
+        title: "Spelling",
+        items: Box::new([
+            SettingsPageItem::SectionHeader("Spelling"),
+            item!(
+                "Check Spelling",
+                "Underline misspelled words in code.",
+                enabled
+            ),
+            item!(
+                "Names You Declare",
+                "Check variables, functions and classes where they are declared, not where they are used.",
+                names
+            ),
+            item!("Text in Strings", "Check the text in strings.", strings),
+            item!("Comments", "Check comments.", comments),
+            item!(
+                "Know PHP, WordPress and Web Words",
+                "Accept words such as wpdb, ABSPATH and shortcode.",
+                technical_words
+            ),
+            SettingsPageItem::SectionHeader("Accepted Words"),
+            item!(
+                "Save Words To",
+                "Where \"Save to dictionary\" saves a word: in the project, to share with a team, or in your own dictionary.",
+                save_words_to
+            ),
+            vega_action_link(
+                "Project Dictionary",
+                "The words accepted in this project, one per line.",
+                "Open",
+                "spelling::OpenProjectDictionary",
+            ),
+            vega_action_link(
+                "Personal Dictionary",
+                "The words accepted in every project, one per line.",
+                "Open",
+                "spelling::OpenPersonalDictionary",
+            ),
+        ]),
     }
 }
 

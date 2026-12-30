@@ -183,6 +183,8 @@ pub enum HighlightKey {
     SyntaxTreeView(usize),
     /// VEGA: TODO items in comments (crates/vega_todo).
     VegaTodo,
+    /// VEGA: misspelled words (crates/spelling).
+    VegaTypo,
     VimExchange,
 }
 

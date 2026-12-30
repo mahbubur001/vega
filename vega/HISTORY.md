@@ -6,6 +6,16 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Spelling, phase 1 of `PHP_FIXES_SPELLING_PLAN.md` (2026-12-30; preview `vega/mockups/php-fixes-spelling.html`):** for the version after 1.36.4.
+- **Crate `spelling`:** `words.rs` splits text and names, `scan.rs` walks the syntax tree (comments, strings, declared names), `dictionary.rs` is `spellbook` with SCOWL's en_US plus our own `dictionaries/technical.txt`, `store.rs` keeps the accepted words, `spelling.rs` has the underline, the fixes and the actions.
+- **Not diagnostics:** the green underline is a text highlight (`HighlightKey::VegaTypo`), so typos never count as problems.
+- **Fixes:** a `CodeActionProvider`, above the language server's (`comes_first`). A click opens no menu, only the bulb or Alt+Enter. Names are renamed through the language server; the new name goes without `$`, as phpactor would write `$$name`.
+- **Accepted words:** `.vega/dictionary.txt` in the project (read again when it changes) or `dictionary.txt` in the config folder; Undo in the notification. The folder's name and the names and namespaces in `composer.json` and `package.json` are accepted by themselves.
+- **Skipped:** JSON, Markdown, plain text, `vendor`, `node_modules`, `.min.` and `.l10n.php` files, files over 1 MB, and files with 60 or more different words of which a quarter are unknown (translations).
+- **Checked on `classified-listing`** (822 PHP files; the ignored test `report`): 500 files without typos, 1.0 s in all in a debug build, slowest file 43 ms. The English dictionary takes about 3 MB of memory.
+- **Limits:** English only; the whole file is checked, not the visible part first; no extra Hunspell dictionaries, commit messages or Markdown yet.
+- **Project panel:** the vertical lines in the folder tree are off by default (`project_panel.indent_guides.show`), as the owner asked.
+
 **Empty window, keyboard in External Libraries (2026-12-29):** for the version after 1.36.3.
 - **Empty window:** the panel layout of the last window without a project is saved (`default_dock_state`) and restored in the next one, so the project panel stayed open there. `crates/workspace/src/vega_empty_window.rs` leaves the project panel out in a window without folders; other panels are restored.
 - **Keyboard:** the project panel moves through its add-on rows (`extra_rows.rs`: `selected_row`, `select_row`, `toggle_row`, `open_row`): Down from the last project entry goes in, Up from the first goes back, Right and Left expand and collapse, Enter opens. Notes ("Loading…") are skipped. The key context `library_row` makes Enter open instead of rename. Scratches had its own keys already.

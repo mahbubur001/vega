@@ -18590,6 +18590,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash 0.2.0",
+ "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "spelling"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collections",
+ "editor",
+ "fs",
+ "futures 0.3.34",
+ "gpui",
+ "language",
+ "log",
+ "lsp",
+ "paths",
+ "project",
+ "serde_json",
+ "settings",
+ "spellbook",
+ "text",
+ "theme",
+ "theme_settings",
+ "tree-sitter-php",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -24440,6 +24476,7 @@ dependencies = [
  "smol",
  "snippet_provider",
  "snippets_ui",
+ "spelling",
  "svg_preview",
  "sysinfo 0.39.6",
  "system_specs",
