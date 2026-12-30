@@ -6,6 +6,10 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Run bar above scratches (2026-12-30):** `crates/scratches/src/run_bar.rs`. Run button (⌃⇧R) for every scratch VEGA can run; for PHP also a menu with the interpreters found on the computer. The choice is per scratch and lasts until VEGA closes; without one, the project's PHP is used.
+
+**RAM and CPU of the PHP features (2026-12-30):** 1.36.4 against `8e32dbeee8`, side by side, same project, 4 minutes, one run: 388 and 412 MB, both 0.3% CPU at rest. No include path was set, so WordPress's functions aren't in it. An earlier run gave 182 MB for 1.36.4; the reason isn't known, so don't publish idle numbers yet.
+
 **Zoomed terminal next to side panels, PHP scratches (2026-12-30):**
 - **Zoomed bottom panel:** `crates/workspace/src/vega_zoomed_bottom.rs`, called from `dismiss_zoomed_items_to_reveal`, `toggle_dock` and pane focus. A zoomed panel at the bottom is drawn over the editor area only, so left and right panels stay visible and can be resized. A file hides it (also with one click in the project panel, where the focus stays); it returns when the last file is closed. Closed by the user, it stays closed. A side panel that is zoomed itself still covers everything. Preview: `vega/mockups/zoomed-terminal.html`, approved by the owner.
 - **PHP scratch:** starts with `<?php` and the cursor on line 2, like PhpStorm; the tag also goes in front of selected PHP code. The small wavy line in an empty file was phpactor's hint "Empty file".

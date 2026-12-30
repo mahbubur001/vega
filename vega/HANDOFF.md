@@ -39,7 +39,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 
 **Needs a build of the current code** (`script/vega-release-app --quick --install`):
 - [ ] Zoomed terminal: open and close the project panel, drag its edge, click a file and close it (`vega/mockups/zoomed-terminal.html`).
-- [ ] New Scratch File › PHP: `<?php` on line 1, cursor on line 2.
+- [ ] New Scratch File › PHP: `<?php` on line 1, cursor on line 2. The Run bar above it: Run, and the PHP version menu.
 - [ ] PHP suggestions: type `for` or `ret`; parameters and return types on the right. Functions of WordPress and the project.
 - [ ] Live Templates: `fore`, `pubf`, `wpnonce` and one of the owner's own; Tools › Live Templates… (look, add, switch off, Import from PhpStorm).
 - [ ] Postfix: `$a.isset`, `$a.foreach`, then Tab.

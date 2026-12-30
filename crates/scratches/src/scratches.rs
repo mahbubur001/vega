@@ -7,6 +7,7 @@
 mod list_picker;
 mod naming;
 mod new_scratch_picker;
+mod run_bar;
 mod section;
 
 use std::collections::HashSet;
@@ -21,7 +22,7 @@ use file_icons::FileIcons;
 use fs::Fs;
 use futures::StreamExt as _;
 use gpui::{
-    App, AppContext as _, AsyncWindowContext, Context, Global, Render, Task, TaskExt as _,
+    App, AppContext as _, AsyncWindowContext, Context, Entity, Global, Render, Task, TaskExt as _,
     WeakEntity, Window,
 };
 use language::LanguageRegistry;
@@ -36,8 +37,9 @@ use util::ResultExt as _;
 use workspace::notifications::NotificationId;
 use workspace::searchable::SearchableItem as _;
 use workspace::{
-    HideStatusItem, ItemHandle, OpenOptions, OpenVisible, Panel as _, StatusItemView, StripButton,
-    Toast, Workspace, show_strip_button, strip_button_hidden, strip_button_look, strip_enabled,
+    HideStatusItem, ItemHandle, OpenOptions, OpenVisible, Pane, Panel as _, StatusItemView,
+    StripButton, Toast, Workspace, show_strip_button, strip_button_hidden, strip_button_look,
+    strip_enabled,
 };
 use zed_actions::scratches::{
     NewScratchBuffer, NewScratchFile, RevealScratchesFolder, RunScratch, ShowScratchFiles,
@@ -47,6 +49,7 @@ use zed_actions::scratches::{
 use crate::list_picker::{ListPicker, PickerEntry};
 use crate::naming::{extension_of, free_name, next_buffer_name, run_command};
 use crate::new_scratch_picker::{NewScratchPicker, load_recent, recent_from_scratches};
+use crate::run_bar::RunBar;
 
 /// Where scratch files live (outside every project).
 pub fn scratches_dir() -> PathBuf {
@@ -101,6 +104,29 @@ pub fn init(cx: &mut App) {
             view,
         };
         workspace.add_strip_button(button, cx);
+        // The Run bar, in every pane.
+        let weak_workspace = cx.entity().downgrade();
+        let project = workspace.project().clone();
+        let add_bar = move |pane: &Entity<Pane>, window: &mut Window, cx: &mut App| {
+            let bar = cx.new(|_| RunBar::new(weak_workspace.clone(), project.clone()));
+            pane.update(cx, |pane, cx| {
+                pane.toolbar()
+                    .update(cx, |toolbar, cx| toolbar.add_item(bar, window, cx));
+            });
+        };
+        for pane in workspace.panes().to_vec() {
+            add_bar(&pane, window, cx);
+        }
+        cx.subscribe_in(
+            &cx.entity(),
+            window,
+            move |_, _, event: &workspace::Event, window, cx| {
+                if let workspace::Event::PaneAdded(pane) = event {
+                    add_bar(pane, window, cx);
+                }
+            },
+        )
+        .detach();
         // Without the strip, it sits with the project panel's own button.
         let on_right = ProjectPanelSettings::get_global(cx).dock == DockSide::Right;
         let button = cx.new(|cx| ScratchesButton::new(handle, false, cx));
@@ -644,7 +670,8 @@ pub(crate) fn run_scratch(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let extension = extension_of(&name).to_string();
-    let php = php_settings::config_for_project(workspace.project(), cx).php();
+    let php = run_bar::chosen_php(&path, cx)
+        .unwrap_or_else(|| php_settings::config_for_project(workspace.project(), cx).php());
     let Some((program, mut args)) = run_command(&extension, &php) else {
         notify(
             workspace,
