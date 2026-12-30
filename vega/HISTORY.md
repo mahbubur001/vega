@@ -24,7 +24,7 @@ How each feature was built, what was checked, and why things are as they are, ne
 - **Limits:** functions nested in other functions aren't listed; PhpStorm's Symfony templates and `$SELECTION$` are left out; expressions VEGA doesn't know use the default value.
 - **Changed default:** `completion_menu_item_kind` is `symbol`.
 
-**Window buttons and the macOS SDK (2026-12-30):** macOS draws larger window buttons for apps built with a newer SDK. The published 1.36.4 was built with SDK 15.5, VEGA Dev with 27.3. `vega_release.yml` now uses `macos-26`; not proven until the next release runs.
+**Window buttons and the macOS SDK (2026-12-30):** macOS draws larger window buttons for apps built with a newer SDK. The published 1.36.4 was built with SDK 15.5, VEGA Dev with 27.3. `vega_release.yml` now uses `macos-26`; proven with 1.36.5 (built with SDK 26.5).
 
 **Getters, setters and checks around an expression (2026-12-30, phase 3C):** `crates/php_actions/src/members.rs`.
 - **On a property name:** add getter, setter or both (named like the methods the class has, `get_name` or `getName`), add a constructor parameter.

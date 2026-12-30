@@ -2,16 +2,16 @@
 
 Where work stopped, what is open, and how to set up a computer. Keep it at about 100 lines: rewrite entries instead of adding dated ones, and move finished work to the top of `HISTORY.md`, which has the details of every feature (code paths, limits, what was checked).
 
-## Current state (2026-12-30)
+## Current state (2026-12-31)
 
-- **FIRST NEXT TIME: finish release 1.36.5.** The owner said "yes release and publish this new version" (2026-12-30), so no new yes is needed for this one. The build runs on GitHub: run 52748167063, commit `613635d321`, https://github.com/mahbubur001/vega/actions/runs/52748167063. It is the first one on `macos-26`, so its dependencies are compiled from the start, and it may have to wait for a free Mac (then `gh run rerun 52748167063 --failed`). When the draft `v1.36.5-pre` is there: check that "VEGA CI" passed for that commit; download the dmg and check its signature, version and SDK (`vtool -show-build`, 26 or later), and that the app starts; put `vega/release-notes/1.36.5-pre.md` in as the notes; publish it as a pre-release; check the public download; then the old Preview, see "Making a release" (ask before deleting). Use `-R mahbubur001/vega` with `gh`.
-- **Published:** VEGA Preview 1.36.4 (2026-12-29), https://github.com/mahbubur001/vega/releases/tag/v1.36.4-pre (tag on `74762daed8`). Mac only, so no projects on Linux servers over SSH. Checksum, signature and public download were checked, and the app starts and opens a project. It's the only release: older ones are deleted after each new Preview (their tags stay).
+- **First next time:** ask the owner whether the old Preview 1.36.4 may be deleted (see "Making a release"), if it is still there.
+- **Published:** VEGA Preview 1.36.5 (2026-12-30), https://github.com/mahbubur001/vega/releases/tag/v1.36.5-pre (tag on `613635d321`). Mac only, so no projects on Linux servers over SSH. Checked: VEGA CI, signature, version, SDK (26.5), public download, and that the app starts and opens a project.
 - **New in 1.36.3:** File › Recent Projects, the "Open Project" question, the project popup in a window without a project, the sidebar in PhpStorm's sizes with colored icons and a "…" menu, and Scratches in the sidebar (notes: `vega/release-notes/1.36.3-pre.md`; preview `vega/mockups/welcome-picker-sidebar.html`, approved by the owner).
 - **New in 1.36.2:** the icon strip, VEGA's name in the AI panel and messages, the trust window, the account menu, the Git window (⌘9), Smart Checkout, the push dialog, the `origin/…` label fix after a push or fetch, Check for Updates reading github.com's pages when GitHub's API refuses, and External Libraries showing by itself only in PHP projects (elsewhere: Tools › Show/Hide External Libraries), the new trust window and the new account menu. All pushed to `vega`; no feature is half-built.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
 - **Upstream** is merged up to `d86112499f`. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **New in 1.36.4:** the terminal's New Session menu (arrow next to +): shells, SSH servers, AI agents. Also: a window without a project opens with the project panel closed; arrow keys and Enter for External Libraries. Notes: `vega/release-notes/1.36.4-pre.md`.
-- **Being built, for the version after 1.36.4:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`). Phases 1 (spelling), 2 (the menu, names in calls) 3A to 3C (PHP actions), 4 (inspections) and 5 (refactorings of many files) are built; the owner has not clicked through 3B, 3C, 4 and 5 yet. Also built: the PHP suggestion list, Live Templates and postfix templates. The folder tree has no vertical lines now.
+- **New in 1.36.5:** PhpStorm's spelling, Alt+Enter menu and PHP inspections, approved by the owner (`PHP_FIXES_SPELLING_PLAN.md`): phases 1 (spelling), 2 (the menu, names in calls), 3A to 3C (PHP actions), 4 (inspections) and 5 (refactorings of many files); the owner has not clicked through 3B, 3C, 4 and 5 yet. Also the PHP suggestion list, Live Templates and postfix templates. The folder tree has no vertical lines now. Notes: `vega/release-notes/1.36.5-pre.md`.
 - **Next for the agent:** what the owner finds in the plan's new features, then the upstream merge when there is something new, then "Not built yet" below, and whatever the owner's clicking turns up.
 
 ## Decisions by the owner
@@ -38,13 +38,13 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 Everything here is built, and most of it has tests, but nobody has clicked it. Tick it off or delete it once checked. Use a throw-away repository for Git.
 
-**Needs a build of the current code** (`script/vega-release-app --quick --install`):
+**Can be tried in 1.36.5:**
 - [ ] Zoomed terminal: open and close the project panel, drag its edge, click a file and close it (`vega/mockups/zoomed-terminal.html`).
 - [ ] New Scratch File › PHP: `<?php` on line 1, cursor on line 2. The Run bar above it: Run, and the PHP version menu.
 - [ ] PHP suggestions: type `for` or `ret`; parameters and return types on the right. Functions of WordPress and the project.
 - [ ] Live Templates: `fore`, `pubf`, `wpnonce` and one of the owner's own; Tools › Live Templates… (look, add, switch off, Import from PhpStorm).
 - [ ] Postfix: `$a.isset`, `$a.foreach`, then Tab.
-- [ ] After the next release: the window buttons are as large as in VEGA Dev (built with the macOS 26 SDK).
+- [ ] The window buttons are as large as in VEGA Dev (built with the macOS 26 SDK).
 - [ ] Spelling: the look of the green underline, light bulb and Alt+Enter on a typo, Rename of a `$variable` with phpactor, Save to dictionary and its Undo, Settings › Spelling and its two Open buttons.
 - [ ] Alt+Enter menu: lines between the groups, icons, light bulb (yellow, red on a line with an error), F1 preview beside the menu, Add to Agent Context.
 - [ ] PHP refactorings (Alt+Enter on a class, method, constant or variable name): the look of the dialog, and one real move of a class.
@@ -100,7 +100,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 
 **Mac only for now** (owner, 2026-12-29): the "VEGA release" workflow builds the Linux server files only with `linux_server` ticked. A version without them can't open projects on Linux servers over SSH; say so in its release notes. The Mac job keeps its compiled dependencies in GitHub's cache (dropped after a week without a release).
 
-**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from 1.36.2; Stable keeps them. 1.36.2, the first one: Mac job 48 minutes without stored dependencies (1.36.0: about 95), download 128 MB (112), app 324 MB (1.36.1: 276). 1.36.3, with stored dependencies: Mac job 14 minutes. 1.36.4: 25 minutes, after 35 minutes of waiting for a free Mac (GitHub cancels after 15; `gh run rerun <id> --failed`). Still to try: typing and scrolling in it.
+**Preview builds are lighter** (owner, 2026-12-29): `.cargo/preview-config.toml` leaves out LTO and single codegen units, from 1.36.2; Stable keeps them. 1.36.2, the first one: Mac job 48 minutes without stored dependencies (1.36.0: about 95), download 128 MB (112), app 324 MB (1.36.1: 276). 1.36.3, with stored dependencies: Mac job 14 minutes. 1.36.4: 25 minutes, after 35 minutes of waiting for a free Mac (GitHub cancels after 15; `gh run rerun <id> --failed`). 1.36.5, the first on `macos-26`, without stored dependencies: 59 minutes, on the second try (the first got no Mac). Still to try: typing and scrolling in it.
 
 **Signing:** the certificate "VEGA Code Signing" (valid to 2046) is in the old Mac's keychain, in its folder `~/VEGA-signing-backup`, and in the repo secrets `VEGA_SIGNING_CERTIFICATE` and `VEGA_SIGNING_PASSWORD`. Releases are signed on GitHub, so a new computer doesn't need it. To install local copies there without new keychain prompts, the owner copies that folder over by hand (USB or AirDrop) and opens `vega-signing.p12`; its password is in `password.txt`. Never put it in the repository or in a chat.
 
