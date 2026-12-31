@@ -33,6 +33,7 @@ cargo check -p <crate>          # fast type-check of one crate
 cargo test -p <crate>           # test one crate; avoid `--workspace` unless needed
 ./script/clippy                 # lint the way CI does
 script/vega-check-ui-widths         # pickers narrowed the wrong way (rows spill out); skill: vega-ui-overflow
+script/vega-upstream-check          # after each upstream merge: zed.dev calls, lost VEGA edits (--update accepts)
 script/vega-clean-deps              # free disk: drop build folders the app build doesn't use (--dry-run to preview)
 cargo fmt --all                 # format
 ```

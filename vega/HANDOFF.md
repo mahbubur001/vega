@@ -5,12 +5,12 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 ## Current state (2026-12-31)
 
 - **Published:** VEGA Preview 1.36.5 (2026-12-30), https://github.com/mahbubur001/vega/releases/tag/v1.36.5-pre (tag on `613635d321`). Mac only, so no projects on Linux servers over SSH. It's the only release: older ones are deleted after each new Preview (their tags stay). What each version brought: `vega/release-notes/`.
-- **Code:** everything is pushed to `vega`; no feature is half-built. Since 1.36.5 only docs, CI and the GitHub issue forms have changed.
+- **Code:** everything is pushed to `vega`; no feature is half-built. Since 1.36.5 only docs, CI, checks and the GitHub issue forms have changed.
 - **Not clicked yet:** much of 1.36.5 (PHP phases 3B, 3C, 4 and 5 of `PHP_FIXES_SPELLING_PLAN.md`, templates, spelling); see the list below.
 - **Upstream** is merged up to `a83ce67129` (2026-12-29); nothing newer on 2026-12-31. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Disk (2026-12-31):** 80 GB free after `script/vega-clean-deps`. Run it before big builds.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
-- **Next for the agent:** `NEXT_PLAN.md`, from the top (`script/vega-upstream-check`). What the owner finds while clicking goes before it.
+- **Next for the agent:** `NEXT_PLAN.md`, from the top (the upstream merge, about 2027-01-05, then the PHP and spelling leftovers). What the owner finds while clicking goes before it.
 
 ## Decisions by the owner
 
@@ -116,6 +116,6 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
    Before pushing, also run `cargo check -p zed` (without `--all-targets`): tests and clippy build with `test-support` on, so they accept test-only functions such as `Project::open_buffer_with_lsp` that the real app doesn't have.
    For a try on this Mac use `script/vega-release-app --quick [--install]` (`.cargo/quick-config.toml`, folder `target/vega-quick`, 14 GB): after a Commit window change it takes 40 s instead of about 8 minutes; the first one takes 8 minutes too. Releases always use the full build.
    `script/vega-release-app` sets the channel with `ZED_RELEASE_CHANNEL`. It used to write `crates/zed/RELEASE_CHANNEL`, which made every release build compile 150 of the 254 crates again and once got `preview` committed (`d71f966ac4`, fixed in `50992ee4ee`). That file stays `dev`.
-7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, popup widths, Clippy warnings in VEGA crates and failing tests of them, so run `cargo fmt --all` before every push. **Add a new VEGA crate to `VEGA_CRATES` there.** Not in CI: five ignored PHP tests that need a folder of real PHP code (`PHP_REPORT`, `PHP_FILES`).
+7. CI: `.github/workflows/vega_ci.yml` (Linux only; the repo is public, so minutes are free). It fails on formatting, popup widths, new findings of `script/vega-upstream-check`, Clippy warnings in VEGA crates and failing tests of them, so run `cargo fmt --all` before every push. **Add a new VEGA crate to `VEGA_CRATES` there.** Not in CI: five ignored PHP tests that need a folder of real PHP code (`PHP_REPORT`, `PHP_FILES`).
 8. Quit the dev app with `osascript -e 'tell application "VEGA Dev" to quit'`, never `pkill` (it orphans language servers). Build only with `CARGO_INCREMENTAL=0`; the scripts do it.
 9. Deployment test servers: Docker setup in `crates/deployment/tests/servers`, see "Running the server tests" in `DEPLOYMENT.md`. The test projects named in `HISTORY.md` (`~/dev/vega-deploy-test`, `~/dev/vega-libs-test`, `/tmp/vega-merge-test`) aren't in the repository and may not exist on your computer.

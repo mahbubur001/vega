@@ -1,0 +1,352 @@
+# Accepted by script/vega-upstream-check. Written by its --update.
+address	assets/settings/default.json	https://zed.dev
+address	assets/settings/default.json	zed.dev
+address	crates/agent_ui/src/ui/mention_crease.rs	https://zed.dev/docs/ai/skills
+address	crates/agent_ui/src/ui/terminal_tool_header.rs	https://zed.dev/docs/ai/sandboxing
+address	crates/ai_onboarding/src/young_account_banner.rs	billing-support@zed.dev
+address	crates/auto_update/src/auto_update.rs	.zed.dev
+address	crates/auto_update/src/auto_update.rs	https://github.com/zed-industries/zed/commits/main/
+address	crates/auto_update/src/auto_update.rs	https://github.com/zed-industries/zed/commits/nightly/
+address	crates/auto_update/src/auto_update.rs	zed.dev
+address	crates/cli/src/main.rs	https://zed.dev/docs/remote-development
+address	crates/client/src/zed_urls.rs	https://api-staging.zed.dev
+address	crates/client/src/zed_urls.rs	https://api.zed.dev
+address	crates/client/src/zed_urls.rs	https://staging.zed.dev
+address	crates/client/src/zed_urls.rs	https://zed.dev
+address	crates/cloud_api_client/src/cloud_api_client.rs	cloud.zed.dev
+address	crates/cloud_api_client/src/cloud_api_client.rs	https://cloud.zed.dev
+address	crates/cloud_api_client/src/cloud_api_client.rs	https://llm-staging.zed.dev
+address	crates/cloud_api_client/src/cloud_api_client.rs	https://staging.zed.dev
+address	crates/cloud_api_client/src/cloud_api_client.rs	https://zed.dev
+address	crates/collab/src/lib.rs	https://cloud.zed.dev
+address	crates/collab_ui/src/collab_panel.rs	https://zed.dev/cla.
+address	crates/context_server/src/oauth.rs	https://zed.dev/oauth/client-metadata.json
+address	crates/dap_adapters/src/go.rs	zed-industries/delve-shim-dap
+address	crates/debugger_ui/src/debugger_panel.rs	https://zed.dev/docs/debugger
+address	crates/docs_preprocessor/src/ai_discovery.rs	https://zed.dev/docs/
+address	crates/docs_preprocessor/src/ai_discovery.rs	https://zed.dev{}
+address	crates/edit_prediction/src/edit_prediction.rs	git@github.com:zed-industries/
+address	crates/edit_prediction/src/edit_prediction.rs	http://github.com/zed-industries/
+address	crates/edit_prediction/src/edit_prediction.rs	https://github.com/zed-industries/
+address	crates/edit_prediction/src/edit_prediction.rs	ssh://git@github.com/zed-industries/
+address	crates/edit_prediction/src/zeta.rs	https://zed.dev/releases
+address	crates/edit_prediction_ui/src/edit_prediction_button.rs	billing-support@zed.dev
+address	crates/edit_prediction_ui/src/edit_prediction_button.rs	https://zed.dev/docs/ai/privacy-and-security
+address	crates/editor/src/edit_prediction.rs	https://zed.dev/docs/completions#edit-predictions-missing-keybinding
+address	crates/extension_suggest/src/extension_suggest.rs	https://zed.dev/docs/languages/emmet
+address	crates/extensions_ui/src/components/extension_card.rs	https://github.com/zed-industries/zed
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/ai/external-agents#claude-agent
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/ai/external-agents#codex-cli
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/ai/external-agents#gemini-cli
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/git
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/git#git-integrations
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/bash
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/c
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/cpp
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/go
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/python
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/python#basedpyright
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/python#code-formatting--linting
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/rust
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/tailwindcss
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/languages/typescript
+address	crates/extensions_ui/src/extensions_ui.rs	https://zed.dev/docs/vim
+address	crates/install_cli/src/install_cli_binary.rs	https://zed.dev/docs/macos#cant-install-cli
+address	crates/language_model/src/registry.rs	zed.dev
+address	crates/language_model_core/src/provider.rs	zed.dev
+address	crates/language_models_cloud/src/language_models_cloud.rs	zed.dev/{}
+address	crates/language_onboarding/src/python.rs	https://zed.dev/docs/languages/python
+address	crates/language_tools/src/key_context_view.rs	https://zed.dev/docs/key-bindings
+address	crates/languages/src/json.rs	zed-industries/package-version-server
+address	crates/migrator/src/migrator.rs	zed.dev
+address	crates/onboarding/src/multibuffer_hint.rs	https://zed.dev/docs/multibuffers
+address	crates/project/src/debugger/session.rs	@zed-industries/js-debug-companion-cli
+address	crates/recent_projects/src/remote_servers.rs	https://zed.dev/docs/remote-development
+address	crates/release_channel/src/lib.rs	https://zed.dev/docs
+address	crates/release_channel/src/vega_docs.rs	.zed.dev
+address	crates/release_channel/src/vega_docs.rs	https://www.zed.dev/docs
+address	crates/release_channel/src/vega_docs.rs	https://zed.dev/docs
+address	crates/release_channel/src/vega_docs.rs	zed.dev
+address	crates/remote/src/transport/ssh.rs	https://zed.dev/docs/remote-development
+address	crates/repl/src/repl.rs	https://zed.dev/docs/repl#changing-kernels
+address	crates/repl/src/repl_sessions_ui.rs	https://zed.dev/docs/repl#language-specific-instructions
+address	crates/settings_content/src/agent.rs	zed.dev
+address	crates/settings_content/src/language_model.rs	zed.dev
+address	crates/settings_ui/src/page_data.rs	https://zed.dev
+address	crates/theme_importer/src/main.rs	https://zed.dev/schema/themes/v0.2.0.json
+address	crates/theme_selector/src/icon_theme_selector.rs	https://zed.dev/docs/icon-themes
+address	crates/theme_selector/src/theme_selector.rs	https://zed.dev/docs/themes
+address	crates/ui/src/components/button/button_link.rs	https://zed.dev
+address	crates/ui/src/components/button/button_link.rs	zed.dev
+address	crates/ui/src/components/collab/collab_notification.rs	zed.dev
+address	crates/ui/src/components/list/list_bullet_item.rs	https://zed.dev
+address	crates/web_search_providers/src/cloud.rs	zed.dev
+address	crates/workspace/src/notifications.rs	https://zed.dev/docs/linux#i-cant-open-any-files
+address	crates/workspace/src/notifications.rs	https://zed.dev/releases
+address	crates/workspace/src/workspace_error.rs	https://zed.dev/docs/linux#i-cant-open-any-files
+address	crates/zed/src/main.rs	https://zed.dev/docs/linux
+address	crates/zed/src/zed.rs	https://merch.zed.dev/
+address	crates/zed/src/zed.rs	https://status.zed.dev
+address	crates/zed/src/zed.rs	https://zed.dev/docs/
+address	crates/zed/src/zed.rs	https://zed.dev/docs/linux
+address	crates/zed/src/zed.rs	https://zed.dev/docs/linux#could-not-start-inotify
+address	crates/zed/src/zed.rs	https://zed.dev/docs/linux#zed-fails-to-open-windows
+address	crates/zed/src/zed.rs	https://zed.dev/docs/windows
+address	crates/zed/src/zed/app_menus.rs	https://zed.dev/docs
+address	crates/zed/src/zed/quick_action_bar/repl_menu.rs	https://zed.dev/docs/repl
+path	crates/deployment/src/config/model.rs	".zed
+text	crates/agent/src/agent.rs	Zed Agent
+text	crates/agent_servers/src/acp/v1.rs	Ignoring a subagents update for {session_id:?}: Zed did not advertise the subagents capability
+text	crates/agent_servers/src/acp/v1.rs	Zed's initialize request is logged
+text	crates/agent_ui/src/conversation_view/elicitation.rs	Authorize Zed in your browser to finish signing in.
+text	crates/agent_ui/src/conversation_view/elicitation.rs	Choose how Zed should connect to this account.
+text	crates/agent_ui/src/conversation_view/thread_view.rs	Rating the thread sends all of your current conversation to the Zed team.
+text	crates/agent_ui/src/conversation_view/thread_view.rs	You reached your free usage limit. Upgrade to Zed Pro for more prompts.
+text	crates/agent_ui/src/conversation_view/thread_view.rs	Your organization's plan doesn't have access to Zed's hosted models. Create a new organization to subscribe to a plan that does.
+text	crates/agent_ui/src/ui/end_trial_upsell.rs	Upgrade to Zed Pro
+text	crates/agent_ui/src/ui/end_trial_upsell.rs	Your Zed Pro Trial has expired
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to Zed AI
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to Zed Business
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to Zed Pro
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to Zed Student
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to Zed VIP
+text	crates/ai_onboarding/src/ai_onboarding.rs	Welcome to the Zed Pro Trial
+text	crates/ai_onboarding/src/ai_onboarding.rs	Your organization's plan doesn't have access to Zed's hosted models. Create a new organization to subscribe to a plan that does.
+text	crates/ai_onboarding/src/plan_definitions.rs	$5 of tokens in Zed agent
+text	crates/ai_onboarding/src/plan_definitions.rs	Tokens in the Zed agent
+text	crates/auto_update/src/auto_update.rs	No parent dir for Zed.exe
+text	crates/auto_update/src/auto_update.rs	Zed.dmg
+text	crates/auto_update/src/auto_update.rs	Zed.exe
+text	crates/auto_update/src/auto_update.rs	failed to copy Zed update from {:?} to {:?}: {:?}
+text	crates/auto_update_helper/src/appx.rs	ZedIndustries.Zed
+text	crates/auto_update_helper/src/appx.rs	ZedIndustries.Zed.Nightly
+text	crates/auto_update_helper/src/appx.rs	ZedIndustries.Zed.Preview
+text	crates/auto_update_helper/src/appx.rs	appx/Zed.appx
+text	crates/auto_update_helper/src/auto_update_helper.rs	======= Starting Zed update =======
+text	crates/auto_update_helper/src/auto_update_helper.rs	No staged Zed update
+text	crates/auto_update_helper/src/auto_update_helper.rs	Zed update failed: {error:?}
+text	crates/auto_update_helper/src/auto_update_helper.rs	install/Zed.exe
+text	crates/auto_update_helper/src/updater.rs	Failed to launch Zed after update
+text	crates/auto_update_helper/src/updater.rs	Zed.exe
+text	crates/auto_update_helper/src/updater.rs	bin\\Zed.exe
+text	crates/auto_update_ui/src/auto_update_ui.rs	Made by the Zed team, with the same quality and performance
+text	crates/cli/src/main.rs	../Zed.exe
+text	crates/cli/src/main.rs	Handshake after Zed spawn
+text	crates/cli/src/main.rs	Handshake before Zed spawn
+text	crates/cli/src/main.rs	dev.zed.Zed
+text	crates/cloud_llm_client/src/predict_edits_v3.rs	X-Zed-Predict-Edits-Mode
+text	crates/cloud_llm_client/src/predict_edits_v3.rs	X-Zed-Predict-Edits-Request-Id
+text	crates/cloud_llm_client/src/predict_edits_v3.rs	X-Zed-Predict-Edits-Trigger
+text	crates/collab/src/auth.rs	Dev servers were removed in Zed 0.157 please upgrade to SSH remoting
+text	crates/collab/src/db/queries/rooms.rs	user has not signed the Zed CLA
+text	crates/collab/src/rpc.rs	The host (v{}) and guest (v{}) are using incompatible versions of Zed. The peer with the older version must update to collaborate.
+text	crates/collab/src/rpc.rs	chat has been removed in the latest version of Zed
+text	crates/collab_ui/src/notifications/incoming_call_notification.rs	{} is sharing a project in Zed
+text	crates/copilot_chat/src/copilot_chat.rs	Zed/{}
+text	crates/docs_preprocessor/src/ai_discovery.rs	# Zed Docs\n\n
+text	crates/docs_preprocessor/src/ai_discovery.rs	> Official Zed documentation index with links to Markdown versions of each docs page.\n\n
+text	crates/docs_preprocessor/src/ai_discovery.rs	Use these links for concise Markdown copies of Zed documentation pages. Each linked page mirrors the corresponding `/docs/*.html` page without site navigation or styling.\n\n
+text	crates/docs_preprocessor/src/main.rs	- Zed
+text	crates/edit_prediction/src/edit_prediction.rs	You must update to Zed version {minimum_version} or higher to continue using edit predictions.
+text	crates/edit_prediction/src/zed_edit_prediction_delegate.rs	Zed's Edit Predictions
+text	crates/edit_prediction/src/zeta.rs	Update Zed
+text	crates/edit_prediction_ui/src/edit_prediction_button.rs	Upgrade to Zed Pro or contact us.
+text	crates/edit_prediction_ui/src/edit_prediction_button.rs	Zed AI
+text	crates/edit_prediction_ui/src/edit_prediction_button.rs	Zed's edit predictions not included in the Free plan.
+text	crates/editor/src/clipboard.rs	There should always be at least one selection in Zed. This is a bug.
+text	crates/etw_tracing/etw_tracing.rs	Receive command from Zed
+text	crates/etw_tracing/etw_tracing.rs	Zed
+text	crates/etw_tracing/etw_tracing.rs	Zed Industries
+text	crates/eval_cli/src/headless.rs	Zed Agent CLI/{} ({}; {})
+text	crates/eval_cli/src/main.rs	Run Zed's agent headlessly in evaluation/benchmark environments
+text	crates/explorer_command/src/explorer_command.rs	Zed.exe
+text	crates/extension_cli/src/main.rs	Extension-provided slash commands have been removed from Zed. {}
+text	crates/extension_cli/src/main.rs	Zed Extension CLI/{} ({}; {})
+text	crates/extension_cli/src/main.rs	query {file_name} is not supported by Zed and should be removed
+text	crates/extensions_ui/src/components/extension_card.rs	Zed Industries
+text	crates/git_ui/src/text_diff_view.rs	There should always be at least one selection in Zed. This is a bug.
+text	crates/keymap_editor/src/keymap_editor.rs	Failed to load Zed Keybind Context language
+text	crates/keymap_editor/src/keymap_editor.rs	Zed Keybind Context
+text	crates/language_model_core/src/provider.rs	Zed
+text	crates/language_models/src/provider/cloud.rs	Business Plan - Zed models disabled
+text	crates/language_models/src/provider/cloud.rs	Business Plan - Zed models enabled
+text	crates/language_models/src/provider/cloud.rs	Enable Fast Mode for Zed?
+text	crates/language_models/src/provider/cloud.rs	Failed to sign in with your Zed account (401).
+text	crates/language_models/src/provider/cloud.rs	Zed Pro Plan
+text	crates/language_models/src/provider/cloud.rs	Zed Pro Trial Plan
+text	crates/language_models_cloud/src/language_models_cloud.rs	Not signed in to Zed.
+text	crates/language_models_cloud/src/language_models_cloud.rs	Zed rejected the credentials for this request.
+text	crates/migrator/src/migrator.rs	Zed Mono
+text	crates/migrator/src/migrator.rs	Zed Sans
+text	crates/onboarding/src/basics_page.rs	Help fix Zed by sending crash reports so we can fix critical issues fast
+text	crates/onboarding/src/basics_page.rs	Help improve Zed by sending anonymous usage data
+text	crates/onboarding/src/basics_page.rs	Welcome Zed Agent Sign In Clicked
+text	crates/onboarding/src/basics_page.rs	Zed Agent
+text	crates/project/src/project_settings.rs	converting VSCode debug tasks into Zed ones, file {abs_path:?}
+text	crates/project/src/project_settings.rs	converting VSCode tasks into Zed ones, file {abs_path:?}
+text	crates/project/src/project_settings.rs	serializing Zed tasks into JSON, file {abs_path:?}
+text	crates/release_channel/src/lib.rs	ZedIndustries.Zed
+text	crates/release_channel/src/lib.rs	ZedIndustries.Zed.Dev
+text	crates/release_channel/src/lib.rs	ZedIndustries.Zed.Nightly
+text	crates/release_channel/src/lib.rs	ZedIndustries.Zed.Preview
+text	crates/release_channel/src/vega_wording.rs	Zed
+text	crates/remote_server/src/server.rs	Zed-Server/{} ({}; {})
+text	crates/repl/src/kernels/remote_kernels.rs	Zed/{} ({}; {})
+text	crates/sandbox/src/windows_psec.rs	Zed
+text	crates/sandbox_linux/src/helper.rs	Zed closed the setup channel
+text	crates/settings/src/content_into_gpui.rs	Zed Plex Mono
+text	crates/settings/src/content_into_gpui.rs	Zed Plex Sans
+text	crates/settings/src/settings_store.rs	Zed Plex Mono
+text	crates/settings/src/settings_store.rs	Zed Plex Sans
+text	crates/settings_content/src/language.rs	Zed AI
+text	crates/settings_content/src/settings_content.rs	Zed
+text	crates/settings_ui/src/page_data.rs	Controls whether Zed may collect training data when using Zed's Edit Predictions. Data is only collected for files in projects detected as open source. The default value uses the preference previously set via the status-bar toggle, or false if no preference has been stored.
+text	crates/settings_ui/src/page_data.rs	The URL of the Zed server to connect to.
+text	crates/settings_ui/src/pages/edit_prediction_provider_setup.rs	Zed Predictions
+text	crates/settings_ui/src/settings_ui.rs	Zed Keybind Context
+text	crates/theme/src/fallback_themes.rs	Zed Default
+text	crates/theme/src/icon_theme.rs	Zed (Default)
+text	crates/title_bar/src/collab.rs	{:?}\n\nPlease check that you have given Zed permissions to record your screen in Settings.
+text	crates/title_bar/src/title_bar.rs	Please restart Zed to Collaborate
+text	crates/title_bar/src/title_bar.rs	Please update Zed to Collaborate
+text	crates/ui/src/components/collab/collab_notification.rs	a_very_long_username_that_might_overflow is sharing a project in Zed:
+text	crates/ui/src/components/image.rs	Zed X Copilot
+text	crates/ui/src/components/label/label.rs	Welcome to Zed
+text	crates/ui/src/components/list/list_bullet_item.rs	Create a Zed account by
+text	crates/ui/src/components/notification/announcement_toast.rs	Mix and match Zed's agent with any ACP-compatible agent
+text	crates/windows_resources/src/windows_resources.rs	Copyright 2022 - 2025 Zed Industries, Inc.\0
+text	crates/windows_resources/src/windows_resources.rs	Zed Industries, Inc.\0
+text	crates/workspace/src/notifications.rs	An update is required to continue using Zed AI.
+text	crates/workspace/src/notifications.rs	Update Zed
+text	crates/workspace/src/pane_group.rs	{} is viewing a window outside of Zed
+text	crates/workspace/src/pane_group.rs	{} is viewing an unshared Zed project
+text	crates/workspace/src/workspace.rs	Your are running an unsupported version of Zed. 
+text	crates/zed/src/reliability.rs	A GPU found on the users system. May or may not be the GPU Zed is running on
+text	crates/zed/src/reliability.rs	The GPU Zed is running on
+text	crates/zed/src/zed/windows_only_instance.rs	Handshake after Zed spawn
+text	crates/zed/src/zed/windows_only_instance.rs	Handshake before Zed spawn
+workflow	.github/workflows/autofix_pr.yml	runs in any repository
+workflow	.github/workflows/cherry_pick.yml	runs in any repository
+workflow	.github/workflows/run_bundling.yml	runs in any repository
+workflow	.github/workflows/wezel.yml	runs in any repository
+workflow	.github/workflows/windows-release-build.yml	runs in any repository
+marker	assets/keymaps/default-linux.json	1
+marker	assets/keymaps/default-macos.json	1
+marker	assets/keymaps/default-windows.json	1
+marker	assets/keymaps/macos/jetbrains.json	1
+marker	assets/settings/default.json	9
+marker	crates/agent/src/agent.rs	1
+marker	crates/agent_ui/src/agent_ui.rs	1
+marker	crates/agent_ui/src/conversation_view/thread_view.rs	1
+marker	crates/auto_update_ui/src/auto_update_ui.rs	1
+marker	crates/claude_code_ide/src/claude_code_ide.rs	1
+marker	crates/command_palette/src/command_palette.rs	1
+marker	crates/context_server/src/oauth.rs	1
+marker	crates/deployment_ui/src/deployment_ui.rs	1
+marker	crates/editor/src/actions.rs	2
+marker	crates/editor/src/code_actions.rs	5
+marker	crates/editor/src/code_context_menus.rs	3
+marker	crates/editor/src/display_map.rs	2
+marker	crates/editor/src/editor.rs	5
+marker	crates/editor/src/folding_ranges.rs	1
+marker	crates/editor/src/hover_links.rs	2
+marker	crates/editor/src/hover_popover.rs	4
+marker	crates/editor/src/items.rs	2
+marker	crates/editor/src/mouse_context_menu.rs	1
+marker	crates/editor/src/vega_code_action_menu.rs	1
+marker	crates/editor/src/vega_hover.rs	1
+marker	crates/extension_host/src/extension_host.rs	2
+marker	crates/feedback/src/feedback.rs	1
+marker	crates/git/src/git.rs	1
+marker	crates/git/src/repository.rs	2
+marker	crates/git/src/vega_log_filter.rs	1
+marker	crates/git_ui/src/diff_multibuffer.rs	1
+marker	crates/git_ui/src/git_graph.rs	2
+marker	crates/git_ui/src/git_graph/vega_log.rs	1
+marker	crates/git_ui/src/git_graph/vega_log_actions.rs	1
+marker	crates/git_ui/src/git_panel.rs	28
+marker	crates/git_ui/src/git_panel/vega_commit_actions.rs	1
+marker	crates/git_ui/src/git_panel/vega_commit_window.rs	1
+marker	crates/git_ui/src/project_diff.rs	1
+marker	crates/git_ui/src/remote_output.rs	1
+marker	crates/git_ui/src/stash_picker.rs	3
+marker	crates/git_ui/src/vega_checkout.rs	1
+marker	crates/git_ui/src/vega_code_checks.rs	1
+marker	crates/git_ui/src/vega_commit_check.rs	1
+marker	crates/git_ui/src/vega_commit_warnings.rs	1
+marker	crates/git_ui/src/vega_compare.rs	1
+marker	crates/git_ui/src/vega_git_actions.rs	1
+marker	crates/git_ui/src/vega_git_commands.rs	1
+marker	crates/git_ui/src/vega_git_log.rs	1
+marker	crates/git_ui/src/vega_push_dialog.rs	1
+marker	crates/git_ui/src/vega_rewrite.rs	1
+marker	crates/git_ui/src/vega_rewrite_actions.rs	1
+marker	crates/git_ui/src/vega_rewrite_dialogs.rs	1
+marker	crates/git_ui_core/src/notifications.rs	3
+marker	crates/github_releases/src/releases.rs	2
+marker	crates/grammars/src/php-snippet/config.toml	1
+marker	crates/json_schema_store/src/json_schema_store.rs	1
+marker	crates/language_selector/src/language_selector.rs	4
+marker	crates/language_selector/src/recent_languages.rs	1
+marker	crates/languages/src/bash.rs	2
+marker	crates/markdown/src/markdown.rs	1
+marker	crates/markdown/src/parser.rs	1
+marker	crates/markdown/src/scroll_sync.rs	1
+marker	crates/markdown_editing/src/markdown_editing.rs	1
+marker	crates/markdown_layout/src/markdown_layout.rs	1
+marker	crates/markdown_preview/src/markdown_preview_settings.rs	1
+marker	crates/markdown_preview/src/markdown_preview_view.rs	4
+marker	crates/onboarding/src/ai_provider_setup.rs	1
+marker	crates/onboarding/src/basics_page.rs	1
+marker	crates/platform_title_bar/src/platform_title_bar.rs	2
+marker	crates/project/src/git_store.rs	2
+marker	crates/project/src/library_worktrees.rs	1
+marker	crates/project/src/lsp_store.rs	1
+marker	crates/project/src/project.rs	1
+marker	crates/project/src/project_search.rs	1
+marker	crates/project/src/terminals.rs	1
+marker	crates/project/src/vega_php_problems.rs	1
+marker	crates/project/tests/integration/project_tests.rs	1
+marker	crates/project_panel/src/extra_rows.rs	1
+marker	crates/project_panel/src/project_panel.rs	14
+marker	crates/project_panel/src/project_panel_tests.rs	1
+marker	crates/project_panel/src/vega_menu_icons.rs	1
+marker	crates/project_panel/src/vega_paste.rs	1
+marker	crates/proto/proto/git.proto	1
+marker	crates/recent_projects/src/recent_projects.rs	1
+marker	crates/release_channel/src/lib.rs	1
+marker	crates/release_channel/src/vega_docs.rs	1
+marker	crates/settings_content/src/claude_code.rs	2
+marker	crates/settings_content/src/settings_content.rs	25
+marker	crates/settings_content/src/settings_sync.rs	1
+marker	crates/settings_content/src/todo.rs	1
+marker	crates/settings_ui/src/page_data.rs	7
+marker	crates/sidebar/src/sidebar_tests.rs	1
+marker	crates/system_specs/src/system_specs.rs	1
+marker	crates/terminal/src/terminal.rs	3
+marker	crates/terminal_view/src/terminal_panel.rs	1
+marker	crates/terminal_view/src/terminal_view.rs	1
+marker	crates/terminal_view/src/vega_reload.rs	1
+marker	crates/theme_settings/src/vega_theme_tests.rs	1
+marker	crates/title_bar/src/title_bar.rs	9
+marker	crates/ui/src/components/context_menu.rs	2
+marker	crates/ui/src/components/context_menu/vega_icons.rs	1
+marker	crates/ui_input/src/input_field.rs	1
+marker	crates/workspace/src/deployment_menu.rs	1
+marker	crates/workspace/src/dock.rs	1
+marker	crates/workspace/src/history_manager.rs	1
+marker	crates/workspace/src/item.rs	1
+marker	crates/workspace/src/pane.rs	4
+marker	crates/workspace/src/vega_autosave.rs	1
+marker	crates/workspace/src/vega_empty_window.rs	1
+marker	crates/workspace/src/vega_open_project.rs	1
+marker	crates/workspace/src/vega_panel_strip.rs	1
+marker	crates/workspace/src/vega_reload.rs	1
+marker	crates/workspace/src/vega_trust.rs	1
+marker	crates/workspace/src/vega_zoomed_bottom.rs	1
+marker	crates/workspace/src/workspace.rs	7
+marker	crates/zed/src/main.rs	2
+marker	crates/zed/src/zed.rs	2
+marker	crates/zed/src/zed/app_menus.rs	2
+marker	crates/zed/src/zed/vega_platform.rs	1
+marker	crates/zed_actions/src/lib.rs	2

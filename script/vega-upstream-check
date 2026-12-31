@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""VEGA: finds what an upstream merge brought back or broke.
+
+    script/vega-upstream-check            exit 1 when something needs a look
+    script/vega-upstream-check --update   accept the present state
+
+Run it after each merge of Zed. It reports:
+
+- addresses of Zed's servers and repositories, `.zed` paths and visible "Zed"
+  text that are not in script/vega-upstream-check.txt, the accepted list
+- switches that keep VEGA away from Zed's servers and are gone or changed
+- files that lost `VEGA:` comments, a sign that a merge dropped VEGA's code
+- files VEGA deleted that came back
+- Zed's GitHub workflows that could run in VEGA's repository
+
+Fix what is wrong, then accept the rest with --update and read the diff of the
+list before committing it. Comments, test files and `mod tests` are left out.
+"""
+
+import collections
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIST = "script/vega-upstream-check.txt"
+REPOSITORY = "mahbubur001/vega"
+
+# (file, pattern that has to be there, what it does)
+GUARDS = [
+    ("crates/client/src/client.rs",
+     r'const ZED_ACCOUNTS_ENABLED: bool = cfg!\(any\(test, feature = "test-support"\)\);',
+     "accounts are off outside tests"),
+    ("crates/client/src/client.rs", r"if !ZED_ACCOUNTS_ENABLED \{", "no sign-in at start"),
+    ("crates/client/src/client.rs", r"ensure!\(\s*ZED_ACCOUNTS_ENABLED", "no connection to zed.dev"),
+    ("crates/client/src/telemetry.rs", r"const UPLOAD_EVENTS: bool = false;", "telemetry is off"),
+    ("crates/client/src/telemetry.rs", r"if !UPLOAD_EVENTS \{", "telemetry is not sent"),
+    ("crates/auto_update/src/auto_update.rs",
+     r"(?s)if is_zed_hosted\(.*if is_zed_hosted\(", "no updates from Zed (two places)"),
+    ("crates/auto_update_ui/src/auto_update_ui.rs", r"if auto_update::is_zed_hosted\(",
+     "no release notes from Zed"),
+    ("crates/context_server/src/oauth.rs", r"pub const VEGA_CIMD_URL: Option<&str> = None;",
+     "MCP sign-in does not use Zed's document"),
+    ("crates/feedback/src/feedback.rs",
+     r'const ZED_REPO_URL: &str = "https://github\.com/mahbubur001/vega";',
+     "bug reports go to VEGA"),
+]
+
+# (path, text): the file must not exist, or must not contain the text.
+DELETED = [
+    ("legal", None),
+    ("script/generate-terms-rtf", None),
+    (".github/FUNDING.yml", None),
+    ("AGENTS.md", "HARD RULE: When modifying any source files"),
+]
+
+ADDRESS = re.compile(r"[\w.:/@-]*(?:zed\.dev|zed\.build|zed-industries)[\w./{}?=&#%-]*")
+UPSTREAM_ISSUE = re.compile(r"zed-industries/\w+/(?:issues|pull|discussions)/")
+CONFIG_PATH = re.compile(r"""["'/]\.zed(?=["'/])[^"'\s]*""")
+TEXT = re.compile(r'"((?:[^"\\]|\\.)*\bZed\b(?:[^"\\]|\\.)*)"')
+COMMENT = re.compile(r"^\s*//")
+TEST_FILE = re.compile(r"(^|/)(tests?|evals|benches|examples|fixtures|test_data)/|tests?\.rs$|_test_|test_support")
+TEST_MODULE = re.compile(r"^#\[cfg\((?:test|all\(test.*|any\(test.*)\)\]\n(?:#\[.*\]\n)*(?:pub(?:\(crate\))? )?mod \w+ \{\n.*?^\}", re.M | re.S)
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as file:
+        return file.read()
+
+
+def collect():
+    """Every finding as {(kind, file, text): line}, for the accepted list."""
+    found = {}
+    for path in git("ls-files", "crates/*.rs", "assets/settings/*", "assets/keymaps/*").splitlines():
+        if TEST_FILE.search(path) or not os.path.isfile(os.path.join(ROOT, path)):
+            continue
+        text = read(path)
+        if "zed" not in text and "Zed" not in text:
+            continue
+        # Same number of lines, so that reported line numbers stay right.
+        text = TEST_MODULE.sub(lambda match: "\n" * match[0].count("\n"), text)
+        for number, line in enumerate(text.split("\n"), 1):
+            if COMMENT.match(line):
+                continue
+            for match in ADDRESS.finditer(line):
+                if not UPSTREAM_ISSUE.search(match[0]):
+                    found.setdefault(("address", path, match[0]), number)
+            for match in CONFIG_PATH.finditer(line):
+                found.setdefault(("path", path, match[0]), number)
+            if path.endswith(".rs"):
+                for match in TEXT.finditer(line):
+                    found.setdefault(("text", path, match[1]), number)
+    for path in git("ls-files", ".github/workflows/*.yml").splitlines():
+        if not os.path.basename(path).startswith("vega_") and os.path.isfile(os.path.join(ROOT, path)):
+            if not re.search(r"github\.repository(_owner)? == 'zed-industries", read(path)):
+                found[("workflow", path, "runs in any repository")] = 1
+    return found
+
+
+def markers():
+    """Number of `VEGA:` comments per file."""
+    counts = {}
+    for line in git("grep", "-cI", "VEGA:", "--", "crates", "assets", "script", "Cargo.toml").splitlines():
+        path, count = line.rsplit(":", 1)
+        if not path.startswith("script/vega-"):
+            counts[path] = int(count)
+    return counts
+
+
+def accepted():
+    found, counts = set(), {}
+    if os.path.exists(os.path.join(ROOT, LIST)):
+        for line in read(LIST).splitlines():
+            if line and not line.startswith("#"):
+                kind, path, text = line.split("\t", 2)
+                if kind == "marker":
+                    counts[path] = int(text)
+                else:
+                    found.add((kind, path, text))
+    return found, counts
+
+
+def active_workflows():
+    """Zed's workflows that are switched on at GitHub, or None if it can't be asked."""
+    if not shutil.which("gh"):
+        return None
+    result = subprocess.run(
+        ["gh", "api", "--paginate", f"repos/{REPOSITORY}/actions/workflows?per_page=100",
+         "--jq", ".workflows[] | {path, state}"],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        return None
+    workflows = [json.loads(line) for line in result.stdout.splitlines() if line]
+    return [workflow["path"] for workflow in workflows
+            if workflow["state"] == "active"
+            and workflow["path"].startswith(".github/workflows/")
+            and not os.path.basename(workflow["path"]).startswith("vega_")]
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["--update"]):
+        sys.exit("usage: script/vega-upstream-check [--update]")
+    problems = collections.defaultdict(list)
+
+    for path, pattern, purpose in GUARDS:
+        if not os.path.isfile(os.path.join(ROOT, path)) or not re.search(pattern, read(path)):
+            problems["Switches that are gone or changed"].append(f"{path}: {purpose}")
+    for path, text in DELETED:
+        full = os.path.join(ROOT, path)
+        if os.path.exists(full) and (text is None or text in read(path)):
+            problems["Deleted by VEGA, but back"].append(path if text is None else f"{path}: “{text}…”")
+    active = active_workflows()
+    if active is None:
+        print("Not checked: which workflows are switched on at GitHub (needs `gh`, signed in).")
+    for path in active or []:
+        problems["Zed's workflows switched on at GitHub (gh workflow disable <file>)"].append(path)
+
+    found, counts = collect(), markers()
+    if arguments:
+        lines = ["\t".join(entry) for entry in sorted(found)]
+        lines += [f"marker\t{path}\t{count}" for path, count in sorted(counts.items())]
+        with open(os.path.join(ROOT, LIST), "w", encoding="utf-8") as file:
+            file.write("# Accepted by script/vega-upstream-check. Written by its --update.\n")
+            file.write("\n".join(lines) + "\n")
+        print(f"{LIST}: {len(lines)} entries")
+    else:
+        old, old_counts = accepted()
+        titles = {
+            "address": "New addresses of Zed",
+            "path": "New `.zed` paths (use paths::local_settings_folder_name())",
+            "text": "New visible “Zed” text",
+            "workflow": "New workflows of Zed without a check of the repository",
+        }
+        for entry in sorted(set(found) - old):
+            kind, path, text = entry
+            problems[titles[kind]].append(f"{path}:{found[entry]}: {text}")
+        for path, count in sorted(old_counts.items()):
+            if counts.get(path, 0) < count:
+                problems["Fewer `VEGA:` comments than before"].append(f"{path}: {count} → {counts.get(path, 0)}")
+
+    for title, entries in problems.items():
+        print(f"\n{title}:")
+        for entry in entries:
+            print(f"  {entry}")
+    if problems:
+        print("\nFix these, or accept new ones with script/vega-upstream-check --update.")
+        sys.exit(1)
+    print("Upstream check OK.")
+
+
+main()
