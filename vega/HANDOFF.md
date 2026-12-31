@@ -23,7 +23,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 - Zed's `legal/` folder and the README banner rule in `AGENTS.md` are deleted, and the code of conduct is the Contributor Covenant (2026-12-31). If an upstream merge brings the first two back, delete them again.
 
 **Open decisions**
-- Which VEGA-specific AI features to build (P09).
+- Usage and cost meter (P09): does the preview `vega/mockups/usage-cost.html` fit? The owner asked for the preview on 2026-12-31; building it needs their yes.
 
 ## How the owner wants to work
 
