@@ -52,6 +52,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Inspect Project (Tools menu): the list, a click on a problem, Stop and Run Again; with Intelephense switched on too.
 - [ ] After 1.36.5: **Fix…** on a row of that list (or ⌥⏎) opens the file with the fixes; the row goes when the problem does.
 - [ ] After 1.36.5: a typo in a commit message (underline, corrections with a right-click) and in a `.md` file (Alt+Enter); Settings › Spelling › Markdown and Commit Messages.
+- [ ] After 1.36.5: Settings › AI › Claude Code › "Connect From The Terminal", off and on.
 - [ ] After 1.36.5: Alt+Enter on an argument, "Add argument name" (project for PHP 8 or newer).
 - [ ] Unused variables and dead code underlined while typing.
 - [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them (PHPStan needs a newer PHP than 8.5.7, which crashes: `brew upgrade php`).
@@ -89,7 +90,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - Notarized app (needs a paid Apple Developer account); apps for Windows, Linux and Intel Macs.
 - JavaScript › Libraries page. Include paths and stubs in the file finder.
 - PhpStorm comparison not finished for some Deployment screens: see `PHPSTORM_AUDIT.md`.
-- "Zed" wording: only in hidden cloud and collaboration UI, where it means Zed's own services, in setting values ("Zed (Default)", base keymap "Zed"), and in the docs folder. A settings-window entry for `claude_code.ide_integration`.
+- "Zed" wording: only in hidden cloud and collaboration UI, where it means Zed's own services, in setting values ("Zed (Default)", base keymap "Zed"), and in the docs folder.
 - Known failing test, not from VEGA's work (noted 2026-11): `extensions_ui` `test_suggestion_returns_after_failed_install`.
 - From the PHP and spelling plan: extra dictionaries (other languages).
 - Phases and the rest: `ROADMAP.md`, `NEXT_PLAN.md`.

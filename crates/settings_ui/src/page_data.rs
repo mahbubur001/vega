@@ -9756,6 +9756,36 @@ fn ai_page(cx: &App) -> SettingsPage {
         ]
     }
 
+    /// VEGA: Claude Code run in the terminal.
+    fn claude_code_section() -> [SettingsPageItem; 2] {
+        [
+            SettingsPageItem::SectionHeader("Claude Code"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Connect From The Terminal",
+                description: "Let Claude Code in VEGA's terminal see the open file and selection, show its edits as a diff and read diagnostics. Applies to terminals opened after the change.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("claude_code.ide_integration"),
+                    pick: |settings_content| {
+                        settings_content
+                            .claude_code
+                            .as_ref()?
+                            .ide_integration
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .claude_code
+                            .get_or_insert_default()
+                            .ide_integration = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     fn agent_configuration_section(_cx: &App) -> Box<[SettingsPageItem]> {
         let mut items = vec![SettingsPageItem::SectionHeader("Agent Configuration")];
 
@@ -10282,6 +10312,7 @@ fn ai_page(cx: &App) -> SettingsPage {
         items: concat_sections!(
             @vec,
             general_section(),
+            claude_code_section(),
             agent_configuration_section(cx),
             edit_prediction_language_settings_section(),
             edit_prediction_display_sub_section(),
