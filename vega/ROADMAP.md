@@ -20,7 +20,7 @@ Status keys: `[ ]` todo · `[~]` in progress · `[x]` done. Each item maps to a 
 ## Phase 2 — AI-first
 - [~] Onboarding: pick a BYOK provider (Anthropic, OpenAI, Ollama, …) (P07) — "AI Provider" section on the welcome page (`crates/onboarding/src/ai_provider_setup.rs`): Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio; key saved to the OS keychain by the provider itself; Ollama/LM Studio use their own detection view; default-model picker writes `agent.default_model`. Not yet looked at in the running app (`onboarding: open`)
 - [x] Sensible default agent + edit-prediction settings without Zed cloud (P08) — see "Changed defaults" below. Onboarding picking the provider is P07
-- VEGA-specific AI features (P09): dropped by the owner on 2026-12-31, who codes with the Claude and Codex command-line tools; the usage and cost meter is parked (`mockups/usage-cost.html`)
+- VEGA-specific AI features (P09): dropped by the owner on 2026-12-31, who codes with the Claude and Codex command-line tools
 - [~] Claude Code in the terminal sees the editor (crate `claude_code_ide`) — step 1, open file and selection, built 2026-12-08 (see `HISTORY.md`); owner's check pending
   - [~] Step 2: Claude's edits as a diff in VEGA with Accept / Reject, diagnostics, setting `claude_code.ide_integration` — built 2026-12-08; Accept and a real edit not checked
   - [ ] Later: settings-window entry, one server per window, notebooks (`executeCode`)

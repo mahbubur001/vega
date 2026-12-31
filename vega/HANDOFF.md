@@ -22,7 +22,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 - Zed's `legal/` folder and the README banner rule in `AGENTS.md` are deleted, and the code of conduct is the Contributor Covenant (2026-12-31). If an upstream merge brings the first two back, delete them again.
 
-- **No AI features of VEGA's own** (owner, 2026-12-31): the owner codes with the Claude and Codex command-line tools in the terminal. No "Fix with AI", and the usage and cost meter is parked (preview: `vega/mockups/usage-cost.html`). Don't suggest new AI features; what helps the command-line tools in the terminal is welcome.
+- **No AI features of VEGA's own** (owner, 2026-12-31): the owner codes with the Claude and Codex command-line tools in the terminal. No "Fix with AI" and no usage and cost meter. Don't suggest new AI features; what helps the command-line tools in the terminal is welcome.
 
 **Open decisions**
 - Linux server files in the next release (only needed for projects over SSH).

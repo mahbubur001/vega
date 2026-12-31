@@ -2,7 +2,7 @@
 
 Run these in order with `claude` from `~/dev/vega`. Each prompt is self-contained; finish (and commit) one before starting the next. Claude reads `CLAUDE.md` automatically, so prompts don't repeat project context.
 
-_Status (2026-12-31): P01 to P08 and P10 are done; P11 to P13 partly; P09 is open; P14 repeats. Details: `ROADMAP.md`. Current tasks: `NEXT_PLAN.md`._
+_Status (2026-12-31): P01 to P08 and P10 are done; P11 to P13 partly; P09 is dropped; P14 repeats. Details: `ROADMAP.md`. Current tasks: `NEXT_PLAN.md`._
 
 ---
 
