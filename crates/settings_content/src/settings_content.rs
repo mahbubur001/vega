@@ -1572,7 +1572,7 @@ pub enum LineIndicatorFormat {
     Long,
 }
 
-/// VEGA: spell checking in code.
+/// VEGA: spell checking.
 #[with_fallible_options]
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
 pub struct SpellingSettingsContent {
@@ -1593,6 +1593,14 @@ pub struct SpellingSettingsContent {
     ///
     /// Default: true
     pub comments: Option<bool>,
+    /// Whether to check the text of Markdown files.
+    ///
+    /// Default: true
+    pub markdown: Option<bool>,
+    /// Whether to check commit messages.
+    ///
+    /// Default: true
+    pub commit_messages: Option<bool>,
     /// Whether to know the words of PHP, WordPress and the web.
     ///
     /// Default: true

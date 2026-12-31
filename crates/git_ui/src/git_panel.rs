@@ -1499,6 +1499,8 @@ pub(crate) fn commit_message_editor(
         window,
         cx,
     );
+    // VEGA: typos, with their corrections in the right-click menu.
+    let spelling = spelling::check_commit_message(&project, window, cx);
     commit_editor.set_collaboration_hub(Box::new(project));
     commit_editor.set_use_autoclose(false);
     commit_editor.set_show_gutter(false, cx);
@@ -1507,12 +1509,13 @@ pub(crate) fn commit_message_editor(
     commit_editor.set_show_indent_guides(false, cx);
     let placeholder = placeholder.unwrap_or("Enter commit message".into());
     commit_editor.set_placeholder_text(&placeholder, window, cx);
-    commit_editor.set_custom_context_menu(|editor, _point, window, cx| {
+    commit_editor.set_custom_context_menu(move |editor, point, window, cx| {
         let has_selection = editor.has_non_empty_selection(&editor.display_snapshot(cx));
         let focus_handle = editor.focus_handle(cx);
+        let fixes = spelling.fixes(editor, point, cx);
 
         Some(ContextMenu::build(window, cx, |menu, _, _| {
-            menu.context(focus_handle)
+            spelling::add_fixes(menu.context(focus_handle), fixes)
                 .action_disabled_when(!has_selection, "Cut", Box::new(editor::actions::Cut))
                 .action_disabled_when(!has_selection, "Copy", Box::new(editor::actions::Copy))
                 .action("Paste", Box::new(editor::actions::Paste))

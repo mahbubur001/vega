@@ -120,7 +120,7 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
-  // VEGA: spell checking in code.
+  // VEGA: spell checking.
   "spelling": {
     // Whether to underline misspelled words.
     "enabled": true,
@@ -130,6 +130,10 @@
     "strings": true,
     // Whether to check comments.
     "comments": true,
+    // Whether to check the text of Markdown files.
+    "markdown": true,
+    // Whether to check commit messages.
+    "commit_messages": true,
     // Whether to know the words of PHP, WordPress and the web.
     "technical_words": true,
     // Where "Save to dictionary" saves a word:

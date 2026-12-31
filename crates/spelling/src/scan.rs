@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use collections::HashSet;
+use collections::{HashMap, HashSet};
 use language::BufferSnapshot;
 
 use crate::{dictionary::Speller, words::words};
@@ -13,6 +13,8 @@ pub enum Place {
     Comment,
     Text,
     Name,
+    /// In Markdown or a commit message.
+    Prose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +50,7 @@ pub fn typos(snapshot: &BufferSnapshot, speller: &Speller, places: Places) -> Ve
             Place::Comment => places.comments,
             Place::Text => places.strings,
             Place::Name => places.names,
+            Place::Prose => true,
         };
         if !is_checked {
             continue;
@@ -78,6 +81,41 @@ pub fn typos(snapshot: &BufferSnapshot, speller: &Speller, places: Places) -> Ve
         return Vec::new();
     }
     typos.dedup_by(|a, b| a.range == b.range);
+    typos
+}
+
+/// Fewer unknown words than this can just be names.
+const FOREIGN_PROSE_MIN_WORDS: usize = 12;
+const FOREIGN_PROSE_UNKNOWN_PERCENT: usize = 50;
+
+/// The typos among the `words` of a text that isn't code.
+pub fn prose_typos(
+    snapshot: &BufferSnapshot,
+    speller: &Speller,
+    words: Vec<Range<usize>>,
+) -> Vec<Typo> {
+    // Whether each different word is a typo.
+    let mut seen: HashMap<String, bool> = HashMap::default();
+    let mut typos = Vec::new();
+    for word in words {
+        let written: String = snapshot.text_for_range(word.clone()).collect();
+        let is_typo = *seen
+            .entry(written.to_lowercase())
+            .or_insert_with(|| speller.is_typo(&written));
+        if is_typo {
+            typos.push(Typo {
+                range: word.clone(),
+                place: Place::Prose,
+                name: word,
+            });
+        }
+    }
+    let unknown = seen.values().filter(|is_typo| **is_typo).count();
+    if seen.len() >= FOREIGN_PROSE_MIN_WORDS
+        && unknown * 100 >= seen.len() * FOREIGN_PROSE_UNKNOWN_PERCENT
+    {
+        return Vec::new();
+    }
     typos
 }
 

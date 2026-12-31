@@ -175,7 +175,9 @@ cafile
 cainfo
 calc
 callee
+callout
 cals
+cancellable
 cancelled
 canceller
 cancelling
@@ -185,6 +187,8 @@ capath
 captcha
 casefold
 castable
+catalogue
+catalogued
 catmullrom
 cdata
 cdef
@@ -235,6 +239,8 @@ codeset
 coef
 colgroup
 colour
+coloured
+colouring
 colours
 colspan
 columnprivileges
@@ -374,6 +380,7 @@ dgettext
 dgram
 dhfile
 diag
+dialog
 didn
 digg
 dirlistonly
@@ -595,6 +602,8 @@ firefox
 firstkey
 firstname
 firstonly
+fixme
+fixup
 flatpickr
 flexbox
 flickr
@@ -726,6 +735,7 @@ googlebot
 goroutine
 gost
 goto
+gpui
 grapheme
 graphql
 gravatar
@@ -765,6 +775,7 @@ gztell
 gzuncompress
 gzwrite
 hamdist
+handoff
 hanning
 hant
 haproxyprotocol
@@ -789,6 +800,7 @@ hgroup
 hinfo
 hkdf
 hmac
+homebrew
 honouring
 hooked
 hoplimit
@@ -1037,6 +1049,7 @@ keepintvl
 kerberos
 kern
 keybytes
+keychain
 keydown
 keyfile
 keygen
@@ -1201,6 +1214,7 @@ modelled
 modtype
 mollie
 mongodb
+monospace
 monthnum
 moredata
 mousedown
@@ -1232,6 +1246,7 @@ namelookup
 namespace
 namespaced
 namespaces
+namespacing
 nanosleep
 naptr
 natcasesort
@@ -1323,6 +1338,7 @@ notsent
 noverify
 nowait
 nowarning
+nowdoc
 nowrap
 noxmldecl
 nplurals
@@ -1383,6 +1399,7 @@ optgroup
 optin
 orderby
 outofbounds
+overridable
 owlcarousel
 paamayim
 paeth
@@ -1429,6 +1446,7 @@ pgid
 pgrp
 pgsql
 phar
+phpactor
 phpcredits
 phpcs
 phpdoc
@@ -1482,6 +1500,7 @@ pptx
 pragma
 prefetch
 prefill
+prefilled
 prefilter
 prefs
 preg
@@ -1553,6 +1572,9 @@ readonly
 readonlyfile
 readwrite
 realpath
+rebase
+rebased
+rebasing
 recaptcha
 recognise
 recognised
@@ -1573,11 +1595,14 @@ redisplay
 redux
 reentrant
 refactor
+refactoring
 referer
 refetch
+reflog
 regex
 regexes
 regs
+reindex
 rekey
 renderer
 renderers
@@ -1626,6 +1651,7 @@ rtsp
 rtspreq
 runtime
 rustc
+rustup
 safeclone
 saltbytes
 samp
@@ -1645,6 +1671,7 @@ schema
 schemas
 scribd
 scrollable
+scrollback
 scrollbar
 scryptsalsa
 scss
@@ -1695,6 +1722,7 @@ setters
 settype
 setuid
 sftp
+shader
 shlib
 shmop
 shopify
@@ -1828,6 +1856,7 @@ strcut
 streamable
 strerror
 strftime
+strikethrough
 strimwidth
 stringable
 stringified
@@ -1900,6 +1929,7 @@ sveltekit
 swiper
 symfony
 symlink
+symlinked
 symlinks
 syntaxes
 sysconf
@@ -1964,6 +1994,7 @@ tolower
 toml
 toolbar
 toolbars
+toolchain
 toolkits
 tooltip
 tooltips
@@ -2057,6 +2088,7 @@ unterminated
 untrace
 untrack
 untrailingslashit
+unversioned
 upgrader
 uploader
 upsert
@@ -2159,6 +2191,8 @@ wnowait
 woocommerce
 wordpress
 wordwrap
+workspace
+worktree
 wouldn
 wpautop
 wpcli
@@ -2183,6 +2217,7 @@ wuntraced
 wvarchar
 wysiwyg
 xchacha
+xcode
 xdebug
 xdigit
 xferinfofunction

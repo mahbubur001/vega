@@ -73,6 +73,7 @@ unicode-width.workspace = true
 url.workspace = true
 util.workspace = true
 vega_dialog.workspace = true
+spelling.workspace = true
 watch.workspace = true
 workspace.workspace = true
 git_ui_core.workspace = true

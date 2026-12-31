@@ -342,3 +342,134 @@ async fn hovering_shows_the_typo_and_fixes_it(cx: &mut TestAppContext) {
             .contains("receive")
     );
 }
+
+fn markdown() -> Arc<language::Language> {
+    Arc::new(language::Language::new(
+        language::LanguageConfig {
+            name: "Markdown".into(),
+            ..Default::default()
+        },
+        Some(tree_sitter_md::LANGUAGE.into()),
+    ))
+}
+
+fn typos_in(
+    text: &str,
+    language: Option<Arc<language::Language>>,
+    kind: TextKind,
+    cx: &mut TestAppContext,
+) -> Vec<String> {
+    let buffer = cx.new(|cx| {
+        let buffer = Buffer::local(text, cx);
+        match language {
+            Some(language) => buffer.with_language(language, cx),
+            None => buffer,
+        }
+    });
+    cx.run_until_parked();
+    let snapshot = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+    let places = Places {
+        comments: true,
+        strings: true,
+        names: true,
+    };
+    find_typos(&snapshot, &dictionary::test_speller(&[]), kind, places)
+        .into_iter()
+        .map(|typo| text[typo.range].to_string())
+        .collect()
+}
+
+#[gpui::test]
+fn checks_the_text_of_markdown(cx: &mut TestAppContext) {
+    let text = "---\ntitle: Frnot matter\n---\n\n# A hedaing\n\nSome `codde` and [a lnik](./pathh.md).\n\n\
+        - An itme\n\n| Colunm | b |\n|---|---|\n| cel | valeu |\n\n```php\n// recieve\n```\n\n    indnted code\n\n\
+        [reff]: https://exmaple.com\n\n> A quoet\n";
+    assert_eq!(
+        typos_in(text, Some(markdown()), TextKind::Markdown, cx),
+        ["hedaing", "lnik", "itme", "Colunm", "valeu", "quoet"]
+    );
+    // Another language.
+    let text = "Bitte die Anzeigen nicht ohne Kategorie speichern, sonst werden sie \
+        heute noch gelöscht und niemand kann danach wieder darauf zugreifen.\n";
+    assert_eq!(
+        typos_in(text, Some(markdown()), TextKind::Markdown, cx),
+        Vec::<String>::new()
+    );
+}
+
+#[gpui::test]
+async fn corrects_a_commit_message(cx: &mut TestAppContext) {
+    let (fs, file_editor, mut cx) = open("<?php\n", cx).await;
+    let cx = &mut cx;
+    let project = file_editor.read_with(cx, |editor, _| editor.project().cloned().unwrap());
+    let spelling = Rc::new(RefCell::new(None));
+    let window = cx.add_window({
+        let spelling = spelling.clone();
+        move |window, cx| {
+            let mut editor = Editor::auto_height(3, 6, window, cx);
+            editor.set_text("Shwo the prcies", window, cx);
+            *spelling.borrow_mut() = Some(check_commit_message(&project, window, cx));
+            editor
+        }
+    });
+    let editor = window.root(cx).unwrap();
+    settle(cx);
+    assert_eq!(underlined(&editor, cx), ["Shwo", "prcies"]);
+
+    let fixes = |word: &str, cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let at = MultiBufferOffset(editor.text(cx).find(word).unwrap() + 1);
+            let point = editor::display_map::ToDisplayPoint::to_display_point(
+                &at,
+                &editor.display_snapshot(cx),
+            );
+            let spelling = spelling.borrow();
+            spelling.as_ref().unwrap().fixes(editor, point, cx)
+        })
+    };
+    let found = fixes("prcies", cx);
+    let change = found
+        .iter()
+        .find(|(title, _)| title == "Change to 'prices'")
+        .unwrap();
+    cx.update(|window, cx| (change.1)(window, cx));
+    settle(cx);
+    assert_eq!(
+        editor.read_with(cx, |editor, cx| editor.text(cx)),
+        "Shwo the prices"
+    );
+    assert_eq!(underlined(&editor, cx), ["Shwo"]);
+    assert!(fixes("prices", cx).is_empty());
+
+    let found = fixes("Shwo", cx);
+    let save = found.last().unwrap();
+    assert_eq!(save.0, "Save 'Shwo' to dictionary");
+    cx.update(|window, cx| (save.1)(window, cx));
+    settle(cx);
+    assert_eq!(underlined(&editor, cx), Vec::<String>::new());
+    let file = path!("/shop/.vega/dictionary.txt").as_ref();
+    assert_eq!(fs.load(file).await.unwrap(), "shwo\n");
+}
+
+/// `PROSE_REPORT=file.md:other.md cargo test -p spelling prose_report -- --ignored --nocapture`;
+/// a file that isn't Markdown has a commit message on each line.
+#[gpui::test]
+#[ignore]
+fn prose_report(cx: &mut TestAppContext) {
+    for path in std::env::var("PROSE_REPORT").unwrap().split(':') {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut found = Vec::new();
+        if path.ends_with(".md") {
+            found = typos_in(&text, Some(markdown()), TextKind::Markdown, cx);
+        } else {
+            for line in text.lines() {
+                found.extend(typos_in(line, None, TextKind::CommitMessage, cx));
+            }
+        }
+        let words = text.split_whitespace().count();
+        let count = found.len();
+        found.sort();
+        found.dedup();
+        println!("{path}: {words} words, {count} typos: {}", found.join(" "));
+    }
+}

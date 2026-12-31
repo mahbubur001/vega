@@ -6,6 +6,16 @@ How each feature was built, what was checked, and why things are as they are, ne
 
 ---
 
+**Spelling in Markdown and commit messages, "add argument name" (2026-12-31):**
+
+- **Markdown** (`crates/spelling/src/prose.rs`): text, headings, lists, quotes and tables; not code, link addresses, HTML or front matter. Words that look like code (`getName`, `a_b`, paths, `@name`) are left alone.
+- **Commit messages** (`commit_message.rs`): underlined in the Git panel, the commit dialog and `COMMIT_EDITMSG` files. The commit field has no code action menu, so corrections and "Save to dictionary" are on top of its right-click menu. Git's comments, trailers such as `Co-authored-by:` and prefixes such as `feat:` are left alone.
+- **Settings:** `spelling.markdown`, `spelling.commit_messages`, both on. A text in another language isn't marked (12 different words or more, at least half unknown).
+- **Checked on real text:** in 300 commit messages of `classified-listing` nearly all marks were real typos. Tool words marked wrongly in VEGA's own docs went into `technical.txt`.
+- **Add argument name** (`crates/php_actions/src/arguments.rs`): `show(1, true)` to `show(1, loud: true)`. PHP allows no unnamed argument after a named one, so later arguments get names too. The names come from phpactor's signature, asked for right after the call's `)`; before it, phpactor can answer for a call inside.
+- **Not offered:** PHP below 8.0 (Settings › PHP or `composer.json`), `...$args` in the call, and a last parameter of an array type without a default: phpactor writes `...$rest` as `array $rest`, and a name would become a key in it. phpactor gave no signature for a function in a namespace declared in the same, newly opened file.
+- **Left from the plan:** extra Hunspell dictionaries.
+
 **Run bar above scratches (2026-12-30):** `crates/scratches/src/run_bar.rs`. Run button (⌃⇧R) for every scratch VEGA can run; for PHP also a menu with the interpreters found on the computer. The choice is per scratch and lasts until VEGA closes; without one, the project's PHP is used.
 
 **RAM and CPU of the PHP features (2026-12-30):** 1.36.4 against `8e32dbeee8`, side by side, same project, 4 minutes, one run: 388 and 412 MB, both 0.3% CPU at rest. No include path was set, so WordPress's functions aren't in it. An earlier run gave 182 MB for 1.36.4; the reason isn't known, so don't publish idle numbers yet.

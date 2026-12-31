@@ -622,11 +622,7 @@ fn spelling_page() -> SettingsPage {
         title: "Spelling",
         items: Box::new([
             SettingsPageItem::SectionHeader("Spelling"),
-            item!(
-                "Check Spelling",
-                "Underline misspelled words in code.",
-                enabled
-            ),
+            item!("Check Spelling", "Underline misspelled words.", enabled),
             item!(
                 "Names You Declare",
                 "Check variables, functions and classes where they are declared, not where they are used.",
@@ -634,6 +630,16 @@ fn spelling_page() -> SettingsPage {
             ),
             item!("Text in Strings", "Check the text in strings.", strings),
             item!("Comments", "Check comments.", comments),
+            item!(
+                "Markdown",
+                "Check the text of Markdown files, not the code in them.",
+                markdown
+            ),
+            item!(
+                "Commit Messages",
+                "Check commit messages. Right-click a word for corrections.",
+                commit_messages
+            ),
             item!(
                 "Know PHP, WordPress and Web Words",
                 "Accept words such as wpdb, ABSPATH and shortcode.",

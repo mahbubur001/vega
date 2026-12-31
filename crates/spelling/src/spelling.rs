@@ -3,7 +3,9 @@
 //! diagnostics, so they never count as problems), and the code action menu
 //! offers corrections and "Save to dictionary".
 
+mod commit_message;
 mod dictionary;
+mod prose;
 mod scan;
 mod store;
 mod words;
@@ -13,10 +15,10 @@ use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Dur
 use anyhow::Result;
 use editor::{CodeActionPreview, CodeActionProvider, Editor, EditorEvent, HighlightKey};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, HighlightStyle, SharedString, Task,
-    TaskExt as _, UnderlineStyle, WeakEntity, Window, actions, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, HighlightStyle, SharedString,
+    Task, TaskExt as _, UnderlineStyle, WeakEntity, Window, actions, px,
 };
-use language::{Anchor, Buffer, OffsetRangeExt as _, ToOffset as _};
+use language::{Anchor, Buffer, BufferSnapshot, OffsetRangeExt as _, ToOffset as _};
 use lsp::LanguageServerId;
 use project::{CodeAction, LspAction, Project, ProjectTransaction};
 use settings::{RegisterSetting, Settings, SettingsStore, SpellingDictionary};
@@ -25,8 +27,11 @@ use ui::IconName;
 use util::ResultExt as _;
 use workspace::{OpenOptions, Toast, Workspace, notifications::NotificationId};
 
+pub use commit_message::{CommitMessageSpelling, add_fixes, check_commit_message};
+
 use crate::{
-    scan::{Place, Places},
+    dictionary::Speller,
+    scan::{Place, Places, Typo},
     store::{SpellingStore, personal_dictionary, project_dictionary},
 };
 
@@ -54,6 +59,8 @@ const NEW_PERSONAL_DICTIONARY: &str =
 struct SpellingSettings {
     enabled: bool,
     places: Places,
+    markdown: bool,
+    commit_messages: bool,
     technical_words: bool,
     save_words_to: SpellingDictionary,
 }
@@ -68,13 +75,21 @@ impl Settings for SpellingSettings {
                 strings: content.strings.unwrap_or(true),
                 names: content.names.unwrap_or(true),
             },
+            markdown: content.markdown.unwrap_or(true),
+            commit_messages: content.commit_messages.unwrap_or(true),
             technical_words: content.technical_words.unwrap_or(true),
             save_words_to: content.save_words_to.unwrap_or_default(),
         }
     }
 }
 
+/// Set once spelling can be checked, which other crates' tests don't do.
+struct IsReady;
+
+impl Global for IsReady {}
+
 pub fn init(cx: &mut App) {
+    cx.set_global(IsReady);
     cx.observe_new(|workspace: &mut Workspace, _, cx| {
         workspace.register_action(|workspace, _: &OpenProjectDictionary, window, cx| {
             let project = workspace.project().read(cx);
@@ -125,6 +140,7 @@ pub fn init(cx: &mut App) {
             typos: Rc::default(),
             running: Rc::default(),
             window: window.window_handle(),
+            message_of: None,
         };
         editor.add_code_action_provider(Rc::new(Fixes {
             editor: cx.weak_entity(),
@@ -214,9 +230,9 @@ pub fn typos(
     cx: &mut App,
 ) -> Task<Vec<(usize, String)>> {
     let settings = *SpellingSettings::get_global(cx);
-    if !settings.enabled || !is_checked(buffer, cx) {
+    let Some(kind) = text_kind(buffer, &settings, cx) else {
         return Task::ready(Vec::new());
-    }
+    };
     let root = project_folder(Some(project), buffer, cx);
     let snapshot = buffer.read(cx).snapshot();
     cx.spawn(async move |cx| {
@@ -236,7 +252,7 @@ pub fn typos(
             waited += step;
         };
         cx.background_spawn(async move {
-            scan::typos(&snapshot, &speller, settings.places)
+            find_typos(&snapshot, &speller, kind, settings.places)
                 .into_iter()
                 .map(|typo| {
                     let word = snapshot.text_for_range(typo.range.clone()).collect();
@@ -254,12 +270,15 @@ struct Checker {
     window: AnyWindowHandle,
     typos: Rc<RefCell<Vec<FoundTypo>>>,
     running: Rc<RefCell<Option<Task<()>>>>,
+    /// For a commit message, which is in no file: the project it is about.
+    message_of: Option<WeakEntity<Project>>,
 }
 
 impl Checker {
     fn check(&self, delay: Duration, cx: &mut Context<Editor>) {
         let typos = self.typos.clone();
         let window = self.window;
+        let message_of = self.message_of.clone();
         *self.running.borrow_mut() = Some(cx.spawn(async move |editor, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
@@ -267,21 +286,30 @@ impl Checker {
             let Ok(input) = editor.update(cx, |editor, cx| {
                 let settings = *SpellingSettings::get_global(cx);
                 let buffer = editor.buffer().read(cx).as_singleton()?;
-                if !settings.enabled || !is_checked(&buffer, cx) {
-                    return None;
-                }
-                let root = project_folder(editor.project(), &buffer, cx);
+                let (kind, root) = match &message_of {
+                    Some(project) => (
+                        (settings.enabled && settings.commit_messages)
+                            .then_some(TextKind::CommitMessage)?,
+                        project
+                            .upgrade()
+                            .and_then(|project| commit_message::project_root(&project, cx)),
+                    ),
+                    None => (
+                        text_kind(&buffer, &settings, cx)?,
+                        project_folder(editor.project(), &buffer, cx),
+                    ),
+                };
                 let speller = SpellingStore::global(cx).update(cx, |store, cx| {
                     store.speller(root.as_deref(), settings.technical_words, cx)
                 })?;
-                Some((buffer.read(cx).snapshot(), speller, settings.places))
+                Some((buffer.read(cx).snapshot(), speller, kind, settings.places))
             }) else {
                 return;
             };
             let found = match input {
-                Some((snapshot, speller, places)) => {
+                Some((snapshot, speller, kind, places)) => {
                     cx.background_spawn(async move {
-                        scan::typos(&snapshot, &speller, places)
+                        find_typos(&snapshot, &speller, kind, places)
                             .into_iter()
                             .map(|typo| FoundTypo {
                                 word: snapshot.text_for_range(typo.range.clone()).collect(),
@@ -334,21 +362,43 @@ fn show(editor: &mut Editor, found: &[FoundTypo], cx: &mut Context<Editor>) {
     editor.highlight_text(HighlightKey::VegaTypo, ranges, style, cx);
 }
 
-fn is_checked(buffer: &Entity<Buffer>, cx: &App) -> bool {
-    let buffer = buffer.read(cx);
-    let Some(language) = buffer.language() else {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextKind {
+    Code,
+    Markdown,
+    CommitMessage,
+}
+
+fn find_typos(
+    snapshot: &BufferSnapshot,
+    speller: &Speller,
+    kind: TextKind,
+    places: Places,
+) -> Vec<Typo> {
+    let words = match kind {
+        TextKind::Code => return scan::typos(snapshot, speller, places),
+        TextKind::Markdown => prose::markdown_words(snapshot),
+        TextKind::CommitMessage => prose::commit_message_words(&snapshot.text()),
     };
-    // Data files hold keys and codes. Markdown needs rules of its own.
-    if buffer.len() > MAX_LEN
-        || matches!(
-            language.name().as_ref(),
-            "JSON" | "JSONC" | "Markdown" | "Plain Text" | "Diff" | "CSV"
-        )
-    {
-        return false;
+    scan::prose_typos(snapshot, speller, words)
+}
+
+/// What a file is, if it is to be checked.
+fn text_kind(buffer: &Entity<Buffer>, settings: &SpellingSettings, cx: &App) -> Option<TextKind> {
+    let buffer = buffer.read(cx);
+    if !settings.enabled || buffer.len() > MAX_LEN {
+        return None;
     }
-    buffer.file().is_none_or(|file| {
+    let kind = match buffer.language()?.name().as_ref() {
+        // Data files hold keys and codes.
+        "JSON" | "JSONC" | "Plain Text" | "Diff" | "CSV" => return None,
+        "Markdown" => settings.markdown.then_some(TextKind::Markdown)?,
+        "Git Commit" => settings
+            .commit_messages
+            .then_some(TextKind::CommitMessage)?,
+        _ => TextKind::Code,
+    };
+    let is_own = buffer.file().is_none_or(|file| {
         let name = file.file_name(cx);
         !name.contains(".min.")
             // WordPress translations.
@@ -357,7 +407,8 @@ fn is_checked(buffer: &Entity<Buffer>, cx: &App) -> bool {
                 .path()
                 .components()
                 .any(|folder| matches!(folder, "vendor" | "node_modules"))
-    })
+    });
+    is_own.then_some(kind)
 }
 
 /// The folder whose `.vega/dictionary.txt` belongs to the file.
