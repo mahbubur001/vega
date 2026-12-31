@@ -4,9 +4,9 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 ## Current state (2026-12-31)
 
-- **Published:** VEGA Preview 1.36.5 (2026-12-30), https://github.com/mahbubur001/vega/releases/tag/v1.36.5-pre (tag on `613635d321`). Mac only, so no projects on Linux servers over SSH. It's the only release: older ones are deleted after each new Preview (their tags stay). What each version brought: `vega/release-notes/`.
-- **Code:** everything is pushed to `vega`; no feature is half-built. Since 1.36.5: fixes from the Inspect Project list, spelling in Markdown and commit messages, "add argument name"; the rest is docs, CI, checks and the GitHub issue forms.
-- **Not clicked yet:** much of 1.36.5 (PHP phases 3B, 3C, 4 and 5 of `PHP_FIXES_SPELLING_PLAN.md`, templates, spelling); see the list below.
+- **Published:** VEGA Preview 1.36.6 (2026-12-31), https://github.com/mahbubur001/vega/releases/tag/v1.36.6-pre (tag on `6f922992bc`). Mac only, so no projects on Linux servers over SSH. It's the only release: older ones are deleted after each new Preview (their tags stay). What each version brought: `vega/release-notes/`.
+- **Code:** everything is pushed to `vega`; no feature is half-built. Nothing but docs since 1.36.6.
+- **Not clicked yet:** the new features of 1.36.6 and much of 1.36.5 (PHP phases 3B, 3C, 4 and 5 of `PHP_FIXES_SPELLING_PLAN.md`, templates, spelling); see the list below.
 - **Upstream** is merged up to `a83ce67129` (2026-12-29); nothing newer on 2026-12-31. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Disk (2026-12-31):** 80 GB free after `script/vega-clean-deps`. Run it before big builds.
 - **Don't push changes to `.github/workflows/` while a release builds.** Creating the 1.36.1 draft failed with a 403: its commit had another workflow file than the default branch, which needs the `workflow` permission.
@@ -39,7 +39,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 
 Everything here is built, and most of it has tests, but nobody has clicked it. Tick it off or delete it once checked. Use a throw-away repository for Git.
 
-**Can be tried in 1.36.5:**
+**Can be tried in 1.36.6:**
 - [ ] Zoomed terminal: open and close the project panel, drag its edge, click a file and close it (`vega/mockups/zoomed-terminal.html`).
 - [ ] New Scratch File › PHP: `<?php` on line 1, cursor on line 2. The Run bar above it: Run, and the PHP version menu.
 - [ ] PHP suggestions: type `for` or `ret`; parameters and return types on the right. Functions of WordPress and the project.
@@ -52,10 +52,10 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Alt+Enter on a property name (getter, setter, constructor parameter) and on a condition (`isset`, `!empty`).
 - [ ] Alt+Enter on `if`, `elseif`, `switch`, `?`, `[`, `fn`, `function`, `public` and a function name in PHP.
 - [ ] Inspect Project (Tools menu): the list, a click on a problem, Stop and Run Again; with Intelephense switched on too.
-- [ ] After 1.36.5: **Fix…** on a row of that list (or ⌥⏎) opens the file with the fixes; the row goes when the problem does.
-- [ ] After 1.36.5: a typo in a commit message (underline, corrections with a right-click) and in a `.md` file (Alt+Enter); Settings › Spelling › Markdown and Commit Messages.
-- [ ] After 1.36.5: Settings › AI › Claude Code › "Connect From The Terminal", off and on.
-- [ ] After 1.36.5: Alt+Enter on an argument, "Add argument name" (project for PHP 8 or newer).
+- [ ] New in 1.36.6: **Fix…** on a row of that list (or ⌥⏎) opens the file with the fixes; the row goes when the problem does.
+- [ ] New in 1.36.6: a typo in a commit message (underline, corrections with a right-click) and in a `.md` file (Alt+Enter); Settings › Spelling › Markdown and Commit Messages.
+- [ ] New in 1.36.6: Settings › AI › Claude Code › "Connect From The Terminal", off and on.
+- [ ] New in 1.36.6: Alt+Enter on an argument, "Add argument name" (project for PHP 8 or newer).
 - [ ] Unused variables and dead code underlined while typing.
 - [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them (PHPStan needs a newer PHP than 8.5.7, which crashes: `brew upgrade php`).
 - [ ] Hover box: on a typo, on an argument such as `'ABSPATH'`, on a function, on an error; ⌥⇧Enter and "More actions…"; the php.net and Source links.

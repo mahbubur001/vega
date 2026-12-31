@@ -6,7 +6,7 @@ _Rewritten 2026-12-31. The plan of 2026-11-19 is mostly done (public repository,
 
 | # | Task | Size | Who |
 |---|---|---|---|
-| 1 | **Click through 1.36.5** (list in `HANDOFF.md`): first the refactorings, which change many files, then suggestions, templates, spelling and Inspect Project. Fix what turns up, then 1.36.6 | M | owner, then agent |
+| 1 | **Click through 1.36.6** (list in `HANDOFF.md`): first the refactorings, which change many files, then suggestions, templates, spelling and Inspect Project. Fix what turns up, then 1.36.7 | M | owner, then agent |
 | 2 | **Upstream merge**, about 2027-01-05 (P14); nothing new on 2026-12-31 | S–M | agent |
 | 3 | **Leftovers of the PHP and spelling plan:** PHPStan on a whole project once PHP is newer than 8.5.7 (the rest is done) | S | agent |
 | 4 | **SSH projects in releases:** tick `linux_server` for a release again, so projects on Linux servers work | S | owner decides |
