@@ -113,9 +113,11 @@ jobs:
       # Runs changed PHP code before and after, and compares the results. The
       # same packages as above, so that cargo doesn't build them again.
       - name: PHP results
+        env:
+          XDEBUG_MODE: "off"
         run: |
           php --version
-          cargo test $VEGA_CRATES $CHANGED_CRATES in_php -- --ignored
+          cargo test --no-fail-fast $VEGA_CRATES $CHANGED_CRATES in_php -- --ignored
       - name: Disk usage
         if: always()
         run: df -h /

@@ -594,6 +594,8 @@ mod tests {
         std::fs::write(&file, script).unwrap();
         let output = std::process::Command::new("php")
             .arg(&file)
+            // Xdebug's `var_dump` prints line numbers, which the changes move.
+            .env("XDEBUG_MODE", "off")
             .output()
             .unwrap();
         std::fs::remove_file(&file).unwrap();
