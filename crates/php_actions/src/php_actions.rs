@@ -74,20 +74,27 @@ impl CodeActionProvider for PhpActions {
                 return Ok(Vec::new());
             }
             let text = snapshot.text();
-            let rewrites = snapshot
+            let Some(layer) = snapshot
                 .syntax_layers()
                 .find(|layer| layer.language.name().as_ref() == "PHP")
-                .map(|layer| actions::rewrites(layer.node(), &text, start))
-                .unwrap_or_default();
-            Ok(rewrites
+            else {
+                return Ok(Vec::new());
+            };
+            let fixes = checks::fixes(layer.node(), &text, start)
                 .into_iter()
-                .map(|rewrite| CodeAction {
+                .map(|fix| (fix, lsp::CodeActionKind::QUICKFIX));
+            let rewrites = actions::rewrites(layer.node(), &text, start)
+                .into_iter()
+                .map(|rewrite| (rewrite, lsp::CodeActionKind::REFACTOR_REWRITE));
+            Ok(fixes
+                .chain(rewrites)
+                .map(|(rewrite, kind)| CodeAction {
                     server_id: PHP_ACTIONS,
                     range: snapshot.anchor_after(rewrite.range.start)
                         ..snapshot.anchor_before(rewrite.range.end),
                     lsp_action: LspAction::Action(Box::new(lsp::CodeAction {
                         title: rewrite.title,
-                        kind: Some(lsp::CodeActionKind::REFACTOR_REWRITE),
+                        kind: Some(kind),
                         data: Some(serde_json::json!({
                             "old": text[rewrite.range],
                             "new": rewrite.new,

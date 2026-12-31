@@ -6,6 +6,8 @@ use std::ops::Range;
 use collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
+use crate::actions::Rewrite;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     UnusedVariable,
@@ -71,6 +73,183 @@ pub fn problems(root: Node, text: &str) -> Vec<Problem> {
     }
     found.sort_by_key(|problem| (problem.range.start, problem.range.end));
     found
+}
+
+/// Repairs for the problem at `offset`. Only where one is right without
+/// knowing what was meant, so not for a key or a case that is there twice.
+pub fn fixes(root: Node, text: &str, offset: usize) -> Vec<Rewrite> {
+    problems(root, text)
+        .into_iter()
+        .filter(|problem| problem.range.start <= offset && offset <= problem.range.end)
+        .flat_map(|problem| {
+            let node = root.descendant_for_byte_range(problem.range.start, problem.range.end);
+            let Some(node) = node else {
+                return Vec::new();
+            };
+            match problem.kind {
+                Kind::UnusedVariable => fix_unused_variable(node, text).into_iter().collect(),
+                Kind::Unreachable => fix_unreachable(node, text).into_iter().collect(),
+                Kind::AssignmentInCondition => fix_assignment(node),
+                Kind::EmptyBody => fix_empty_body(node, text).into_iter().collect(),
+                Kind::DuplicateKey | Kind::DuplicateCase | Kind::SameOperands => Vec::new(),
+            }
+        })
+        .collect()
+}
+
+fn fix_unused_variable(variable: Node, text: &str) -> Option<Rewrite> {
+    let assignment = up_to(variable, "assignment_expression")?;
+    let name = &text[assignment.child_by_field_name("left")?.byte_range()];
+    let value = assignment.child_by_field_name("right")?;
+    let statement = assignment.parent()?;
+    if statement.kind() != "expression_statement" || statement.has_error() {
+        return None;
+    }
+    if !does_nothing(value) {
+        return Some(Rewrite {
+            title: format!("Remove '{name} =' and keep the rest"),
+            range: assignment.start_byte()..value.start_byte(),
+            new: String::new(),
+        });
+    }
+    // The only statement of an `if` without braces has to stay.
+    is_block(statement.parent()?).then(|| Rewrite {
+        title: format!("Remove unused variable '{name}'"),
+        range: whole_lines(statement.byte_range(), text),
+        new: String::new(),
+    })
+}
+
+fn fix_unreachable(node: Node, text: &str) -> Option<Rewrite> {
+    // A statement can start with a node that is just as long.
+    let mut first = node;
+    while !is_block(first.parent()?) {
+        first = first.parent()?;
+    }
+    let mut last = first;
+    let mut next = Some(first);
+    while let Some(statement) = next {
+        if !is_removable(statement) {
+            return None;
+        }
+        last = statement;
+        next = statement.next_named_sibling();
+    }
+    Some(Rewrite {
+        title: "Remove unreachable code".into(),
+        range: whole_lines(first.start_byte()..last.end_byte(), text),
+        new: String::new(),
+    })
+}
+
+fn fix_assignment(node: Node) -> Vec<Rewrite> {
+    let operator = up_to(node, "assignment_expression").and_then(|assignment| {
+        assignment
+            .children(&mut assignment.walk())
+            .find(|child| child.kind() == "=")
+    });
+    let Some(operator) = operator else {
+        return Vec::new();
+    };
+    ["===", "=="]
+        .map(|new| Rewrite {
+            title: format!("Compare with '{new}'"),
+            range: operator.byte_range(),
+            new: new.into(),
+        })
+        .into()
+}
+
+fn fix_empty_body(node: Node, text: &str) -> Option<Rewrite> {
+    let statement = up_to(node, "if_statement")?;
+    let body = statement.child_by_field_name("body")?;
+    let mut next = statement.next_named_sibling();
+    while let Some(comment) = next.filter(|next| next.kind() == "comment") {
+        next = comment.next_named_sibling();
+    }
+    // What follows becomes the body, so it has to be there. An `else` would
+    // lose its `if`.
+    let next = next?;
+    if body.end_byte() != statement.end_byte() || !is_removable(next) || next.has_error() {
+        return None;
+    }
+    let before = text[..body.start_byte()].trim_end().len();
+    Some(Rewrite {
+        title: "Remove ';'".into(),
+        range: before..body.end_byte(),
+        new: String::new(),
+    })
+}
+
+fn up_to<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
+    let mut node = node;
+    while node.kind() != kind {
+        node = node.parent()?;
+    }
+    Some(node)
+}
+
+fn is_block(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "program" | "compound_statement" | "case_statement" | "default_statement" | "colon_block"
+    )
+}
+
+/// Whether leaving out a value changes nothing: no call, nothing to load.
+fn does_nothing(value: Node) -> bool {
+    match value.kind() {
+        "integer" | "float" | "boolean" | "null" | "string" | "variable_name" => true,
+        "encapsed_string" => value
+            .named_children(&mut value.walk())
+            .all(|part| matches!(part.kind(), "string_content" | "escape_sequence")),
+        "array_creation_expression" | "array_element_initializer" => value
+            .named_children(&mut value.walk())
+            .all(|part| part.kind() == "comment" || does_nothing(part)),
+        _ => false,
+    }
+}
+
+/// Not a declaration, which counts wherever it is, nor a place to jump to, nor
+/// HTML. And a `yield` makes a generator of its function even if it never runs.
+fn is_removable(statement: Node) -> bool {
+    let mut nodes = vec![statement];
+    while let Some(node) = nodes.pop() {
+        if node.is_error()
+            || matches!(
+                node.kind(),
+                "function_definition"
+                    | "class_declaration"
+                    | "interface_declaration"
+                    | "trait_declaration"
+                    | "enum_declaration"
+                    | "const_declaration"
+                    | "named_label_statement"
+                    | "yield_expression"
+                    | "text_interpolation"
+                    | "text"
+                    | "php_tag"
+                    | "php_end_tag"
+            )
+        {
+            return false;
+        }
+        nodes.extend(node.children(&mut node.walk()));
+    }
+    true
+}
+
+/// `range` with its indentation and line break, if nothing else is there.
+fn whole_lines(range: Range<usize>, text: &str) -> Range<usize> {
+    let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let rest = &text[range.end..];
+    let line_end = rest.find('\n').map_or(rest.len(), |at| at + 1);
+    let is_blank = |text: &str| text.chars().all(char::is_whitespace);
+    if is_blank(&text[line..range.start]) && is_blank(&rest[..line_end]) {
+        line..range.end + line_end
+    } else {
+        range
+    }
 }
 
 fn is_function(node: Node) -> bool {
@@ -449,6 +628,81 @@ mod tests {
         assert_eq!(check("<?php $a = $b - $b;"), vec![]);
     }
 
+    /// The code after each fix at `at`.
+    fn fixed(code: &str, at: &str) -> Vec<String> {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
+            .unwrap();
+        let tree = parser.parse(code, None).unwrap();
+        fixes(tree.root_node(), code, code.find(at).unwrap())
+            .into_iter()
+            .map(|fix| {
+                let mut new = code.to_string();
+                new.replace_range(fix.range, &fix.new);
+                let tree = parser.parse(&new, None).unwrap();
+                assert!(!tree.root_node().has_error(), "{new}");
+                new
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fixes_problems() {
+        for (before, at, after) in [
+            (
+                "<?php\nfunction f() {\n\t$a = [1, 'x' => $b];\n\treturn 2;\n}\n",
+                "$a",
+                "<?php\nfunction f() {\n\treturn 2;\n}\n",
+            ),
+            (
+                "<?php\nfunction f() {\n\t$a = g();\n}\n",
+                "$a",
+                "<?php\nfunction f() {\n\tg();\n}\n",
+            ),
+            (
+                "<?php function f() { $a = 1; return 2; }",
+                "$a",
+                "<?php function f() {  return 2; }",
+            ),
+            (
+                "<?php\nfunction f() {\n\treturn 1;\n\t// why\n\tg();\n\th();\n}\n",
+                "g()",
+                "<?php\nfunction f() {\n\treturn 1;\n\t// why\n}\n",
+            ),
+            (
+                "<?php\nif ( $a );\n{\n\tg();\n}\n",
+                ";",
+                "<?php\nif ( $a )\n{\n\tg();\n}\n",
+            ),
+        ] {
+            assert_eq!(fixed(before, at), [after], "{before}");
+        }
+        assert_eq!(
+            fixed("<?php if ( $a = 'x' ) { g(); }", "$a"),
+            [
+                "<?php if ( $a === 'x' ) { g(); }",
+                "<?php if ( $a == 'x' ) { g(); }"
+            ]
+        );
+        // There is a problem, but no change that is surely right.
+        for (code, at) in [
+            ("<?php function f() { if ( g() ) $a = 1; }", "$a"),
+            ("<?php function f() { if ( $a = g() ) { h(); } }", "$a"),
+            ("<?php function f() { return 1; g(); yield 2; }", "g()"),
+            (
+                "<?php function f() { return 1; g(); function h() {} }",
+                "g()",
+            ),
+            ("<?php function f() { if ( $a ); }", ";"),
+            ("<?php if ( $a ); else { g(); }", ";"),
+            ("<?php $a = [ 'x' => 1, 'x' => 2 ];", "'x' => 2"),
+        ] {
+            assert_ne!(check(code), vec![], "{code}");
+            assert_eq!(fixed(code, at), Vec::<String>::new(), "{code}");
+        }
+    }
+
     /// `PHP_REPORT=~/dev/classified-listing cargo test -p php_actions checks::tests::report -- --ignored --nocapture`
     #[test]
     #[ignore = "a report on a real project"]
@@ -479,6 +733,14 @@ mod tests {
                     let found = problems(tree.root_node(), &code);
                     slowest = slowest.max(one.elapsed());
                     for problem in found {
+                        for fix in fixes(tree.root_node(), &code, problem.range.start) {
+                            let mut new = code.clone();
+                            new.replace_range(fix.range, &fix.new);
+                            let is_broken =
+                                parser.parse(&new, None).unwrap().root_node().has_error();
+                            assert!(!is_broken || tree.root_node().has_error(), "{new}");
+                            println!("\t{}", fix.title);
+                        }
                         let line = code[..problem.range.start].matches('\n').count() + 1;
                         let at = code[problem.range].lines().next().unwrap_or_default();
                         println!("{}\t{}:{line}\t{at}", problem.kind.code(), path.display());

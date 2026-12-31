@@ -6,7 +6,7 @@ use anyhow::Result;
 use gpui::{AppContext as _, AsyncApp, Entity, SharedString, WeakEntity};
 use language::{Buffer, BufferEvent, ParseStatus, Point, ToPoint as _};
 use lsp::{DiagnosticSeverity, LanguageServerId};
-use php_settings::{PhpConfig, linters::find_linters};
+use php_settings::{PhpConfig, config_for_project, linters::find_linters};
 use project::{Project, ProjectPath, vega_php_problems::INTELEPHENSE};
 use util::ResultExt as _;
 
@@ -32,12 +32,22 @@ pub(crate) enum Group {
     Typo,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// VEGA's checks and spelling, which take a moment.
+    Own,
+    Intelephense,
+    /// PHPStan and PHP_CodeSniffer, which run on the whole project.
+    Linter,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Item {
     pub path: ProjectPath,
     pub point: Point,
     pub message: SharedString,
     pub group: Group,
+    pub origin: Origin,
 }
 
 pub(crate) async fn inspect(
@@ -106,7 +116,7 @@ fn say(view: &WeakEntity<InspectionsView>, text: String, cx: &mut AsyncApp) -> R
     view.update(cx, |view, cx| view.set_progress(text, cx))
 }
 
-async fn check_file(
+pub(crate) async fn check_file(
     project: &Entity<Project>,
     buffer: &Entity<Buffer>,
     path: &ProjectPath,
@@ -138,6 +148,7 @@ async fn check_file(
                         point: problem.range.start.to_point(&snapshot),
                         message: problem.message.into(),
                         group: Group::Warning,
+                        origin: Origin::Own,
                     })
                     .collect()
             })
@@ -149,6 +160,7 @@ async fn check_file(
         point: offset.to_point(&snapshot),
         message: word.into(),
         group: Group::Typo,
+        origin: Origin::Own,
     }));
     found
 }
@@ -181,11 +193,54 @@ fn add_findings(
                     point: Point::new(finding.row, finding.column),
                     message: finding.message.into(),
                     group: finding.group,
+                    origin: Origin::Linter,
                 })
             })
             .collect()
     });
     view.update(cx, |view, cx| view.add(items, cx))
+}
+
+/// What Intelephense says about a file that is open.
+fn intelephense_items(buffer: &Buffer, path: &ProjectPath, server: LanguageServerId) -> Vec<Item> {
+    buffer
+        .buffer_diagnostics(Some(server))
+        .into_iter()
+        .filter(|entry| entry.diagnostic.is_primary)
+        .filter_map(|entry| {
+            let group = match entry.diagnostic.severity {
+                DiagnosticSeverity::ERROR => Group::Error,
+                DiagnosticSeverity::WARNING => Group::Warning,
+                // Unused code is only a hint for Intelephense.
+                _ if entry.diagnostic.is_unnecessary => Group::Warning,
+                _ => return None,
+            };
+            Some(Item {
+                path: path.clone(),
+                point: entry.range.start.to_point(buffer),
+                message: entry.diagnostic.message.as_str().to_string().into(),
+                group,
+                origin: Origin::Intelephense,
+            })
+        })
+        .collect()
+}
+
+/// A file again, after it was changed: all but what the linters say.
+pub(crate) async fn check_again(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    path: &ProjectPath,
+    cx: &mut AsyncApp,
+) -> Vec<Item> {
+    let config = cx.update(|cx| config_for_project(project, cx));
+    let mut found = check_file(project, buffer, path, &config, cx).await;
+    if config.intelephense
+        && let Some(server) = intelephense_id(project, cx)
+    {
+        found.extend(buffer.read_with(cx, |buffer, _| intelephense_items(buffer, path, server)));
+    }
+    found
 }
 
 fn intelephense_id(project: &Entity<Project>, cx: &AsyncApp) -> Option<LanguageServerId> {
@@ -272,28 +327,7 @@ async fn ask_intelephense(
         {
             executor.timer(POLL).await;
         }
-        let items = buffer.read_with(cx, |buffer, _| {
-            buffer
-                .buffer_diagnostics(Some(server))
-                .into_iter()
-                .filter(|entry| entry.diagnostic.is_primary)
-                .filter_map(|entry| {
-                    let group = match entry.diagnostic.severity {
-                        DiagnosticSeverity::ERROR => Group::Error,
-                        DiagnosticSeverity::WARNING => Group::Warning,
-                        // Unused code is only a hint for Intelephense.
-                        _ if entry.diagnostic.is_unnecessary => Group::Warning,
-                        _ => return None,
-                    };
-                    Some(Item {
-                        path: path.clone(),
-                        point: entry.range.start.to_point(buffer),
-                        message: entry.diagnostic.message.as_str().to_string().into(),
-                        group,
-                    })
-                })
-                .collect()
-        });
+        let items = buffer.read_with(cx, |buffer, _| intelephense_items(buffer, path, server));
         view.update(cx, |view, cx| view.add(items, cx))?;
     }
     drop(first_file);

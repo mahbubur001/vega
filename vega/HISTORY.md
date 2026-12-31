@@ -46,6 +46,13 @@ How each feature was built, what was checked, and why things are as they are, ne
 - **No offer when unsure:** a comment that would get lost, fall-through in a `switch`, `break` for an outer loop, `use ( &$x )`, `compact()`, multi-line strings that would have to move.
 - **Checks:** 4,664 changes run in real PHP before and after, with 121 pairs of values each (`cargo test -p php_actions statements_do_the_same -- --ignored`); up to 150 of each kind on `classified-listing` still parse (`PHP_REPORT=~/dev/classified-listing cargo test -p php_actions real_code -- --ignored --nocapture`).
 
+**Fixes from the Inspect Project list (2026-12-31):**
+
+- **Fix…** on a row (hover) or ⌥⏎ (`inspections::FixProblem`) opens the file and shows the code action menu at the problem, after the editor knows of it (`show_fixes` in `crates/vega_inspections/src/view.rs`). Not on Code style rows: nothing in VEGA repairs those.
+- A file opened from the list is checked again half a second after each change (`check_again`), so its rows stay right. PHPStan and PHP_CodeSniffer rows wait for Run Again.
+- **Fixes for VEGA's own problems** (`fixes` in `crates/php_actions/src/checks.rs`), also in the normal ⌥⏎ menu: remove an unused variable (a call on the right side stays), remove unreachable code, compare instead of assign in an `if`, remove a stray `;`. Duplicate keys and cases and equal operands have none, because the right change depends on what was meant.
+- **Checks:** a test from the list to the applied fix and back with undo; on `classified-listing` every offered fix leaves code that parses (the `report` test).
+
 **VEGA's own PHP checks and Inspect Project (2026-12-30, phase 4, parts 3 and 4):**
 - **Checks:** `crates/php_actions/src/checks.rs`, syntax tree only: unused variable, unreachable code, fixed value assigned in an `if`, duplicate array key, duplicate `case`, same operands, `if ( … );`. On by default (Settings › PHP › Inspections). On `classified-listing`: 595 files, 48 found, slowest file 22 ms. Noise report: `PHP_REPORT=~/dev/classified-listing cargo test -p php_actions checks::tests::report -- --ignored --nocapture`.
 - **While typing:** `crates/vega_inspections/src/live.rs` reports them through the `LspStore` with a server id of its own, so underlines and problem counts work as for a language server.

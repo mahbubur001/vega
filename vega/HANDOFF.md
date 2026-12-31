@@ -5,7 +5,7 @@ Where work stopped, what is open, and how to set up a computer. Keep it at about
 ## Current state (2026-12-31)
 
 - **Published:** VEGA Preview 1.36.5 (2026-12-30), https://github.com/mahbubur001/vega/releases/tag/v1.36.5-pre (tag on `613635d321`). Mac only, so no projects on Linux servers over SSH. It's the only release: older ones are deleted after each new Preview (their tags stay). What each version brought: `vega/release-notes/`.
-- **Code:** everything is pushed to `vega`; no feature is half-built. Since 1.36.5 only docs, CI, checks and the GitHub issue forms have changed.
+- **Code:** everything is pushed to `vega`; no feature is half-built. Since 1.36.5: fixes from the Inspect Project list; the rest is docs, CI, checks and the GitHub issue forms.
 - **Not clicked yet:** much of 1.36.5 (PHP phases 3B, 3C, 4 and 5 of `PHP_FIXES_SPELLING_PLAN.md`, templates, spelling); see the list below.
 - **Upstream** is merged up to `a83ce67129` (2026-12-29); nothing newer on 2026-12-31. Look again about once a week (checklist: P14 in `ROADMAP.md`).
 - **Disk (2026-12-31):** 80 GB free after `script/vega-clean-deps`. Run it before big builds.
@@ -50,6 +50,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Alt+Enter on a property name (getter, setter, constructor parameter) and on a condition (`isset`, `!empty`).
 - [ ] Alt+Enter on `if`, `elseif`, `switch`, `?`, `[`, `fn`, `function`, `public` and a function name in PHP.
 - [ ] Inspect Project (Tools menu): the list, a click on a problem, Stop and Run Again; with Intelephense switched on too.
+- [ ] After 1.36.5: **Fix…** on a row of that list (or ⌥⏎) opens the file with the fixes; the row goes when the problem does.
 - [ ] Unused variables and dead code underlined while typing.
 - [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them.
 - [ ] Hover box: on a typo, on an argument such as `'ABSPATH'`, on a function, on an error; ⌥⇧Enter and "More actions…"; the php.net and Source links.
@@ -88,7 +89,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - PhpStorm comparison not finished for some Deployment screens: see `PHPSTORM_AUDIT.md`.
 - "Zed" wording: only in hidden cloud and collaboration UI, where it means Zed's own services, in setting values ("Zed (Default)", base keymap "Zed"), and in the docs folder. A settings-window entry for `claude_code.ide_integration`.
 - Known failing test, not from VEGA's work (noted 2026-11): `extensions_ui` `test_suggestion_returns_after_failed_install`.
-- From the PHP and spelling plan: fixing from the Inspect Project list, "add an argument name", spelling in Markdown and commit messages, extra dictionaries.
+- From the PHP and spelling plan: "add an argument name", spelling in Markdown and commit messages, extra dictionaries.
 - Phases and the rest: `ROADMAP.md`, `NEXT_PLAN.md`.
 
 ## Making a release

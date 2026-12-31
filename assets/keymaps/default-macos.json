@@ -1858,6 +1858,12 @@
     },
   },
   {
+    "context": "InspectionsView",
+    "bindings": {
+      "alt-enter": "inspections::FixProblem",
+    },
+  },
+  {
     "context": "MarkdownInsertImage > Editor",
     "bindings": {
       "tab": "menu::SelectNext",

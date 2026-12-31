@@ -1,22 +1,38 @@
 //! The Inspect Project tab: problems in groups, each a click away.
 
-use collections::HashSet;
-use editor::Editor;
+use std::time::Duration;
+
+use collections::{HashMap, HashSet};
+use editor::{Editor, actions::ToggleCodeActions};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, ScrollStrategy,
-    SharedString, Task, UniformListScrollHandle, WeakEntity, Window, uniform_list,
+    App, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, WeakEntity, Window,
+    uniform_list,
 };
+use language::{Buffer, BufferEvent, ToPoint as _};
 use php_settings::{config_for_project, project_root};
-use project::Project;
-use ui::{ListItem, ListItemSpacing, prelude::*};
+use project::{Project, ProjectPath};
+use ui::{ListItem, ListItemSpacing, Tooltip, prelude::*};
 use workspace::{Item as WorkspaceItem, Workspace};
 
 use crate::{
-    InspectProject,
-    inspect::{Group, Item, inspect},
+    FixProblem, InspectProject,
+    inspect::{Group, Item, Origin, check_again, inspect},
 };
 
 const GROUPS: [Group; 4] = [Group::Error, Group::Warning, Group::Style, Group::Typo];
+
+/// After the last change of a file, before it is checked again.
+const CHECK_AGAIN_DELAY: Duration = Duration::from_millis(500);
+/// How long a language server may take to look at a file that was opened.
+const PROBLEM_TIMEOUT: Duration = Duration::from_secs(3);
+const POLL: Duration = Duration::from_millis(50);
+
+/// A file that was opened from the list.
+struct WatchedFile {
+    _changes: Subscription,
+    check: Task<()>,
+}
 
 #[derive(Clone, Copy)]
 enum Row {
@@ -29,7 +45,7 @@ pub struct InspectionsView {
     workspace: WeakEntity<Workspace>,
     focus_handle: FocusHandle,
     pub(crate) items: Vec<Item>,
-    seen: HashSet<(project::ProjectPath, u32, SharedString)>,
+    seen: HashSet<(ProjectPath, u32, SharedString)>,
     pub(crate) failures: Vec<SharedString>,
     collapsed: HashSet<Group>,
     rows: Vec<Row>,
@@ -38,6 +54,7 @@ pub struct InspectionsView {
     pub(crate) progress: Option<SharedString>,
     scroll_handle: UniformListScrollHandle,
     task: Task<()>,
+    watched: HashMap<ProjectPath, WatchedFile>,
 }
 
 pub(crate) fn init(cx: &mut App) {
@@ -61,6 +78,47 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
 }
 
+fn key(item: &Item) -> (ProjectPath, u32, SharedString) {
+    (item.path.clone(), item.point.row, item.message.clone())
+}
+
+/// Shows what can be done where the cursor is, once the editor knows of the
+/// problem there: it was opened just now, and checks its file itself.
+async fn show_fixes(
+    editor: &Entity<Editor>,
+    project: Entity<Project>,
+    item: &Item,
+    cx: &mut AsyncWindowContext,
+) -> anyhow::Result<()> {
+    let buffer = editor.read_with(cx, |editor, cx| editor.buffer().read(cx).as_singleton());
+    let Some(buffer) = buffer else {
+        return Ok(());
+    };
+    if item.group == Group::Typo {
+        // Loads the dictionaries, which the editor waits for too.
+        cx.update(|_, cx| spelling::typos(&project, &buffer, cx))?
+            .await;
+        cx.background_executor().timer(POLL * 4).await;
+    } else {
+        let mut waited = Duration::ZERO;
+        while waited < PROBLEM_TIMEOUT
+            && buffer.read_with(cx, |buffer, _| {
+                !buffer
+                    .buffer_diagnostics(None)
+                    .iter()
+                    .any(|entry| entry.range.start.to_point(buffer).row == item.point.row)
+            })
+        {
+            cx.background_executor().timer(POLL).await;
+            waited += POLL;
+        }
+    }
+    editor.update_in(cx, |editor, window, cx| {
+        editor.refresh_code_actions_for_selection(window, cx);
+        editor.toggle_code_actions(&ToggleCodeActions::default(), window, cx);
+    })
+}
+
 impl InspectionsView {
     fn new(
         project: Entity<Project>,
@@ -81,6 +139,7 @@ impl InspectionsView {
             progress: None,
             scroll_handle: UniformListScrollHandle::new(),
             task: Task::ready(()),
+            watched: HashMap::default(),
         }
     }
 
@@ -89,6 +148,7 @@ impl InspectionsView {
         self.seen.clear();
         self.failures.clear();
         self.selected = None;
+        self.watched.clear();
         self.rebuild_rows();
         let root = project_root(&self.project, cx).filter(|_| self.project.read(cx).is_local());
         let Some(root) = root else {
@@ -135,8 +195,7 @@ impl InspectionsView {
     pub(crate) fn add(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
         let count = self.items.len();
         for item in items {
-            let key = (item.path.clone(), item.point.row, item.message.clone());
-            if self.seen.insert(key) {
+            if self.seen.insert(key(&item)) {
                 self.items.push(item);
             }
         }
@@ -144,6 +203,65 @@ impl InspectionsView {
             self.rebuild_rows();
             cx.notify();
         }
+    }
+
+    /// Keeps the list right while a file it led to is being changed.
+    fn watch(&mut self, path: ProjectPath, buffer: &Entity<Buffer>, cx: &mut Context<Self>) {
+        let changes = cx.subscribe(buffer, {
+            let path = path.clone();
+            move |this, buffer, event, cx| {
+                if !matches!(
+                    event,
+                    BufferEvent::Reparsed | BufferEvent::DiagnosticsUpdated
+                ) {
+                    return;
+                }
+                let project = this.project.clone();
+                let file = path.clone();
+                let check = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(CHECK_AGAIN_DELAY).await;
+                    let found = check_again(&project, &buffer, &file, cx).await;
+                    this.update(cx, |this, cx| this.replace(&file, found, cx))
+                        .ok();
+                });
+                if let Some(watched) = this.watched.get_mut(&path) {
+                    watched.check = check;
+                }
+            }
+        });
+        self.watched.insert(
+            path,
+            WatchedFile {
+                _changes: changes,
+                check: Task::ready(()),
+            },
+        );
+    }
+
+    fn replace(&mut self, path: &ProjectPath, found: Vec<Item>, cx: &mut Context<Self>) {
+        let is_old = |item: &Item| item.path == *path && item.origin != Origin::Linter;
+        if self
+            .items
+            .iter()
+            .filter(|item| is_old(item))
+            .eq(found.iter())
+        {
+            return;
+        }
+        let selected = self.selected.take();
+        self.items.retain(|item| !is_old(item));
+        self.seen = self.items.iter().map(key).collect();
+        for item in found {
+            if self.seen.insert(key(&item)) {
+                self.items.push(item);
+            }
+        }
+        self.rebuild_rows();
+        // The problem is gone, so the next one is in its place.
+        self.selected = selected
+            .filter(|_| !self.rows.is_empty())
+            .map(|ix| ix.min(self.rows.len() - 1));
+        cx.notify();
     }
 
     fn rebuild_rows(&mut self) {
@@ -178,7 +296,7 @@ impl InspectionsView {
         }
     }
 
-    fn open_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_row(&mut self, ix: usize, fix: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = Some(ix);
         match self.rows.get(ix).copied() {
             Some(Row::Group(group, _)) => {
@@ -188,19 +306,26 @@ impl InspectionsView {
                 self.rebuild_rows();
             }
             Some(Row::Item(item)) => {
-                let item = &self.items[item];
-                let (path, point) = (item.path.clone(), item.point);
+                let item = self.items[item].clone();
+                let project = self.project.clone();
                 let Some(workspace) = self.workspace.upgrade() else {
                     return;
                 };
                 let open = workspace.update(cx, |workspace, cx| {
-                    workspace.open_path(path, None, true, window, cx)
+                    workspace.open_path(item.path.clone(), None, true, window, cx)
                 });
-                cx.spawn_in(window, async move |_, cx| {
+                cx.spawn_in(window, async move |this, cx| {
                     if let Some(editor) = open.await?.downcast::<Editor>() {
-                        editor.update_in(cx, |editor, window, cx| {
-                            editor.go_to_singleton_buffer_point(point, window, cx);
+                        let buffer = editor.update_in(cx, |editor, window, cx| {
+                            editor.go_to_singleton_buffer_point(item.point, window, cx);
+                            editor.buffer().read(cx).as_singleton()
                         })?;
+                        if let Some(buffer) = buffer {
+                            this.update(cx, |this, cx| this.watch(item.path.clone(), &buffer, cx))?;
+                        }
+                        if fix {
+                            show_fixes(&editor, project, &item, cx).await?;
+                        }
                     }
                     anyhow::Ok(())
                 })
@@ -280,9 +405,22 @@ impl InspectionsView {
                                     .truncate(),
                             ),
                     )
+                    // Nothing in VEGA repairs what PHP_CodeSniffer finds.
+                    .when(item.group != Group::Style, |row| {
+                        row.end_slot(
+                            Button::new(("fix-problem", ix), "Fix…")
+                                .label_size(LabelSize::Small)
+                                .tooltip(Tooltip::for_action_title("Show Fixes", &FixProblem))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_row(ix, true, window, cx)
+                                })),
+                        )
+                        .show_end_slot_on_hover()
+                    })
             }
         }
-        .on_click(cx.listener(move |this, _, window, cx| this.open_row(ix, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_row(ix, false, window, cx)))
         .into_any_element()
     }
 
@@ -340,7 +478,12 @@ impl Render for InspectionsView {
             }))
             .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| {
                 if let Some(ix) = this.selected {
-                    this.open_row(ix, window, cx)
+                    this.open_row(ix, false, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FixProblem, window, cx| {
+                if let Some(ix) = this.selected {
+                    this.open_row(ix, true, window, cx)
                 }
             }))
             .child(

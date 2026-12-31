@@ -12,7 +12,9 @@ actions!(
     inspections,
     [
         /// Checks all PHP files of the project and lists the problems.
-        InspectProject
+        InspectProject,
+        /// Opens the chosen problem of Inspect Project with its fixes.
+        FixProblem
     ]
 );
 
