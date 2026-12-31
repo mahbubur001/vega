@@ -36,7 +36,7 @@ body:
       description: |
         Open the command palette in VEGA, then type “vega: copy system specs into clipboard”.
       placeholder: |
-        VEGA: v1.36.5 (VEGA Preview)
+        VEGA: v1.36.6 (VEGA Preview)
         OS: macOS 15.1
         Memory: 36 GiB
         Architecture: aarch64

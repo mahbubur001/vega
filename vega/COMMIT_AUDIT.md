@@ -56,7 +56,7 @@ changelists off.
 | Generate a message with AI | Yes, own key | ☑ |
 | Message checks: title length | Setting `commit_title_max_length` | ☑ |
 | Message checks: blank line after the title, body length | Warnings above the message; length: setting `commit_body_max_length`, off by default | ☑ batch 2 |
-| Message checks: spelling | VEGA checks spelling in code since 1.36.5, not yet in commit messages | ☐ |
+| Message checks: spelling | Typos are underlined, corrections in the right-click menu (since 1.36.6) | ☑ |
 
 ## Commit options (⚙)
 
