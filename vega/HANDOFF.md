@@ -52,7 +52,7 @@ Everything here is built, and most of it has tests, but nobody has clicked it. T
 - [ ] Inspect Project (Tools menu): the list, a click on a problem, Stop and Run Again; with Intelephense switched on too.
 - [ ] After 1.36.5: **Fix…** on a row of that list (or ⌥⏎) opens the file with the fixes; the row goes when the problem does.
 - [ ] Unused variables and dead code underlined while typing.
-- [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them.
+- [ ] Settings › PHP › Inspections: the look, Intelephense on and off (no double messages), PHPStan and PHP_CodeSniffer in a project that has them (PHPStan needs a newer PHP than 8.5.7, which crashes: `brew upgrade php`).
 - [ ] Hover box: on a typo, on an argument such as `'ABSPATH'`, on a function, on an error; ⌥⇧Enter and "More actions…"; the php.net and Source links.
 - [ ] PHP actions in the Alt+Enter menu: cursor on `||` or in a string.
 - [ ] PHP: names in calls (`constant_name:`), and their switch in Settings › PHP.

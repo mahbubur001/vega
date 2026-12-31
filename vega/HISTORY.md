@@ -46,6 +46,13 @@ How each feature was built, what was checked, and why things are as they are, ne
 - **No offer when unsure:** a comment that would get lost, fall-through in a `switch`, `break` for an outer loop, `use ( &$x )`, `compact()`, multi-line strings that would have to move.
 - **Checks:** 4,664 changes run in real PHP before and after, with 121 pairs of values each (`cargo test -p php_actions statements_do_the_same -- --ignored`); up to 150 of each kind on `classified-listing` still parse (`PHP_REPORT=~/dev/classified-listing cargo test -p php_actions real_code -- --ignored --nocapture`).
 
+**The real PHPStan and PHP_CodeSniffer in Inspect Project (2026-12-31):** tried PHPStan 2.4.1 and PHP_CodeSniffer 3.13.6 (WordPress standards) and 4.0.4 on a copy of `classified-listing`.
+
+- PHP_CodeSniffer 3 needs more than PHP's 128 MB there, so both get 2 GB. It finds 209,971 problems in 17 s; the report (43 MB) is read in the background.
+- Failures now say why (PHPStan prints a "Note: " first), and PHPStan's problems without a file are shown above the list.
+- **PHP 8.5.7 from Homebrew crashes in about a third of PHPStan's starts** (segmentation fault, also in a terminal; not in Composer or PHP_CodeSniffer), so PHPStan never got through the whole plugin, only through small folders. VEGA says that PHP itself crashed. Homebrew has 8.5.12.
+- Again: `runs_the_real_linters` in `crates/vega_inspections/src/tests.rs`.
+
 **Fixes from the Inspect Project list (2026-12-31):**
 
 - **Fix…** on a row (hover) or ⌥⏎ (`inspections::FixProblem`) opens the file and shows the code action menu at the problem, after the editor knows of it (`show_fixes` in `crates/vega_inspections/src/view.rs`). Not on Code style rows: nothing in VEGA repairs those.
@@ -63,7 +70,7 @@ How each feature was built, what was checked, and why things are as they are, ne
 **More PHP inspections (2026-12-30, phase 4, parts 1 and 2):** Settings › PHP › Inspections, all off by default, saved per project.
 - **Intelephense beside phpactor:** only for its diagnostics; `crates/project/src/vega_php_problems.rs` takes its other capabilities away when phpactor runs too. Messages both report come from Intelephense (list of phpactor codes in that file), and phpactor checks the open files again when Intelephense starts or stops.
 - **Why it's off:** on a copy of `classified-listing` with 10 open files phpactor used 82 MB and Intelephense 324 MB (peak 346).
-- **PHPStan and PHP_CodeSniffer:** phpactor runs them; VEGA finds them in `vendor/bin`, Composer's global folder or `PATH` (`php_settings/src/linters.rs`) and writes phpactor's options to `.vega/settings.json`. One that isn't found stays off. Tried with stand-in scripts, not yet with the real tools.
+- **PHPStan and PHP_CodeSniffer:** phpactor runs them; VEGA finds them in `vendor/bin`, Composer's global folder or `PATH` (`php_settings/src/linters.rs`) and writes phpactor's options to `.vega/settings.json`. One that isn't found stays off. While typing (through phpactor) tried only with stand-in scripts; Inspect Project with the real tools, see "The real PHPStan" above.
 
 **Hover box like PhpStorm's (2026-12-30, asked for by the owner with screenshots):** for the version after 1.36.4.
 - **Typo or problem on top:** `crates/editor/src/vega_hover.rs`. "Typo: In word '…'", the first fix (⌥⇧Enter, `editor::ApplyHoverFix`) and "More actions…" (⌥Enter). A provider names its problems with `CodeActionProvider::problem_at`; for a diagnostic the box adds the first quick fix once the language server has answered.

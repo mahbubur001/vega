@@ -308,3 +308,70 @@ async fn asks_intelephense_about_every_file(cx: &mut TestAppContext) {
         assert_eq!(found, [("a.php", "Undefined function", Group::Error)]);
     });
 }
+
+/// `PHP_REPORT=~/project cargo test -p vega_inspections real_linters -- --ignored --nocapture`,
+/// with `PHPSTAN` and `PHPCS` as their paths.
+#[gpui::test]
+#[ignore = "needs PHPStan and PHP_CodeSniffer"]
+async fn runs_the_real_linters(cx: &mut TestAppContext) {
+    use crate::linters::{code_sniffer, phpstan};
+    cx.executor().allow_parking();
+    let root = std::path::PathBuf::from(std::env::var("PHP_REPORT").unwrap());
+    let linters = php_settings::config::Linters {
+        phpstan: std::env::var("PHPSTAN").ok().map(Into::into),
+        code_sniffer: std::env::var("PHPCS").ok().map(Into::into),
+    };
+    let config = php_settings::PhpConfig::default();
+    let fs = fs::RealFs::new(None, cx.executor());
+    for name in ["PHPStan", "PHP_CodeSniffer"] {
+        let started = std::time::Instant::now();
+        let report = if name == "PHPStan" {
+            phpstan(&root, &config, &linters, fs.as_ref()).await
+        } else {
+            code_sniffer(&root, &config, &linters, fs.as_ref()).await
+        };
+        match report {
+            Ok(report) => println!(
+                "{name}: {} problems, {:?}, {:?}, first {:?}",
+                report.findings.len(),
+                report.failures,
+                started.elapsed(),
+                report.findings.first()
+            ),
+            Err(error) => println!("{name}: {error}"),
+        }
+    }
+}
+
+#[gpui::test]
+async fn copes_with_very_many_problems(cx: &mut TestAppContext) {
+    let (workspace, mut cx) = open(json!({ "a.php": PROBLEM }), cx).await;
+    let cx = &mut cx;
+    cx.dispatch_action(InspectProject);
+    settle(cx);
+    let view = workspace
+        .read_with(cx, |workspace, cx| {
+            workspace.item_of_type::<InspectionsView>(cx)
+        })
+        .unwrap();
+    view.update(cx, |view, cx| {
+        let first = view.items[0].clone();
+        // What PHP_CodeSniffer finds in a plugin of 600 files.
+        let many = (0..210_000)
+            .map(|ix| crate::inspect::Item {
+                point: language::Point::new(ix, 0),
+                message: "Tabs".into(),
+                group: Group::Style,
+                origin: crate::inspect::Origin::Linter,
+                ..first.clone()
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        view.add(many, cx);
+        println!("adding: {:?}", started.elapsed());
+        let started = std::time::Instant::now();
+        view.replace(&first.path, Vec::new(), cx);
+        println!("one file again: {:?}", started.elapsed());
+        assert_eq!(view.items.len(), 210_000);
+    });
+}

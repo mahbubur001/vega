@@ -238,7 +238,7 @@ impl InspectionsView {
         );
     }
 
-    fn replace(&mut self, path: &ProjectPath, found: Vec<Item>, cx: &mut Context<Self>) {
+    pub(crate) fn replace(&mut self, path: &ProjectPath, found: Vec<Item>, cx: &mut Context<Self>) {
         let is_old = |item: &Item| item.path == *path && item.origin != Origin::Linter;
         if self
             .items
@@ -249,8 +249,15 @@ impl InspectionsView {
             return;
         }
         let selected = self.selected.take();
-        self.items.retain(|item| !is_old(item));
-        self.seen = self.items.iter().map(key).collect();
+        // There can be 200,000 others.
+        let seen = &mut self.seen;
+        self.items.retain(|item| {
+            let is_old = is_old(item);
+            if is_old {
+                seen.remove(&key(item));
+            }
+            !is_old
+        });
         for item in found {
             if self.seen.insert(key(&item)) {
                 self.items.push(item);

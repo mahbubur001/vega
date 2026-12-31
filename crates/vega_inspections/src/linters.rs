@@ -20,18 +20,28 @@ pub(crate) struct Finding {
     pub group: Group,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Report {
+    pub findings: Vec<Finding>,
+    /// What went wrong without being about one file.
+    pub failures: Vec<String>,
+}
+
+/// PHP allows itself 128 MB, which is too little for a project of 600 files.
+const MEMORY_LIMIT: &str = "memory_limit=2G";
+
 pub(crate) async fn phpstan(
     root: &Path,
     config: &PhpConfig,
     linters: &Linters,
     fs: &dyn Fs,
-) -> Result<Vec<Finding>> {
+) -> Result<Report> {
     let bin = linters.phpstan.as_ref().context("PHPStan wasn't found")?;
     let mut args = vec![
         "analyse".to_string(),
         "--no-progress".into(),
         "--error-format=json".into(),
-        "--memory-limit=1G".into(),
+        "--memory-limit=2G".into(),
     ];
     if let Some(level) = &config.phpstan_level {
         args.push(format!("--level={level}"));
@@ -59,7 +69,7 @@ pub(crate) async fn code_sniffer(
     config: &PhpConfig,
     linters: &Linters,
     fs: &dyn Fs,
-) -> Result<Vec<Finding>> {
+) -> Result<Report> {
     let bin = linters
         .code_sniffer
         .as_ref()
@@ -122,6 +132,7 @@ async fn own_entries(root: &Path, fs: &dyn Fs) -> Vec<String> {
 
 async fn run(root: &Path, config: &PhpConfig, bin: &Path, args: &[String]) -> Result<String> {
     let output = util::command::new_command(config.php())
+        .args(["-d", MEMORY_LIMIT])
         .arg(bin)
         .args(args)
         .env("XDEBUG_MODE", "off")
@@ -132,11 +143,30 @@ async fn run(root: &Path, config: &PhpConfig, bin: &Path, args: &[String]) -> Re
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     // Both exit with an error when they find something.
     if text.trim().is_empty() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        let line = error.lines().find(|line| !line.trim().is_empty());
-        anyhow::bail!("{}", line.unwrap_or("it printed nothing").trim());
+        if output.status.code().is_none() {
+            anyhow::bail!(
+                "PHP itself crashed ({}). Try again, or choose another PHP version in Settings › PHP.",
+                output.status
+            );
+        }
+        anyhow::bail!("{}", reason(&String::from_utf8_lossy(&output.stderr)));
     }
     Ok(text)
+}
+
+/// Why it stopped, in one line.
+fn reason(error: &str) -> String {
+    const MAX_LEN: usize = 300;
+    let lines: Vec<_> = error
+        .lines()
+        .map(str::trim)
+        // PHPStan says first which configuration it uses.
+        .filter(|line| !line.is_empty() && !line.starts_with("Note: "))
+        .collect();
+    if lines.is_empty() {
+        return "it printed nothing".into();
+    }
+    util::truncate_and_trailoff(&lines.join(" "), MAX_LEN)
 }
 
 /// Both print `{"files": {"path": {"messages": [{"message": …, "line": …}]}}}`.
@@ -145,8 +175,12 @@ fn parse(
     root: &Path,
     name: &str,
     finding: impl Fn(String, u32, u32) -> Finding,
-) -> Result<Vec<Finding>> {
-    let start = output.find('{').unwrap_or_default();
+) -> Result<Report> {
+    // PHP_CodeSniffer may warn about its configuration first.
+    let start = output
+        .find("{\"totals\"")
+        .or_else(|| output.find('{'))
+        .unwrap_or_default();
     let report: Value = serde_json::from_str(output[start..].trim()).map_err(|_| {
         let line = output.lines().find(|line| !line.trim().is_empty());
         anyhow::anyhow!("{name}: {}", line.unwrap_or_default().trim())
@@ -163,7 +197,13 @@ fn parse(
             });
         }
     }
-    Ok(found)
+    let failures = report["errors"].as_array().into_iter().flatten();
+    Ok(Report {
+        findings: found,
+        failures: failures
+            .filter_map(|failure| Some(reason(failure.as_str()?)))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -183,7 +223,7 @@ mod tests {
         let report = r#"{"files":{"/shop/a.php":{"errors":1,"messages":[
             {"message":"No","line":3,"ignorable":true}]}},"errors":[]}"#;
         assert_eq!(
-            parse(report, root, "PHPStan", finding).unwrap(),
+            parse(report, root, "PHPStan", finding).unwrap().findings,
             vec![Finding {
                 path: "/shop/a.php".into(),
                 row: 3,
@@ -193,7 +233,20 @@ mod tests {
             }]
         );
         let nothing = r#"{"totals":{"errors":0},"files":[],"errors":[]}"#;
-        assert_eq!(parse(nothing, root, "PHPStan", finding).unwrap(), vec![]);
+        assert_eq!(
+            parse(nothing, root, "PHPStan", finding).unwrap(),
+            Report::default()
+        );
+        let general = r#"{"totals":{"errors":1},"files":[],"errors":["Class A\nis missing"]}"#;
+        assert_eq!(
+            parse(general, root, "PHPStan", finding).unwrap().failures,
+            ["Class A is missing"]
+        );
+        let warned = format!("DEPRECATED: use {{a}} instead.\n\n{nothing}");
+        assert_eq!(
+            parse(&warned, root, "PHP_CodeSniffer", finding).unwrap(),
+            Report::default()
+        );
         let error = parse(
             "ERROR: no such standard\n",
             root,
@@ -204,5 +257,17 @@ mod tests {
             error.unwrap_err().to_string(),
             "PHP_CodeSniffer: ERROR: no such standard"
         );
+    }
+
+    #[test]
+    fn says_why_it_stopped() {
+        // What PHPStan 2.4 prints.
+        let error = "Note: Using configuration file /shop/phpstan.neon.\n\
+            Invalid configuration:\nUnexpected item 'parameters › nonsense'.\n";
+        assert_eq!(
+            reason(error),
+            "Invalid configuration: Unexpected item 'parameters › nonsense'."
+        );
+        assert_eq!(reason("\n"), "it printed nothing");
     }
 }

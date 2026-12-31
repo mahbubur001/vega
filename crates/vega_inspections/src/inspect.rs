@@ -11,7 +11,7 @@ use project::{Project, ProjectPath, vega_php_problems::INTELEPHENSE};
 use util::ResultExt as _;
 
 use crate::{
-    linters::{Finding, code_sniffer, phpstan},
+    linters::{Report, code_sniffer, phpstan},
     live::{is_library, is_project_php, own_problems},
     view::InspectionsView,
 };
@@ -96,12 +96,24 @@ pub(crate) async fn inspect(
         let linters = find_linters(&root, fs.as_ref()).await;
         if config.phpstan {
             say(&view, "Running PHPStan…".into(), cx)?;
-            let found = phpstan(&root, &config, &linters, fs.as_ref()).await;
+            // A report can have 200,000 problems, so it isn't read on the main thread.
+            let found = cx
+                .background_spawn({
+                    let (root, config) = (root.clone(), config.clone());
+                    let (linters, fs) = (linters.clone(), fs.clone());
+                    async move { phpstan(&root, &config, &linters, fs.as_ref()).await }
+                })
+                .await;
             add_findings(&view, &project, "PHPStan", found, cx)?;
         }
         if config.code_sniffer {
             say(&view, "Running PHP_CodeSniffer…".into(), cx)?;
-            let found = code_sniffer(&root, &config, &linters, fs.as_ref()).await;
+            let found = cx
+                .background_spawn({
+                    let (root, config) = (root.clone(), config.clone());
+                    async move { code_sniffer(&root, &config, &linters, fs.as_ref()).await }
+                })
+                .await;
             add_findings(&view, &project, "PHP_CodeSniffer", found, cx)?;
         }
     }
@@ -169,11 +181,11 @@ fn add_findings(
     view: &WeakEntity<InspectionsView>,
     project: &Entity<Project>,
     name: &str,
-    findings: Result<Vec<Finding>>,
+    report: Result<Report>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let findings = match findings {
-        Ok(findings) => findings,
+    let report = match report {
+        Ok(report) => report,
         Err(error) => {
             let message = error.to_string();
             let message = if message.starts_with(name) {
@@ -185,11 +197,20 @@ fn add_findings(
         }
     };
     let items = project.read_with(cx, |project, cx| {
-        findings
+        // The problems of a file follow each other.
+        let mut last: Option<(PathBuf, Option<ProjectPath>)> = None;
+        report
+            .findings
             .into_iter()
             .filter_map(|finding| {
+                if last.as_ref().is_none_or(|(path, _)| *path != finding.path) {
+                    let path = project
+                        .project_path_for_absolute_path(&finding.path, cx)
+                        .filter(|path| !is_library(&path.path));
+                    last = Some((finding.path, path));
+                }
                 Some(Item {
-                    path: project.project_path_for_absolute_path(&finding.path, cx)?,
+                    path: last.as_ref()?.1.clone()?,
                     point: Point::new(finding.row, finding.column),
                     message: finding.message.into(),
                     group: finding.group,
@@ -198,7 +219,12 @@ fn add_findings(
             })
             .collect()
     });
-    view.update(cx, |view, cx| view.add(items, cx))
+    view.update(cx, |view, cx| {
+        for failure in report.failures {
+            view.add_failure(format!("{name}: {failure}"), cx);
+        }
+        view.add(items, cx)
+    })
 }
 
 /// What Intelephense says about a file that is open.
