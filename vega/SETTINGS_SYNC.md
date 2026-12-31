@@ -65,12 +65,11 @@ Limits: GitHub keeps ≤10 tokens per user per app (an 11th machine revokes the 
   - First sync on a machine with its own settings: keys only one side has merge; keys both have with different values are asked about (Keep This Machine's / Use GitHub's), with a backup first.
   - Writes racing between machines: after each PATCH, the response's previous history version must be the one this machine merged against. If not, the other machine's version is fetched and merged in with a second PATCH; incompatible changes give the other machine's copy back and are asked about.
   - `settings_sync.ignored_settings` (top-level keys or dotted paths, e.g. `"terminal.font_size"`): this machine neither uploads those settings nor takes them from GitHub, and GitHub keeps other machines' values for them. The `settings_sync` block itself never syncs. Schema in `settings_content::SettingsSyncContent`, default in `default.json`.
-- **M4 in progress.** Built: `tasks.json`, `debug.json` and the global `AGENTS.md` sync whole-file; every `*.json` in the user `snippets/` and `themes/` folders syncs as `snippets__<name>` / `themes__<name>` (gist names that could escape the folder are ignored). Deleting a file on one machine deletes it on GitHub and then on the others (with a backup); a file edited here after another machine deleted it is uploaded again.
+- **M4 built**, except the installed-extensions list, which waits for an extension catalogue that doesn't use zed.dev (installing missing extensions would call Zed's registry on its own; see ROADMAP): `tasks.json`, `debug.json` and the global `AGENTS.md` sync whole-file; every `*.json` in the user `snippets/` and `themes/` folders syncs as `snippets__<name>` / `themes__<name>` (gist names that could escape the folder are ignored). Deleting a file on one machine deletes it on GitHub and then on the others (with a backup); a file edited here after another machine deleted it is uploaded again.
   - The account menu's status line shows when this machine last synced ("Settings are synced · 5 min ago").
   - History and restore: `settings_sync: show history` (also "Sync History…" in the account menu) lists the gist's saved versions, newest first. Picking one writes its files back as the newest version (files added since are removed, the marker file stays), then syncs, so this machine's files are backed up before they change and other machines pick it up on their next sync.
   - User docs: `docs/src/settings-sync.md` (Customization > Settings Sync).
   - Settings window: General > Settings Sync has Sign In, Sync Now and Show History (dispatched by action name, so `settings_ui` doesn't depend on this crate; a test pins the names).
-- **M4 done**, except the installed-extensions list, which waits for an extension catalogue that doesn't use zed.dev (see ROADMAP). The installed-extensions list waits for the extension catalogue (installing missing extensions would call Zed's registry on its own).
 
 ## Code layout
 
@@ -94,6 +93,6 @@ New crate `crates/settings_sync` (thin seams into upstream):
 3. **Smart merge + safety.** Per-key three-way merge with comments preserved, never-sync rules, secret scan, first-sync prompt. Unit tests for the merge and for the scrubber.
 4. **Everything else.** tasks, debug, snippets, themes, `AGENTS.md`, extensions list; status/last-sync indicator; history + restore; settings page; docs.
 
-## Needs from the owner
+## The GitHub OAuth App
 
-- Register a GitHub OAuth App: <https://github.com/settings/applications/new>. Name `VEGA`, homepage `https://github.com/mahbubur001/vega`, callback URL `https://github.com/mahbubur001/vega` (unused by device flow), then tick **Enable Device Flow**. Send the **Client ID** (not a secret). Move it to a VEGA org later if one is created.
+Registered by the owner, with **Enable Device Flow** on; its Client ID (not a secret) is compiled in. Move it to a VEGA organization if one is created. A fork registers its own at <https://github.com/settings/applications/new>.

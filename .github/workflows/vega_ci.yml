@@ -30,6 +30,37 @@ env:
   # No debug info: smaller target dir and faster links on a 2-core runner.
   CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
+  # The crates VEGA added. A new crate has to be added here.
+  VEGA_CRATES: >-
+    -p claude_code_ide
+    -p deployment
+    -p deployment_ui
+    -p external_libraries
+    -p markdown_editing
+    -p markdown_layout
+    -p php_actions
+    -p php_completion
+    -p php_refactor
+    -p php_refactor_ui
+    -p php_settings
+    -p scratches
+    -p settings_sync
+    -p spelling
+    -p vega_branch_popup
+    -p vega_completions
+    -p vega_dialog
+    -p vega_inspections
+    -p vega_project_popup
+    -p vega_todo
+  # Zed's crates with VEGA changes that have tests.
+  CHANGED_CRATES: >-
+    -p git_ui
+    -p settings_content
+    -p auto_update
+    -p theme_settings
+    -p onboarding
+    -p open_router
+    -p release_channel
 
 jobs:
   fmt:
@@ -40,6 +71,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: cargo fmt
         run: cargo fmt --all -- --check
+      - name: Popup widths
+        run: script/vega-check-ui-widths
+
+  clippy:
+    name: Clippy on VEGA crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/vega' }}
+      - name: cargo clippy
+        run: cargo clippy $VEGA_CRATES --all-targets --no-deps -- --deny warnings
 
   test:
     name: Test VEGA crates
@@ -58,17 +109,13 @@ jobs:
           # Only the vega branch writes the cache; PRs reuse it.
           save-if: ${{ github.ref == 'refs/heads/vega' }}
       - name: cargo test
-        run: >
-          cargo test
-          -p deployment
-          -p deployment_ui
-          -p settings_sync
-          -p settings_content
-          -p auto_update
-          -p theme_settings
-          -p onboarding
-          -p open_router
-          -p release_channel
+        run: cargo test --no-fail-fast $VEGA_CRATES $CHANGED_CRATES
+      # Runs changed PHP code before and after, and compares the results. The
+      # same packages as above, so that cargo doesn't build them again.
+      - name: PHP results
+        run: |
+          php --version
+          cargo test $VEGA_CRATES $CHANGED_CRATES in_php -- --ignored
       - name: Disk usage
         if: always()
         run: df -h /

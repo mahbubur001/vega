@@ -10,6 +10,9 @@ Product docs live in `vega/`:
 - `vega/ROADMAP.md` — phased plan and current status. Check it before starting work and update it when a phase item is done.
 - `vega/BRAND.md` — name, palette, icon rules.
 - `vega/PROMPTS.md` — the A–Z prompt sequence used to drive the fork.
+- `vega/NEXT_PLAN.md` — the next tasks, in order, and the decisions they wait for.
+- `vega/*_AUDIT.md`, `vega/*_PLAN.md`, `vega/DEPLOYMENT*.md`, `vega/SETTINGS_SYNC.md` — comparisons with PhpStorm and designs, one per feature.
+- `vega/release-notes/` — the text of each release; `vega/mockups/` — previews (local HTML) the owner approved.
 - `reports/` — research reports behind features (the Markdown view plan); the notes they were written from are in `research_notes/`.
 
 Coding guidelines for Rust and GPUI (error handling, naming, GPUI contexts, entities, actions, tests) are in `AGENTS.md`. Read the relevant sections before writing Rust code here.
@@ -17,7 +20,7 @@ Coding guidelines for Rust and GPUI (error handling, naming, GPUI contexts, enti
 ## Git layout
 
 - `upstream` = `https://github.com/zed-industries/zed` (read-only source of truth for the editor core).
-- `vega` = our working branch. `main` mirrors upstream; never commit VEGA work to `main`.
+- `vega` = our working and default branch. There is no `main` of our own; Zed's code is `upstream/main`.
 - `origin` = `https://github.com/mahbubur001/vega` (public; default branch `vega`).
 - Sync upstream regularly: `git fetch upstream && git merge upstream/main` on `vega`. Keep VEGA changes small and localized so merges stay cheap — prefer config, new crates, and thin seams over rewriting upstream files.
 

@@ -6,22 +6,22 @@
 
 <p align="center"><strong>Code Beyond Limits.</strong><br>An independent, open-source, AI-powered code editor.</p>
 
-![Zed screenshot](./assets/readme/screenshot.png)
-
 ---
 
 VEGA is a fast, GPU-accelerated code editor built on the [Zed](https://github.com/zed-industries/zed) codebase. It keeps Zed's editor core and adds its own take on AI, sync and remote work, without any hosted service of its own:
 
 - **Bring your own AI.** Use Anthropic, OpenAI, Google, OpenRouter, Ollama, LM Studio and more with your own keys, or models running on your machine. Keys stay in your OS keychain.
 - **Settings Sync through GitHub.** Sign in with GitHub and your settings, keymap, tasks, snippets, themes and agent rules follow you to every machine through a secret gist in your own account. Changes merge setting by setting; secrets never leave the machine.
-- **Deployment, built in.** Upload on save and compare with the server over SFTP, FTP/FTPS or WebDAV, PhpStorm-style (in progress).
+- **PHP, built in.** Suggestions for PHP, WordPress and your project, Live Templates, quick fixes, project-wide refactorings and inspections, with phpactor and Xdebug.
+- **Git like PhpStorm's.** A commit window, a log with branches and filters, Smart Checkout, and commits you can reorder, squash and undo.
+- **Deployment, built in.** Upload on save, browse the server, and compare and sync over SFTP, FTP/FTPS or WebDAV.
 - **No phoning home.** No telemetry, no crash uploads, no accounts on a VEGA server. VEGA never talks to Zed's servers.
 
 VEGA is an independent project. It is not affiliated with or endorsed by Zed Industries, Inc. "Zed" is their trademark.
 
 ## Status
 
-VEGA is in early development and has no releases yet; build it from source. See [`vega/ROADMAP.md`](vega/ROADMAP.md) for what's done and what's next.
+VEGA is in early development. Preview versions for Macs with Apple Silicon are on the [releases page](https://github.com/mahbubur001/vega/releases); the notes there explain the first launch and the known limits. There is no Windows, Linux or Intel Mac app yet. See [`vega/ROADMAP.md`](vega/ROADMAP.md) for what's done and what's next.
 
 ## Building
 
@@ -46,7 +46,8 @@ Contributor guidelines for Rust and GPUI are in [`AGENTS.md`](AGENTS.md).
 |---|---|
 | [`vega/ROADMAP.md`](vega/ROADMAP.md) | Phases, status, and every default VEGA changes from Zed |
 | [`vega/SETTINGS_SYNC.md`](vega/SETTINGS_SYNC.md) | Settings Sync design |
-| [`vega/DEPLOYMENT.md`](vega/DEPLOYMENT.md) | Deployment and Remote Host plan |
+| [`vega/DEPLOYMENT.md`](vega/DEPLOYMENT.md) | Deployment and Remote Host: design and status |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to report a problem or send a change |
 | [`vega/BRAND.md`](vega/BRAND.md) | Name, palette, icon |
 | [`docs/`](docs/src) | User documentation |
 

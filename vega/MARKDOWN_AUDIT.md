@@ -26,7 +26,7 @@ first, P2 next, P3 later or skip.
 
 | # | PhpStorm | Priority |
 |---|---|---|
-| 1 | Default layout is **Editor and Preview** (VEGA: editor only) | P1 (owner's decision; one setting) |
+| 1 | Default layout is **Editor and Preview** (VEGA: editor only) | P1 — Built 2026-12-27: Editor and Preview is the default. |
 | 2 | **Floating toolbar** on selection: Set Header Style (Normal, Title, Subtitle, H1–H6), Bold, Italic, Strikethrough, Code, Create Link / Remove Link, Create Or Change List (Unordered, Ordered, Checkmark) | P1 — Built 2026-12-27 as a fixed strip above the editor (owner chose option a), not a floating toolbar. |
 | 3 | **Insert…** popup ⌘N: Link, Table (rows × columns picker), Image, Table Of Contents | P1 — Built 2026-12-27: Insert… ⌘N (Link, Table › sizes, Image…, Table Of Contents). Table size grid built 2026-12-28. |
 | 4 | **Generate / Update Table Of Contents** (`<!-- TOC -->` block) + "Outdated table of contents" check | P1 — Built: Generate/Update TOC. Outdated-TOC warning and fix built 2026-12-28. |
@@ -52,4 +52,4 @@ applied once per file.
 
 ## Not yet checked in the running app
 
-M1–M4 (layouts, default layout, scroll sync, editing commands) and everything above once built.
+Seen working on 2026-12-27 and 28: split layout, folding, the formatting strip, export to PDF. What is still to click is in `HANDOFF.md`.

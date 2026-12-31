@@ -1,4 +1,6 @@
-# Deployment & Remote Host — plan
+# Deployment & Remote Host — design and status
+
+_D0 to D4 are built and part of the published Preview versions; D5 (extras) is open._
 
 Bring iRemote (`~/dev/toolsmith`, MIT) into VEGA as a built-in feature: PhpStorm-style **Deployment** (SFTP, FTP/FTPS, WebDAV, local servers with path mappings, upload on save, compare and sync) and a **Remote Host** panel to browse and edit files on the server.
 
@@ -81,11 +83,9 @@ D0–D1 is the smallest useful slice: upload on save and the menu actions workin
 
 - **PhpStorm parity P1–P6 (2026-11-19, see DEPLOYMENT_PLAN.md).** Deployment is its own resizable window (`deployment_window.rs`, size remembered, Esc/⌘W) with a sidebar, server header, underline tabs, sectioned form, Options page, groups and In place servers, Apply/Duplicate/Rename and a server context menu; dialogs share `dialog.rs` (theme-aware solid primary button, field-styled combo boxes). Tools › Deployment menu and "…To…" server pickers (`server_picker.rs`), default server in the status bar, ⌥⌘U / ⌥⇧⌘U. Remote Host matches the project panel (chevrons, file icons, indent guides from ProjectPanelSettings), multi-select, Edit Remote/Local File, Compare/Sync with Local, Download from Here, Open in Browser, SSH session, Select Opened File. Sync with Deployed is a folder diff with filters, an action column and an inline `FileDiffView`. File Transfers panel (`transfers_panel.rs`, bottom dock): progress, Retry, Cancel per transfer (`TransferQueue::cancel_task`), log. Server copies get a bar (`remote_edit_bar.rs`): Upload, Compare, Reload from Server, warning when changed on the server. Opening a project file that changed on the default server since the last transfer shows a warning (`Engine::deployed_copy_changed`). Password prompts are a small movable window. Fixed: empty deployment path mapped to `/` instead of the root path; the dialog dropped empty (root) mappings on save; simultaneous password prompts closed each other.
 
-### Next session
+### What is left
 
-1. Check disk space first (`df -h /`); `~/dev/vega/target` filled the disk once. `rm -r target/debug/incremental` frees most of it.
-2. Try D1 and D2 in the app. Without Xcode, run with `cargo run --features gpui_platform/runtime_shaders -- ~/some/test/project`. Start the Docker servers (`docker compose -f crates/deployment/tests/servers/compose.yml up`), run `deployment: open deployment config`, point it at SFTP (`localhost:2222`, `tester`/`pass`), save a file, check the upload, the Deployment submenu (project panel, editor, tab), Compare and the transfers indicator. Then open Deployment > Configuration…, add a second server, Test Connection, Save, and check `.vega/deployment.json`.
-3. Mark D1 done once step 2 works. Known issue: `cargo clippy -p deployment --tests --features integration` flags `std::process::Command::output` in `tests/sftp.rs` (pre-existing; normal clippy doesn't build that test).
+The owner's check in the app (list in `HANDOFF.md`), the open screens in `PHPSTORM_AUDIT.md`, and D5. The entries above are a log: "not tried in the app yet" was true on their date, and the UI was reworked on 2026-12-27 (`DEPLOYMENT_PARITY.md`).
 
 ### Running the server tests
 

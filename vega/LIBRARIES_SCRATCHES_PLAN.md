@@ -2,6 +2,8 @@
 
 PhpStorm/IntelliJ parity for two Project-view features. Based on the JetBrains docs and a survey of VEGA's project panel, worktrees and language servers. Preview: `vega/mockups/libraries-scratches.html`. Owner chose "go" on 2026-11-19 → option A (nodes inside the project panel). L1 built 2026-11-19.
 
+**Status (2026-12-31):** L1 to L4 are built, except the JavaScript › Libraries page and include paths and stubs in the file finder. Changed since this plan: Scratches is a section under the project tree with a button in the icon strip, and External Libraries shows only include paths and `@types` (see `HISTORY.md`).
+
 ## What PhpStorm does (summary)
 
 **External Libraries** (node at the bottom of the Project view)
